@@ -41,6 +41,10 @@ CI runs lint, tests on Windows and Linux, a Windows packaging build, and depende
 
 ## Releasing (maintainers)
 
-1. Bump `version` in `package.json` and add a section to `CHANGELOG.md`.
-2. Commit, then tag: `git tag v1.2.3 && git push origin v1.2.3`.
-3. The **Release** workflow builds the installer and the portable exe and publishes the GitHub release.
+1. Bump `version` in `package.json` and add a section to `CHANGELOG.md` (through a pull request).
+2. After it is merged, publish the release from `main`:
+   ```bash
+   node scripts/release-notes.js v1.2.3 > notes.md
+   gh release create v1.2.3 --target main --title "Tally v1.2.3" --notes-file notes.md
+   ```
+3. The **Release** workflow builds the installer, the portable exe and `SHA256SUMS.txt` from that tag and attaches them to the release.

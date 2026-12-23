@@ -1,8 +1,10 @@
 name: Release
 
+# The maintainer publishes the release (so it is authored by them); this workflow then
+# builds the Windows binaries from that tag and attaches them.
 on:
-  push:
-    tags: ['v*.*.*']
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -17,12 +19,12 @@ jobs:
     name: Build and publish
     runs-on: windows-latest
     env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.event.release.tag_name || github.event.inputs.tag }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -48,15 +50,8 @@ jobs:
           } | Out-File -Encoding ascii dist/SHA256SUMS.txt
           Get-Content dist/SHA256SUMS.txt
 
-      - name: Publish GitHub release
+      - name: Attach binaries to the release
         shell: pwsh
         run: |
           $files = @(Get-ChildItem dist -File | Where-Object { $_.Extension -eq '.exe' -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object FullName)
-          gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG @files --clobber
-          } else {
-            $notes = 'release-notes.md'
-            node scripts/release-notes.js $env:TAG | Out-File -Encoding utf8 $notes
-            gh release create $env:TAG @files --title "Tally $env:TAG" --notes-file $notes
-          }
+          gh release upload $env:TAG @files --clobber
