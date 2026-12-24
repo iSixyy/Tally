@@ -342,3 +342,31 @@ V13.handlers['lib-delete'] = async (btn) => {
   await V13.call('v13:library:remove', it.id);
   loadLibrary();
 };
+
+// ---------- Sessions: hand off a chat to another AI ----------
+const HANDOFF_ICON = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
+TallyExt.sessionActions.push((s) => `<button class="icon-btn sess-handoff" title="Hand off to another AI (Markdown)" data-v13="handoff" data-id="${s.id}">${HANDOFF_ICON}</button>`);
+
+async function openHandoff(id) {
+  const m = $('#modal');
+  const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
+  m.innerHTML = '<div class="modal lib-apply"><h2>Hand off to another AI</h2><p>Preparing a summary of this chat…</p></div>';
+  m.hidden = false;
+  const r = await V13.call('v13:handoff', { id, action: 'preview' });
+  if (m.hidden) return;
+  if (!r.ok) { close(); toast(r.error, 6000); return; }
+  m.innerHTML = `<div class="modal lib-apply"><h2>Hand off to another AI</h2>
+    <p>A clean Markdown summary to paste into Cursor, Codex or any other assistant: what was asked, files changed, commands run, where it ended and the last messages. ${Math.round(r.length / 1000)}K characters.</p>
+    <pre class="lib-body handoff-preview">${E(r.markdown)}${r.length > r.markdown.length ? '\n…' : ''}</pre>
+    <div class="modal-actions"><button class="btn" data-ho="">Close</button><button class="btn" data-ho="save">Save as .md…</button><button class="btn primary" data-ho="copy">Copy Markdown</button></div></div>`;
+  m.onclick = async (e) => {
+    if (e.target === m) return close();
+    const b = e.target.closest('[data-ho]');
+    if (!b) return;
+    if (!b.dataset.ho) return close();
+    const out = await V13.call('v13:handoff', { id, action: b.dataset.ho });
+    if (out.ok) { close(); toast(b.dataset.ho === 'copy' ? 'Copied. Paste it into the other assistant.' : 'Saved.', 4000); } else if (out.error) toast(out.error, 5000);
+  };
+}
+
+V13.handlers.handoff = (btn) => openHandoff(btn.dataset.id);

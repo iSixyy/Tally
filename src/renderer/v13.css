@@ -45,3 +45,8 @@
 .lib-text { min-height: 260px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 .lib-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 8px; }
 .lib-compare .lib-body { max-height: 260px; overflow-y: auto; }
+
+/* ---------- v1.3: hand-off ---------- */
+.sess-go .sess-handoff { width: 32px; height: 30px; margin-right: 4px; }
+.handoff-preview { max-height: 340px; overflow-y: auto; }
+.sess-row .sess-go { width: 190px; align-items: center; gap: 4px; }

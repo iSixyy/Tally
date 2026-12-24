@@ -9,6 +9,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 - Claude Code status line: turn it on per account in Settings and every terminal shows that account's plan and session and weekly use. If the account already has a status line, Tally asks whether to show both or replace it, and puts yours back when you turn it off.
 - Sync configuration between accounts: copy chosen `settings.json` keys, MCP servers, agents, commands and skills from one account to others. You see a preview first, everything is backed up, and each sync can be undone from Settings. Sign-ins and chats are never copied.
 - Library page: save, tag and search prompts and CLAUDE.md templates. Copy a prompt in one click, or apply a template to a project folder with a preview. An existing CLAUDE.md is never overwritten without asking and is backed up first.
+- Hand off a chat to another AI: from Sessions, turn any chat into a clean Markdown summary (what was asked, files changed, commands run, where it ended and the last messages) to copy or save, ready for Cursor, Codex or any other assistant. Huge chats are summarized without loading them whole.
 
 ## [1.1.0] - 2026-12-24
 

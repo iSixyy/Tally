@@ -2,10 +2,13 @@
 // Tally v1.3 "Claude Code in depth": registers its IPC handlers and keeps the integration
 // snapshot up to date. Loaded from main.js with a single call so the core stays small.
 
+const fs = require('fs');
 const path = require('path');
 const integration = require('../core/integration');
 const configSync = require('../core/configSync');
 const { Library, preview, applyTemplate } = require('../core/library');
+const { findTranscript, buildHandoff } = require('../core/handoff');
+const { real } = require('../core/sharing');
 
 // deps: { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions, clipboard, dialog, getWin }
 function registerV13(deps) {
@@ -217,6 +220,43 @@ function registerV13(deps) {
     const item = lib.get(id);
     if (!item || item.kind !== 'claudemd') return { ok: false, error: 'Template not found' };
     try { return { ok: true, ...applyTemplate(String(folder), item.body, mode) }; } catch (e) { return fail(e); }
+  });
+
+  // ---------- hand-off: a chat as Markdown for another AI ----------
+  let lastHandoff = null; // { id, md, title } of the last preview, reused by copy and save
+
+  async function handoffFor(id) {
+    if (lastHandoff && lastHandoff.id === id && Date.now() - lastHandoff.at < 60000) return lastHandoff;
+    const list = await listNamedSessions();
+    const s = list.find((x) => x.id === id);
+    if (!s) throw new Error('That chat no longer exists.');
+    const roots = [...new Set(store.accounts.map((a) => real(path.join(a.configDir, 'projects'))).filter(Boolean))];
+    const file = findTranscript(roots, id);
+    if (!file) throw new Error('The chat file was not found.');
+    const title = s.name || s.title || path.basename(s.folder);
+    const md = await buildHandoff(file, { id, title, folder: s.folder, account: s.owner });
+    lastHandoff = { id, md, title, at: Date.now() };
+    return lastHandoff;
+  }
+
+  // action: preview | copy | save
+  ipcMain.handle('v13:handoff', async (_e, { id, action }) => {
+    try {
+      const h = await handoffFor(String(id));
+      if (action === 'copy') { clipboard.writeText(h.md); return { ok: true }; }
+      if (action === 'save') {
+        const safe = h.title.replace(/[^\w .-]+/g, '').trim().slice(0, 60) || 'chat';
+        const r = await dialog.showSaveDialog(getWin(), {
+          title: 'Save hand-off',
+          defaultPath: path.join(app.getPath('documents'), `${safe} - hand-off.md`),
+          filters: [{ name: 'Markdown', extensions: ['md'] }],
+        });
+        if (r.canceled || !r.filePath) return { ok: false };
+        fs.writeFileSync(r.filePath, h.md);
+        return { ok: true, file: r.filePath };
+      }
+      return { ok: true, markdown: h.md.slice(0, 12000), length: h.md.length };
+    } catch (e) { return fail(e); }
   });
 
   return { onState, writeSnapshot, snapshotFile, paths, data, primeSnapshot };
