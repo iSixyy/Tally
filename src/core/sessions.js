@@ -59,12 +59,12 @@ function isRunning(pid) {
 }
 
 // When each process started, in ms. Processes that can't be read are left out.
-function processStarts(pids) {
+function processStarts(pids, { timeout = 8000 } = {}) {
   if (process.platform !== 'win32' || !pids.length) return Promise.resolve(new Map());
   const filter = pids.map((p) => 'ProcessId=' + Number(p)).join(' or ');
   const script = `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { "$($_.ProcessId) $($_.CreationDate.ToFileTimeUtc())" }`;
   return new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 8000 }, (_e, out) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout }, (_e, out) => {
       const rows = [...String(out || '').matchAll(/^(\d+) (\d+)/gm)];
       resolve(new Map(rows.map((m) => [Number(m[1]), fileTimeToMs(m[2])])));
     });

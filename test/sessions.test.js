@@ -131,8 +131,10 @@ test('a leftover file whose pid now belongs to another program does not block th
   assert.ok(await openWith(async () => new Map()), 'stays open when the start time is unknown');
 });
 
-test('reads when a process started', { skip: process.platform !== 'win32' }, async () => {
-  const at = (await processStarts([process.pid])).get(process.pid);
+// A cold PowerShell start on a CI machine can take more than the app's 8 s, so the test waits longer.
+test('reads when a process started', { skip: process.platform !== 'win32', timeout: 60000 }, async () => {
+  const at = (await processStarts([process.pid], { timeout: 45000 })).get(process.pid);
+  assert.ok(at, 'PowerShell returned the start time');
   assert.ok(Math.abs(at - (Date.now() - process.uptime() * 1000)) < 5000);
 });
 
