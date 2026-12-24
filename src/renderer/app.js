@@ -33,6 +33,11 @@ const ICONS = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   import: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></svg>',
+  clear: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1"/></svg>',
+  export: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  chat: '<svg viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
 };
 
@@ -421,6 +426,168 @@ function renderActivity() {
     <div class="panel ${ANIM}"><table class="table"><thead><tr><th>Account</th><th>Plan</th><th class="r">Session</th><th class="r">Weekly</th><th class="r">Today</th><th class="r">This week</th><th class="r">Replies</th><th class="r">Last active</th></tr></thead><tbody>${rows}</tbody></table></div>`);
 }
 
+// ---------- sessions ----------
+const SESSIONS_SHOWN = 30;
+const sess = { list: null, filter: '', all: false, loading: false, expanded: new Set() };
+
+async function loadSessions() {
+  if (sess.loading) return;
+  sess.loading = true;
+  try { sess.list = await tally.listSessions(); } catch { sess.list = sess.list || []; }
+  sess.loading = false;
+  if (state.view === 'sessions') renderSessionList();
+}
+
+const folderName = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+const sessionTitle = (s) => s.name || s.title || folderName(s.folder);
+
+function setSessionFilter(text) {
+  sess.filter = text;
+  $('#sessClear').hidden = !text;
+  renderSessionList();
+}
+
+function renderSessions(full) {
+  if (full || !$('#sessList')) {
+    main._html = null;
+    main.innerHTML = `<div class="page-head"><div><h1>Sessions</h1><p>Your saved chats. Continue any of them with the account you choose.</p></div></div>
+      <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="Search by name or folder…" value="${E(sess.filter)}"/>
+          <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.clear}</button></div>
+        <button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
+      <div id="sessList"></div>`;
+    $('#sessFilter').oninput = (e) => setSessionFilter(e.target.value);
+    loadSessions();
+  }
+  renderSessionList();
+}
+
+const copyLine = (s, what, text) => `<span class="sess-line"><span class="path">${E(text)}</span><button class="icon-btn sess-copy" title="Copy ${what}" data-act="${what === 'folder' ? 'sesscopyfolder' : 'sesscopycommand'}" data-id="${s.id}">${ICONS.copy}</button></span>`;
+
+// Whose chat it is, and if it is a copy, unless it took the place of its original.
+function ownerTag(s, replaces) {
+  const a = acc(s.ownerId);
+  const text = [s.copyOf && !replaces ? 'Copy' : '', a ? a.label : s.ownerGone ? 'Account not in Tally' : ''].filter(Boolean).join(' · ');
+  return text ? `<em class="sess-owner"${a ? ` style="--c:${E(a.color)}"` : ''}>${E(text)}</em>` : '';
+}
+
+function sessionRow(s, { indent = false, earlier = 0 } = {}) {
+  const by = s.open && acc(s.open.accountId);
+  const right = s.open
+    ? `<span class="badge live"><i class="dot-live"></i>${by ? E(by.label) : 'Open'}${s.open.status === 'busy' ? ' · working' : ''}</span>`
+    : s.folderExists ? `<button class="btn" data-act="sesscontinue" data-id="${s.id}">${ICONS.terminal}Continue</button>`
+      : '<span class="hint" style="margin:0">Folder not found</span>';
+  const shown = sess.expanded.has(s.id);
+  const toggle = earlier ? `<button class="sess-earlier" data-act="sessearlier" data-id="${s.id}">${shown ? 'Hide' : 'Show'} ${earlier} earlier version${earlier === 1 ? '' : 's'}</button>` : '';
+  return `<div class="sess-row ${indent ? 'copy' : ''}">
+    <span class="fi">${ICONS.chat}</span>
+    <div class="fm"><b><span class="sess-title">${E(sessionTitle(s))}</span>${ownerTag(s, earlier > 0)}<button class="icon-btn sess-edit" title="Rename" data-act="sessrename" data-id="${s.id}">${ICONS.edit}</button></b>${copyLine(s, 'folder', s.folder)}${copyLine(s, 'command', s.command)}${toggle}</div>
+    <span class="fs">${Fmt.ago(s.lastUsed)}<br/>${Fmt.bytes(s.size)}</span>
+    <div class="sess-go">${right}</div>
+  </div>`;
+}
+
+const members = (g) => [g.head, ...g.copies, ...g.earlier];
+
+// A chat and its copies are found together.
+function filteredGroups() {
+  const q = sess.filter.trim().toLowerCase();
+  return Fmt.groupCopies(sess.list || [])
+    .filter((g) => !q || members(g).some((s) => [s.name, s.title, s.folder].some((t) => t && t.toLowerCase().includes(q))));
+}
+
+function groupRows(g) {
+  const earlier = sess.expanded.has(g.head.id) ? g.earlier : [];
+  return sessionRow(g.head, { earlier: g.earlier.length }) + [...g.copies, ...earlier].map((s) => sessionRow(s, { indent: true })).join('');
+}
+
+async function copySession(id, what) {
+  if (!await tally.copySession(id, what)) toast('That chat no longer exists.');
+  else {
+    const s = (sess.list || []).find((x) => x.id === id);
+    if (what === 'folder') toast('Folder copied');
+    else if (s && s.configDir) toast(`Command copied. Run it in the folder of the chat, with CLAUDE_CONFIG_DIR set to ${s.configDir}`, 8000);
+    else toast('Command copied. Run it in the folder of the chat');
+  }
+}
+
+async function exportSessions() {
+  const r = await tally.exportSessions(filteredGroups().flatMap(members).map((s) => s.id));
+  if (r.ok) toast(`${r.count} chat${r.count === 1 ? '' : 's'} exported`);
+  else if (r.error) toast(r.error, 4000);
+}
+
+function renderSessionList() {
+  const el = $('#sessList');
+  if (!el) return;
+  if (!sess.list) { setHTML(el, '<div class="panel"><div class="hint" style="margin:0">Loading chats…</div></div>'); return; }
+  const q = sess.filter.trim().toLowerCase();
+  const groups = filteredGroups();
+  // A chat and its copies stay together, so they are all listed as open if one of them is.
+  const isOpen = (g) => members(g).some((s) => s.open);
+  const open = groups.filter(isOpen);
+  const rest = groups.filter((g) => !isOpen(g));
+  const shown = sess.all || q ? rest : rest.slice(0, SESSIONS_SHOWN);
+  const more = rest.length - shown.length;
+  setHTML(el, `${open.length ? `<div class="panel"><h3>Open now <span>${open.flatMap(members).filter((s) => s.open).length}</span></h3>${open.map(groupRows).join('')}</div>` : ''}
+    <div class="panel"><h3>Recent <span>${rest.length}</span></h3>${shown.map(groupRows).join('') || `<div class="hint" style="margin:0">${q ? 'No chat matches.' : 'No saved chats yet.'}</div>`}
+      ${more ? `<div style="text-align:center;margin-top:12px"><button class="btn" data-act="sessall">Show ${more} more</button></div>` : ''}</div>`);
+}
+
+const SIGN_IN = { signed_out: 'Signed out', expired: 'Sign-in expired' };
+
+function openSessionModal(id) {
+  const s = (sess.list || []).find((x) => x.id === id);
+  if (!s) return;
+  const m = $('#modal');
+  const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; m.ondblclick = null; };
+  const list = Fmt.byHeadroom(state.accounts.filter((a) => s.accountIds.includes(a.id)));
+  const owner = acc(s.ownerId);
+  let opening = false; // checking the chat takes a moment, and a double click must not open it twice
+  m.ondblclick = null;
+  m.innerHTML = `<div class="modal"><h2>Continue “${E(sessionTitle(s))}”</h2>
+    <p>Choose the account to continue with. It opens in <span class="path">${E(s.folder)}</span></p>
+    <div class="folder-list">${list.map((a) => {
+      const left = Fmt.headroom(a.usage);
+      const tag = !owner && !s.ownerGone ? '' : owner && a.id === owner.id ? '<em>This chat</em>' : '<em class="warn">Makes a copy</em>';
+      return `<button class="folder-row" data-acc="${a.id}" ${a.status === 'signed_out' ? 'disabled' : ''}>${avatar(a, 32)}
+        <span class="fm"><b>${E(a.label)}${tag}</b><span>${E(a.profile && a.profile.plan ? a.profile.plan.name : '')}</span></span>
+        <span class="fs">${SIGN_IN[a.status] ? SIGN_IN[a.status] : left == null ? 'No limit data' : `<b>${Fmt.pct(Math.max(0, left))}%</b> left`}</span></button>`;
+    }).join('')}</div>
+    ${s.ownerGone || (owner && list.length > 1) ? `<div class="hint" style="margin:14px 0 0">This chat belongs to ${owner ? `<b>${E(owner.label)}</b>` : 'an account that is not in Tally'}. If you write in it with another account, Claude Code continues in a copy, and the new messages are only saved there.</div>` : ''}
+    <div class="hint" style="margin:14px 0 0">This chat takes ${Fmt.bytes(s.size)}. Continuing a long chat uses more of the account's limit, because Claude reads it again.</div>
+    <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button></div></div>`;
+  m.hidden = false;
+  m.onclick = async (e) => {
+    if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(); return; }
+    const row = e.target.closest('[data-acc]');
+    if (!row || opening) return;
+    opening = true;
+    const r = await tally.openSession(s.id, row.dataset.acc);
+    opening = false;
+    if (r && r.ok) { close(); toast(`Opening “${sessionTitle(s)}”…`); setTimeout(loadSessions, 4000); } else { toast((r && r.error) || 'Could not open terminal', 4000); loadSessions(); }
+  };
+}
+
+function openRenameModal(id) {
+  const s = (sess.list || []).find((x) => x.id === id);
+  if (!s) return;
+  const m = $('#modal');
+  const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; m.ondblclick = null; };
+  m.ondblclick = null;
+  m.innerHTML = `<div class="modal"><h2>Rename session</h2><p>The name is only used in Tally. Leave it empty to use the chat's own title.</p>
+    <div class="field"><input class="input" id="sessName" maxlength="80" value="${E(s.inherited ? '' : s.name || '')}" placeholder="${E(s.inherited ? s.name : s.title || folderName(s.folder))}"/></div>
+    <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo">Save</button></div></div>`;
+  m.hidden = false;
+  $('#sessName').select();
+  m.onclick = async (e) => {
+    if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(); return; }
+    if (!e.target.closest('#fgo')) return;
+    await tally.renameSession(s.id, $('#sessName').value);
+    close();
+    loadSessions();
+  };
+}
+
 // ---------- settings ----------
 function renderSettings() {
   const s = state.settings;
@@ -670,6 +837,7 @@ function render(full) {
   ANIM = full ? 'fade-in' : '';
   renderSidebar();
   if (state.view === 'overview') renderOverview();
+  else if (state.view === 'sessions') renderSessions(full);
   else if (state.view === 'activity') renderActivity();
   else if (state.view === 'settings') { if (full) renderSettings(); }
   else if (state.view === 'detail') renderDetail(full);
@@ -744,6 +912,14 @@ document.addEventListener('click', async (e) => {
       case 'refresh': spinOnce(act); await tally.refresh(id); break;
       case 'folder': tally.openFolder(id); break;
       case 'back': go('overview'); break;
+      case 'sesscontinue': openSessionModal(id); break;
+      case 'sessrename': openRenameModal(id); break;
+      case 'sesscopyfolder': copySession(id, 'folder'); break;
+      case 'sesscopycommand': copySession(id, 'command'); break;
+      case 'sessearlier': if (!sess.expanded.delete(id)) sess.expanded.add(id); renderSessionList(); break;
+      case 'sessclear': $('#sessFilter').value = ''; setSessionFilter(''); $('#sessFilter').focus(); break;
+      case 'sessexport': exportSessions(); break;
+      case 'sessall': sess.all = true; renderSessionList(); break;
       case 'pickwork': { const p = await tally.pickWorkDir(); if (p) $('#fWork').value = p; break; }
       case 'save': {
         await tally.updateAccount(id, { label: $('#fLabel').value.trim() || 'Account', workDir: $('#fWork').value.trim(), notes: $('#fNotes').value });
@@ -853,4 +1029,5 @@ document.addEventListener('visibilitychange', () => {
   $('#btnPin').classList.toggle('on', !!state.settings.alwaysOnTop);
   render(true);
   setInterval(tick, 1000);
+  setInterval(() => { if (state.view === 'sessions' && !document.hidden) loadSessions(); }, 5000);
 })();

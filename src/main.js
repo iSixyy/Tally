@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification, dialog, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -8,6 +8,7 @@ const { duration } = require('./core/duration');
 const { spawn } = require('child_process');
 const { Store, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR } = require('./core/store');
 const sharing = require('./core/sharing');
+const sessions = require('./core/sessions');
 const { LocalUsage } = require('./core/localUsage');
 const { AccountMonitor } = require('./core/monitor');
 const { watchAlerts } = require('./core/alerts');
@@ -462,6 +463,58 @@ function registerIpc() {
     openTerminal(acc, 'claude' + flag, folder);
     return { ok: true };
   });
+  const namedSessions = async () => sessions.nameSessions(await sessions.listSessions(store.accounts), store.sessionNames)
+    .map((s) => ({ ...s, owner: (store.find(s.ownerId) || {}).label || null }));
+
+  // configDir: only for chats that the default account can't open, where the command alone is not enough.
+  const configDirFor = (s) => {
+    const dirs = s.accountIds.map((id) => store.find(id)).filter(Boolean).map((a) => a.configDir);
+    return dirs.some(isDefaultDir) ? null : dirs[0] || null;
+  };
+
+  ipcMain.handle('sessions:list', async () => (await namedSessions())
+    .map((s) => ({ ...s, command: sessions.resumeCommand(s.id), configDir: configDirFor(s) })));
+
+  // what: command | folder
+  ipcMain.handle('sessions:copy', async (_e, { id, what }) => {
+    const s = (await namedSessions()).find((x) => x.id === id);
+    if (!s) return false;
+    clipboard.writeText(what === 'folder' ? s.folder : sessions.resumeCommand(s.id));
+    return true;
+  });
+
+  ipcMain.handle('sessions:export', async (_e, ids) => {
+    const wanted = new Set(ids);
+    const list = (await namedSessions()).filter((s) => wanted.has(s.id));
+    if (!list.length) return { ok: false, error: 'There is nothing to export.' };
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Export sessions',
+      defaultPath: path.join(app.getPath('documents'), 'claude-sessions.txt'),
+      filters: [{ name: 'Text file', extensions: ['txt'] }],
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    try {
+      fs.writeFileSync(r.filePath, sessions.exportText(list));
+      return { ok: true, count: list.length };
+    } catch (e) {
+      return { ok: false, error: 'Could not save the file: ' + e.message };
+    }
+  });
+
+  ipcMain.handle('sessions:open', async (_e, { id, accountId }) => {
+    // Looked up again, so only a real chat id ever reaches the command line.
+    const s = (await sessions.listSessions(store.accounts, { fresh: true })).find((x) => x.id === id);
+    const acc = store.find(accountId);
+    if (!s) return { ok: false, error: 'That chat no longer exists.' };
+    if (!acc || !s.accountIds.includes(accountId)) return { ok: false, error: 'That account does not share this chat.' };
+    if (s.open) return { ok: false, error: 'That chat is already open. Close it first to continue it here.' };
+    if (!s.folderExists) return { ok: false, error: 'The folder of that chat does not exist.' };
+    openTerminal(acc, sessions.resumeCommand(s.id), s.folder);
+    return { ok: true };
+  });
+
+  ipcMain.handle('sessions:rename', (_e, { id, name }) => { store.renameSession(id, name); return true; });
+
   ipcMain.handle('account:login', (_e, id) => {
     const acc = store.find(id);
     if (acc) openTerminal(acc, 'claude auth login');

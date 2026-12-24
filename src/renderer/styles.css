@@ -437,6 +437,32 @@ textarea.input { resize: vertical; min-height: 64px; }
 .share-row .hs.err { background: rgba(255,93,108,0.12); color: #ff8f99; }
 .toggle.busy { opacity: 0.5; pointer-events: none; }
 
+/* sessions */
+#sessList { margin-top: 16px; }
+.sess-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--border); }
+.panel h3 + .sess-row { border-top: 0; padding-top: 0; }
+.sess-row .fi { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); flex-shrink: 0; }
+.sess-row .fm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sess-row .fm b { font-weight: 600; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sess-row .sess-title, .sess-row .path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess-row .sess-edit { width: 24px; height: 24px; opacity: 0; flex-shrink: 0; }
+.sess-row:hover .sess-edit, .sess-row .sess-edit:focus-visible { opacity: 1; }
+.sess-row .fs { text-align: right; font-size: 12px; color: var(--text-3); white-space: nowrap; line-height: 1.4; }
+.sess-row .sess-go { width: 150px; display: flex; justify-content: flex-end; flex-shrink: 0; }
+.sess-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sess-row .sess-copy { width: 22px; height: 22px; flex-shrink: 0; }
+.sess-row .sess-copy svg { width: 13px; height: 13px; }
+.folder-row:disabled { opacity: 0.45; cursor: not-allowed; }
+.sess-owner { font-style: normal; font-size: 10.5px; font-weight: 650; padding: 1px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; margin-left: 4px; color: var(--c, var(--text-2)); background: var(--surface-2); }
+.sess-row.copy { margin-left: 44px; }
+.folder-row .fm em.warn { background: rgba(255, 178, 74, 0.16); color: #ffcf8a; }
+.sess-earlier { align-self: flex-start; margin-top: 3px; font-size: 12px; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
+.sess-earlier:hover { color: var(--text); }
+.search { position: relative; flex: 1; display: flex; }
+.search .input { padding-right: 40px; }
+.search .icon-btn { position: absolute; right: 5px; top: 50%; width: 28px; height: 28px; transform: translateY(-50%); }
+.search .icon-btn[hidden] { display: none; }
+
 /* Each card lives in its own slot so updates only touch the cards that changed. */
 .card-slot { min-width: 0; }
 .card-slot > .card { height: 100%; }

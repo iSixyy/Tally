@@ -15,6 +15,11 @@ const Fmt = {
     if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + 'K';
     return String(Math.round(n));
   },
+  bytes(n) {
+    if (n >= 999.5e6) return (n / 1e9).toFixed(1) + ' GB';
+    if (n >= 999.5e3) return Math.round(n / 1e6) + ' MB';
+    return Math.max(1, Math.round(n / 1e3)) + ' KB';
+  },
   pct(n) {
     if (n == null) return '–';
     return n < 9.95 && n % 1 ? n.toFixed(1) : String(Math.round(n));
@@ -35,6 +40,45 @@ const Fmt = {
     if (!iso) return '';
     const d = new Date(iso);
     return d.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  },
+  // Percentage left on the tightest limit; null while unknown. A window that already
+  // reset says nothing about now.
+  headroom(usage) {
+    const used = usage ? [usage.session, usage.weekly]
+      .filter((w) => w && !(w.resetsAt && Date.parse(w.resetsAt) <= Date.now())).map((w) => w.percent) : [];
+    return used.length ? Math.max(0, 100 - Math.max(...used)) : null;
+  },
+  // Most left first; accounts that need a sign-in go last, whatever their old data says.
+  byHeadroom(accounts) {
+    const rank = (a) => (a.status === 'signed_out' ? -3 : a.status === 'expired' ? -2 : this.headroom(a.usage) ?? -1);
+    return [...accounts].sort((a, b) => rank(b) - rank(a));
+  },
+  // Groups each chat with its copies, where the most recent of them would be. When the
+  // account of a chat is not in Tally and the chat was continued in a copy, the copy takes
+  // its place and the chat goes to `earlier`.
+  groupCopies(list) {
+    const byId = new Map(list.map((s) => [s.id, s]));
+    const ancestors = (s) => {
+      const out = [];
+      for (let p = byId.get(s.copyOf); p; p = byId.get(p.copyOf)) {
+        if (p === s || out.includes(p)) return [];
+        out.push(p);
+      }
+      return out;
+    };
+    const continued = new Set(list.filter((s) => !s.ownerGone).flatMap(ancestors));
+    const groups = new Map();
+    for (const s of list) {
+      const root = ancestors(s).pop() || s;
+      if (!groups.has(root)) groups.set(root, []);
+      groups.get(root).push(s);
+    }
+    return [...groups].map(([root, members]) => {
+      const earlier = members.filter((s) => s.ownerGone && !s.open && continued.has(s));
+      const left = members.filter((s) => !earlier.includes(s));
+      const head = left.includes(root) ? root : left[0];
+      return { head, copies: left.filter((s) => s !== head), earlier };
+    });
   },
   ago(ts) {
     if (!ts) return 'never';

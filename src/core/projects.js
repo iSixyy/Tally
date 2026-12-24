@@ -94,4 +94,4 @@ function folderInfo(configDir, folder) {
   return { path: path.resolve(folder), sessions: files.length, lastUsed: files.length ? files[0].mtime : null, exists: isDir(folder) };
 }
 
-module.exports = { listProjects, folderInfo, isDir };
+module.exports = { listProjects, folderInfo, isDir, encodeProjectPath, claudeJsonPath };
