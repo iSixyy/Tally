@@ -2,6 +2,11 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Tally MCP server: add Tally to Claude Code from Settings, per account, and Claude can ask for your plan limits, saved chats and token activity. Read-only, with no tokens or emails. The Claude Code config is backed up before every change.
+
 ## [1.1.0] - 2026-12-24
 
 ### Added

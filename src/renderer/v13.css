@@ -1,0 +1,15 @@
+/* ---------- v1.3: Claude Code integration ---------- */
+.int-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.int-row {
+  display: grid; grid-template-columns: minmax(140px, 1fr) repeat(var(--int-cols, 1), minmax(170px, auto)); align-items: center; gap: 12px;
+  padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.18); border: 1px solid var(--border);
+}
+.int-row.int-head { background: none; border-color: transparent; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-3); }
+.int-acc { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.int-acc b { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.int-cell { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.int-chip { font-style: normal; font-size: 11px; font-weight: 650; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.int-chip.on { background: rgba(61,214,181,0.12); color: var(--ok); }
+.int-chip.warn { background: rgba(255,184,77,0.12); color: var(--warn); }
+.int-chip.err { background: rgba(255,93,108,0.12); color: #ff8f99; }
+.int-cell .btn { padding: 6px 12px; }

@@ -15,6 +15,7 @@ const { watchAlerts } = require('./core/alerts');
 const api = require('./core/api');
 const projects = require('./core/projects');
 const { loginItem, needsRegistering } = require('./core/loginItem');
+const { registerV13 } = require('./features/v13');
 
 const captureArg = process.argv.find((a) => a.startsWith('--capture='));
 const CAPTURE = captureArg ? captureArg.slice('--capture='.length) : null;
@@ -31,6 +32,7 @@ let win = null;
 let tray = null;
 let store = null;
 let quitting = false;
+let v13 = null; // v1.3 features: Claude Code integration, sync, library, hand-off
 const monitors = new Map();
 const notified = new Map(); // limitKey -> highest level notified
 
@@ -174,6 +176,7 @@ function broadcast() {
     lastSent = json;
     send('state', { accounts });
     updateTray(accounts);
+    if (v13) v13.onState(accounts);
   }, 250);
 }
 
@@ -465,6 +468,8 @@ function registerIpc() {
   });
   const namedSessions = async () => sessions.nameSessions(await sessions.listSessions(store.accounts), store.sessionNames)
     .map((s) => ({ ...s, owner: (store.find(s.ownerId) || {}).label || null }));
+
+  v13 = registerV13({ ipcMain, app, store, isDefaultDir, getAccounts: snapshotAll, listNamedSessions: namedSessions, clipboard, dialog, getWin: () => win });
 
   // configDir: only for chats that the default account can't open, where the command alone is not enough.
   const configDirFor = (s) => {

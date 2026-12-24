@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('tally', {
   openFolder: invoke('account:folder'),
   pickWorkDir: invoke('account:pick-workdir'),
   openUrl: invoke('open:url'),
+  // v1.3 features talk to their own handlers; only "v13:" channels are reachable.
+  v13: (channel, ...args) => (/^v13:[a-z:-]+$/.test(channel) ? ipcRenderer.invoke(channel, ...args) : Promise.reject(new Error('Unknown channel'))),
   minimize: () => ipcRenderer.send('window:minimize'),
   maximize: () => ipcRenderer.send('window:maximize'),
   close: () => ipcRenderer.send('window:close'),
