@@ -23,7 +23,18 @@ module.exports = [
   },
   {
     files: ['src/renderer/app.js'],
-    languageOptions: { globals: { Fmt: 'readonly', tally: 'readonly' } },
+    languageOptions: { globals: { Fmt: 'readonly', tally: 'readonly', Hub: 'readonly' } },
+  },
+  {
+    // hub.js runs after app.js in the same page and uses its helpers.
+    files: ['src/renderer/hub.js'],
+    languageOptions: {
+      globals: {
+        Fmt: 'readonly', tally: 'readonly', state: 'readonly', main: 'readonly', E: 'readonly', ICONS: 'readonly',
+        ANIM: 'readonly', setHTML: 'readonly', toast: 'readonly', tipHtml: 'readonly', tipAttr: 'readonly', bar: 'readonly',
+        fillTimes: 'readonly', $: 'readonly', go: 'readonly', sess: 'readonly', renderSessionList: 'readonly',
+      },
+    },
   },
   {
     // Feature scripts share app.js's page-global helpers.

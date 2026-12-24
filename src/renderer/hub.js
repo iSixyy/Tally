@@ -1,0 +1,381 @@
+'use strict';
+// The AI Hub page (other AI coding tools, API spend, local models, weekly summary) and smart chat
+// search on the Sessions page. Uses the
+// helpers that app.js defines (E, Fmt, setHTML, main, toast, tipHtml, tipAttr, ICONS).
+
+/* exported Hub */
+const Hub = (() => {
+  const st = { tools: null, loading: false, spend: null, keys: null, spendLoading: false, ollama: null, settings: null };
+  const TOOL_COLORS = { codex: '#F4F4F5', gemini: '#A9B9CB', cursor: '#BDBDC4', windsurf: '#A3C2B5' };
+  const KEY_FOR = { anthropic: 'anthropic-admin', openai: 'openai-admin', openrouter: 'openrouter', claudeapi: 'anthropic-api' };
+  const KEY_NAME = { claudeapi: 'Anthropic API (summaries)' };
+  const KEY_HELP = {
+    anthropic: 'An Admin API key (sk-ant-admin…) from the Claude Console. It can read usage and cost; Tally only reads.',
+    openai: 'An admin key from the OpenAI platform (Organization → Admin keys).',
+    openrouter: 'Any OpenRouter API key. Tally reads the usage of that key.',
+    claudeapi: 'A regular Anthropic API key (sk-ant-api…) from the Claude Console. It is used only when you ask for a weekly summary with the Anthropic API, and that use is billed to your API account.',
+  };
+
+  // ---------- coding tools ----------
+  async function loadTools() {
+    if (st.loading) return;
+    st.loading = true;
+    try { st.tools = await tally.hub.tools(); } catch { st.tools = st.tools || []; }
+    st.loading = false;
+    if (state.view === 'tools') drawTools();
+  }
+
+  function limitLine(l) {
+    if (!l || !l.primary) return '';
+    const w = l.primary;
+    const span = w.windowMinutes >= 1440 ? `${Math.round(w.windowMinutes / 1440)}-day` : w.windowMinutes ? `${Math.round(w.windowMinutes / 60)}-hour` : '';
+    const reset = w.resetsAt ? ` · resets ${E(Fmt.resetDay(new Date(w.resetsAt).toISOString()))}` : '';
+    const color = Fmt.level(w.usedPercent) || '#E4E4E7';
+    const plan = l.plan ? l.plan.charAt(0).toUpperCase() + l.plan.slice(1) + ' plan' : 'Plan';
+    return `<div class="bar-row" style="margin-top:12px"><div class="top"><span>${E(plan)}${span ? ' · ' + span + ' window' : ''}</span><b class="num">${Fmt.pct(w.usedPercent)}%</b></div>
+      ${bar(w.usedPercent, color, tipHtml('Plan limit (from Codex logs)', [[color, 'Used', Fmt.pct(w.usedPercent) + '%']], `As of <span data-ago="${l.at}"></span>${reset}`))}</div>`;
+  }
+
+  function toolCard(t) {
+    const color = TOOL_COLORS[t.id] || '#E4E4E7';
+    const status = t.installed ? (t.lastActivity ? `Last active <span data-ago="${t.lastActivity}"></span>` : 'Installed') : 'Not found on this computer';
+    const head = `<div class="card-head"><div class="avatar" style="background:${color}">${E(t.name.charAt(0))}</div>
+      <div class="card-title"><div class="name">${E(t.name)}</div><div class="email">${status}</div></div>
+      <button class="btn hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">Dashboard</button></div>`;
+    if (!t.installed) return `<div class="card hub-tool off" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
+    if (t.kind === 'presence') return `<div class="card hub-tool" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
+    const top = Object.entries(t.models || {}).sort((a, b) => b[1].total - a[1].total).slice(0, 3);
+    const days = t.days || [];
+    const dayMax = Math.max(1, ...days.map((d) => d.total));
+    const chart = days.map((d, i) => {
+      const tip = tipHtml(new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }),
+        [[color, 'Tokens', Fmt.tokens(d.total)], ['', 'Output', Fmt.tokens(d.output)], ['', 'Turns', String(d.turns)]]);
+      return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="height:${Math.max(2, (d.total / dayMax) * 100)}%;background:linear-gradient(180deg,${color},${color}55)"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
+    }).join('');
+    return `<div class="card hub-tool" style="--c:${color}">${head}
+      <div class="hub-stats">
+        <div><span>Today</span><b class="num">${Fmt.tokens(t.today ? t.today.total : 0)}</b></div>
+        <div><span>Last 7 days</span><b class="num">${Fmt.tokens(t.week ? t.week.total : 0)}</b></div>
+        <div><span>Turns</span><b class="num">${t.week ? t.week.turns : 0}</b></div>
+        <div><span>Sessions</span><b class="num">${t.sessions || 0}</b></div>
+      </div>
+      <div class="chart hub-mini">${chart}</div>
+      ${top.length ? `<div class="hint" style="margin:10px 0 0">${top.map(([m, v]) => `${E(m)} · ${Fmt.tokens(v.total)}`).join('<br/>')}</div>` : ''}
+      ${limitLine(t.limits)}
+      <div class="hint" style="margin:10px 0 0">${E(t.note)}</div>
+    </div>`;
+  }
+
+  function drawTools() {
+    const el = $('#hubTools');
+    if (!el) return;
+    if (!st.tools) { setHTML(el, '<div class="hint">Looking for AI tools…</div>'); return; }
+    setHTML(el, `<div class="grid">${st.tools.map(toolCard).join('')}</div>`);
+    fillTimes(el);
+  }
+
+  // ---------- API spend ----------
+  async function loadSpend(force) {
+    if (st.spendLoading) return;
+    st.spendLoading = true;
+    try { [st.spend, st.keys] = await Promise.all([tally.hub.spend(!!force), tally.hub.keys()]); } catch { st.spend = st.spend || []; }
+    st.spendLoading = false;
+    if (state.view === 'tools') { drawSpend(); drawWeekly(); }
+  }
+
+  const money = (v) => (v == null ? '–' : '$' + Number(v).toFixed(2));
+
+  function spendCard(p) {
+    const status = p.connected ? (p.at ? `Updated <span data-ago="${p.at}"></span>` : 'Connected') : 'Not connected';
+    const head = `<div class="card-head"><div class="avatar" style="background:#BDBDC4">$</div>
+      <div class="card-title"><div class="name">${E(p.name)}</div><div class="email">${status}</div></div>
+      <button class="btn hub-dash" data-act="hubopen" data-url="${E(p.dashboard)}">Dashboard</button></div>`;
+    if (!p.connected) {
+      return `<div class="card hub-tool off">${head}<div class="hint" style="margin:14px 0 0">${E(KEY_HELP[p.id])}</div>
+        <div class="hub-actions"><button class="btn primary" data-act="hubkey" data-id="${p.id}">Connect</button></div></div>`;
+    }
+    const until = p.dataUntil ? new Date(p.dataUntil).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    const body = p.error
+      ? `<div class="hint" style="margin:14px 0 0;color:#ff8f99">${E(p.error)}</div>`
+      : `<div class="hub-stats" style="grid-template-columns:repeat(2,1fr)">
+          <div><span>Today (UTC)</span><b class="num">${money(p.today)}</b></div>
+          <div><span>This month</span><b class="num">${money(p.month)}</b></div></div>
+        ${p.limitRemaining != null ? `<div class="hub-kv"><span>Key limit left</span><b>${money(p.limitRemaining)}</b></div>` : ''}
+        ${until ? `<div class="hub-kv"><span>Complete data until</span><b>${E(until)}</b></div>` : ''}
+        <div class="hint" style="margin:10px 0 0">${E(p.note || '')}</div>`;
+    return `<div class="card hub-tool">${head}${body}
+      <div class="hub-actions"><button class="btn" data-act="hubkey" data-id="${p.id}">Change key</button><button class="btn danger" data-act="hubkeydel" data-id="${p.id}">Disconnect</button></div></div>`;
+  }
+
+  function drawSpend() {
+    const el = $('#hubSpend');
+    if (!el) return;
+    if (!st.spend) { setHTML(el, '<div class="hint">Loading…</div>'); return; }
+    const warn = st.keys && !st.keys.secure ? '<div class="hint" style="color:#ff8f99">Secure storage is not available on this computer, so keys cannot be saved.</div>' : '';
+    setHTML(el, warn + `<div class="grid">${st.spend.map(spendCard).join('')}</div>`);
+    fillTimes(el);
+  }
+
+  function keyModal(id) {
+    const p = (st.spend || []).find((x) => x.id === id) || (KEY_NAME[id] ? { id, name: KEY_NAME[id] } : null);
+    if (!p) return;
+    const m = $('#modal');
+    const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
+    m.innerHTML = `<div class="modal"><h2>Connect ${E(p.name)}</h2><p>${E(KEY_HELP[id])}</p>
+      <div class="field"><label>API key</label><input class="input" id="hubKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key"/></div>
+      <div class="hint">The key is encrypted with the secure storage of your system and only sent to ${E(p.name)}. Tally never shows it again.</div>
+      <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo">Save</button></div></div>`;
+    m.hidden = false;
+    $('#hubKey').focus();
+    m.onclick = async (e) => {
+      if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(); return; }
+      if (!e.target.closest('#fgo')) return;
+      const r = await tally.hub.setKey(KEY_FOR[id], $('#hubKey').value);
+      if (!r.ok) { toast(r.error, 5000); return; }
+      close();
+      toast('Key saved');
+      loadSpend(true);
+      drawWeekly();
+    };
+  }
+
+  // ---------- local models (Ollama) ----------
+  async function loadOllama() {
+    try { [st.ollama, st.settings] = await Promise.all([tally.hub.ollama(), tally.hub.settings()]); } catch { st.ollama = { running: false }; }
+    if (state.view === 'tools') { drawOllama(); drawWeekly(); }
+  }
+
+  const gb = (n) => (n ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : '–');
+
+  function drawOllama() {
+    const el = $('#hubOllama');
+    if (!el) return;
+    const o = st.ollama;
+    if (!o) { setHTML(el, '<div class="hint">Checking…</div>'); return; }
+    const url = (st.settings && st.settings.ollamaUrl) || o.url || '';
+    const head = `<div class="card-head"><div class="avatar" style="background:#E4E4E7">O</div>
+      <div class="card-title"><div class="name">Ollama ${o.version ? `<span class="hint" style="margin:0">v${E(o.version)}</span>` : ''}</div><div class="email">${E(url)}</div></div>
+      <span class="hub-pill ${o.running ? 'ok' : ''}">${o.running ? 'Running' : 'Not running'}</span></div>`;
+    const loaded = new Map((o.loaded || []).map((m) => [m.name, m]));
+    const rows = (o.models || []).map((m) => {
+      const l = loaded.get(m.name);
+      const meta = [m.parameters, m.quantization, gb(m.size)].filter(Boolean).join(' · ');
+      return `<div class="hub-kv"><span>${E(m.name)}${m.embedding ? ' <em class="stag">embeddings</em>' : ''}</span><b>${E(meta)}${l ? ` · <span style="color:var(--ok)">loaded${l.vram ? ', ' + gb(l.vram) + ' VRAM' : ''}</span>` : ''}</b></div>`;
+    }).join('');
+    const body = o.running
+      ? (rows || '<div class="hint" style="margin:14px 0 0">No models installed yet. Run <span class="path">ollama pull llama3.2</span>.</div>')
+      : '<div class="hint" style="margin:14px 0 0">Install Ollama from ollama.com and start it to use local models for smart search and summaries. Nothing leaves your computer.</div>';
+    setHTML(el, `<div class="panel">${head}<div style="margin-top:12px">${body}</div>
+      <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button></div></div>`);
+  }
+
+  // ---------- weekly summary ----------
+  const week = { latest: null, busy: false, loaded: false };
+
+  async function loadWeekly() {
+    try { week.latest = await tally.hub.weekly(); } catch { week.latest = null; }
+    week.loaded = true;
+    if (state.view === 'tools') drawWeekly();
+  }
+
+  // A small, safe Markdown subset: headings, bullets and bold. Everything is escaped first.
+  function markdown(text) {
+    const out = [];
+    let list = false;
+    for (const raw of String(text || '').split('\n')) {
+      const line = E(raw).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      const h = line.match(/^#{1,4}\s+(.*)$/);
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${li[1]}</li>`); continue; }
+      if (list) { out.push('</ul>'); list = false; }
+      if (h) out.push(`<h4>${h[1]}</h4>`);
+      else if (line.trim()) out.push(`<p>${line}</p>`);
+    }
+    if (list) out.push('</ul>');
+    return out.join('');
+  }
+
+  function drawWeekly() {
+    const el = $('#hubWeekly');
+    if (!el) return;
+    const cfg = st.settings || { summaryProvider: 'ollama', summaryModel: '' };
+    const anthropic = cfg.summaryProvider === 'anthropic';
+    const keyOk = st.keys && st.keys.saved && st.keys.saved['anthropic-api'];
+    const chatModels = ((st.ollama && st.ollama.models) || []).filter((m) => !m.embedding).map((m) => m.name);
+    const modelPick = anthropic
+      ? `<span class="hint" style="margin:0">Model: claude-opus-5-5 · ${keyOk ? 'key saved' : 'no key yet'}</span><button class="btn hub-dash" data-act="hubkey" data-id="claudeapi">${keyOk ? 'Change key' : 'Add key'}</button>`
+      : `<select class="input" id="hubSumModel" style="max-width:240px">${['', ...chatModels].map((m) => `<option value="${E(m)}" ${m === cfg.summaryModel ? 'selected' : ''}>${m ? E(m) : 'First installed chat model'}</option>`).join('')}</select>`;
+    const privacy = anthropic
+      ? 'Sends a short digest (folder names, chat names and a few of your prompts from this week) to Anthropic.'
+      : 'Runs on this computer with Ollama. Nothing leaves your computer.';
+    const l = week.latest;
+    const result = l
+      ? `<div class="hub-summary">${markdown(l.text)}</div><div class="hint" style="margin:10px 0 0">Written <span data-ago="${l.at}"></span> by ${E(l.model || l.provider)} (${l.provider === 'anthropic' ? 'Anthropic API' : 'Ollama, on this computer'}) from ${l.chats} chats.</div>`
+      : `<div class="hint" style="margin:0">${week.loaded ? 'No summary yet.' : 'Loading…'}</div>`;
+    setHTML(el, `<div class="panel">
+      <div class="hub-actions" style="margin:0 0 14px">
+        <div class="seg"><button class="${anthropic ? '' : 'on'}" data-act="hubsumprov" data-id="ollama">Local (Ollama)</button><button class="${anthropic ? 'on' : ''}" data-act="hubsumprov" data-id="anthropic">Anthropic API</button></div>
+        ${modelPick}
+        <button class="btn primary" data-act="hubsumgen" ${week.busy ? 'disabled' : ''}>${week.busy ? 'Writing…' : 'Write this week\'s summary'}</button>
+      </div>
+      <div class="hint" style="margin:0 0 14px">${E(privacy)}</div>
+      ${result}</div>`);
+    fillTimes(el);
+    const sel = $('#hubSumModel');
+    if (sel) sel.onchange = async () => { const r = await tally.hub.setSettings({ summaryModel: sel.value }); if (r.ok) st.settings = r.settings; };
+  }
+
+  async function generateWeekly() {
+    week.busy = true;
+    drawWeekly();
+    const r = await tally.hub.generateWeekly();
+    week.busy = false;
+    if (r.ok) { week.latest = r.result; toast('Summary ready'); } else toast(r.error, 6000);
+    drawWeekly();
+  }
+
+  // ---------- smart chat search (Sessions page) ----------
+  // Off by default. When on, a search asks the local index (Ollama embeddings) and the
+  // chats are ranked by meaning; until the answer arrives, or if it fails, the plain
+  // text search is used.
+  const smart = { on: localStorage.getItem('tally.smartSearch') === '1', status: null, q: '', scores: null, error: null, timer: null, progress: null };
+  const MIN_SCORE = 0.45;
+
+  function sessionsToolbar() {
+    return `<button class="btn ${smart.on ? 'primary' : ''}" data-act="hubsmart" title="Search by meaning with a local model (Ollama)">${ICONS.search}Smart</button>`;
+  }
+
+  async function loadSmartStatus() {
+    try { smart.status = await tally.hub.searchStatus(); } catch { smart.status = null; }
+    drawSmartInfo();
+  }
+
+  function drawSmartInfo() {
+    const el = $('#hubSmartInfo');
+    if (!el) return;
+    if (!smart.on) { setHTML(el, ''); return; }
+    const s = smart.status;
+    let text;
+    if (smart.progress && !smart.progress.finished) text = `Indexing chats… ${smart.progress.done || 0} of ${smart.progress.total || 0} <button class="btn hub-dash" data-act="hubsmartcancel">Stop</button>`;
+    else if (smart.error) text = `<span style="color:#ff8f99">${E(smart.error)}</span> Plain text search is used.`;
+    else if (s && s.indexed && s.model === s.embedModel) text = `Smart search on · ${s.indexed} chats indexed with ${E(s.model)}. <button class="btn hub-dash" data-act="hubsmartbuild">Update index</button>`;
+    else text = `Smart search needs an index of your chats, made on this computer with ${E((s && s.embedModel) || 'an embedding model')}. <button class="btn hub-dash" data-act="hubsmartbuild">Build index</button>`;
+    setHTML(el, `<div class="hint hub-smart">${text}</div>`);
+  }
+
+  async function buildIndex() {
+    smart.error = null;
+    const r = await tally.hub.buildSearch();
+    if (!r.ok) { smart.error = r.error; drawSmartInfo(); return; }
+    smart.progress = { done: 0, total: 0 };
+    drawSmartInfo();
+  }
+
+  tally.hub.onSearchProgress((p) => {
+    smart.progress = p;
+    if (p.finished) {
+      smart.progress = null;
+      if (p.error) smart.error = p.error;
+      else toast(p.cancelled ? 'Indexing stopped' : `Search index ready · ${p.indexed} chats`);
+      smart.scores = null;
+      loadSmartStatus();
+      if (state.view === 'sessions') renderSessionList();
+      return;
+    }
+    drawSmartInfo();
+  });
+
+  function ask(q) {
+    clearTimeout(smart.timer);
+    smart.timer = setTimeout(async () => {
+      const r = await tally.hub.search(q);
+      if (q !== smart.q) return; // a newer search is on its way
+      if (r.ok) { smart.scores = new Map(r.results.map((x) => [x.id, x.score])); smart.error = null; } else { smart.scores = null; smart.error = r.error; }
+      drawSmartInfo();
+      if (state.view === 'sessions') renderSessionList();
+    }, 350);
+  }
+
+  // Groups ranked by meaning, or null to fall back to the plain text filter.
+  function rankGroups(groups, q, members) {
+    if (!smart.on || !smart.status || !smart.status.indexed) return null;
+    if (q !== smart.q) { smart.q = q; smart.scores = null; ask(q); return null; }
+    if (!smart.scores) return null;
+    const text = (g) => members(g).some((s) => [s.name, s.title, s.folder].some((t) => t && t.toLowerCase().includes(q)));
+    const score = (g) => Math.max(0, ...members(g).map((s) => smart.scores.get(s.id) || 0));
+    return groups
+      .map((g) => ({ g, s: score(g), t: text(g) }))
+      .filter((x) => x.t || x.s >= MIN_SCORE)
+      .sort((a, b) => (b.s + (b.t ? 0.2 : 0)) - (a.s + (a.t ? 0.2 : 0)))
+      .map((x) => x.g);
+  }
+
+  async function toggleSmart(btn) {
+    smart.on = !smart.on;
+    localStorage.setItem('tally.smartSearch', smart.on ? '1' : '0');
+    btn.classList.toggle('primary', smart.on);
+    smart.q = '';
+    smart.scores = null;
+    smart.error = null;
+    if (smart.on) await loadSmartStatus(); else drawSmartInfo();
+    renderSessionList();
+  }
+
+  if (smart.on) loadSmartStatus();
+
+  // ---------- page ----------
+  function render(full) {
+    if (full || !$('#hubTools')) {
+      main._html = null;
+      main.dataset.ids = '';
+      main.innerHTML = `<div class="page-head"><div><h1>AI Hub</h1><p>Your other AI tools, side by side with your Claude Code accounts. Usage is read on this computer; API spend only with keys you add.</p></div>
+          <button class="btn" data-act="hubrefresh">${ICONS.refresh}Refresh</button></div>
+        <div class="hub-section ${ANIM}"><h2>Coding tools</h2><div id="hubTools"></div></div>
+        <div class="hub-section ${ANIM}"><h2>API spend <span class="hint">with your own keys, today and this month</span></h2><div id="hubSpend"></div></div>
+        <div class="hub-section ${ANIM}"><h2>Local models <span class="hint">Ollama on this computer</span></h2><div id="hubOllama"></div></div>
+        <div class="hub-section ${ANIM}"><h2>Weekly summary <span class="hint">what you worked on, written only when you ask</span></h2><div id="hubWeekly"></div></div>`;
+      loadTools();
+      loadSpend(false);
+      loadOllama();
+      loadWeekly();
+    }
+    drawTools();
+    drawSpend();
+    drawOllama();
+    drawWeekly();
+  }
+
+  // Clicks on hub controls (called from app.js' click handler). Returns true when handled.
+  async function onClick(act, el) {
+    if (act === 'hubopen') { if (!await tally.hub.open(el.dataset.url)) toast('That link is not allowed.'); return true; }
+    if (act === 'hubrefresh') { loadTools(); loadSpend(true); loadOllama(); return true; }
+    if (act === 'hubgo') { go('tools'); return true; }
+    if (act === 'hubsumgen') { if (!week.busy) generateWeekly(); return true; }
+    if (act === 'hubsumprov') {
+      const r = await tally.hub.setSettings({ summaryProvider: el.dataset.id });
+      if (r.ok) st.settings = r.settings;
+      drawWeekly();
+      return true;
+    }
+    if (act === 'hubsmart') { toggleSmart(el); return true; }
+    if (act === 'hubsmartbuild') { buildIndex(); return true; }
+    if (act === 'hubsmartcancel') { await tally.hub.cancelSearch(); return true; }
+    if (act === 'hubollama') { st.ollama = null; drawOllama(); loadOllama(); return true; }
+    if (act === 'hubollamaurl') {
+      const r = await tally.hub.setSettings({ ollamaUrl: $('#hubOllamaUrl').value });
+      if (!r.ok) { toast(r.error, 4000); return true; }
+      st.settings = r.settings;
+      toast('Address saved');
+      loadOllama();
+      return true;
+    }
+    if (act === 'hubkey') { keyModal(el.dataset.id); return true; }
+    if (act === 'hubkeydel') {
+      if (confirm('Disconnect this provider? The saved key is deleted.')) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }
+      return true;
+    }
+    return false;
+  }
+
+  return { render, onClick, sessionsToolbar, drawSmartInfo, rankGroups };
+})();

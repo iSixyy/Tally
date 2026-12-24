@@ -39,4 +39,23 @@ contextBridge.exposeInMainWorld('tally', {
     invoke: (ch, payload) => (/^[a-z-]+$/.test(ch) ? ipcRenderer.invoke('x:' + ch, payload) : Promise.reject(new Error('bad channel'))),
     on: (ch, fn) => { if (/^[a-z-]+$/.test(ch)) ipcRenderer.on('x:' + ch, (_e, d) => fn(d)); },
   },
+  // AI Hub page (src/hub.js)
+  hub: {
+    tools: invoke('hub:tools'),
+    open: invoke('hub:open'),
+    keys: invoke('hub:keys'),
+    setKey: (name, value) => ipcRenderer.invoke('hub:key-set', { name, value }),
+    deleteKey: invoke('hub:key-delete'),
+    spend: invoke('hub:spend'),
+    settings: invoke('hub:settings'),
+    setSettings: invoke('hub:settings-set'),
+    ollama: invoke('hub:ollama'),
+    searchStatus: invoke('hub:search-status'),
+    buildSearch: invoke('hub:search-build'),
+    cancelSearch: invoke('hub:search-cancel'),
+    search: invoke('hub:search'),
+    weekly: invoke('hub:weekly'),
+    generateWeekly: invoke('hub:weekly-generate'),
+    onSearchProgress: (fn) => ipcRenderer.on('hub:search-progress', (_e, p) => fn(p)),
+  },
 });

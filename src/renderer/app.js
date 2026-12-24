@@ -456,8 +456,9 @@ function renderSessions(full) {
     main.innerHTML = `<div class="page-head"><div><h1>Sessions</h1><p>Your saved chats. Continue any of them with the account you choose.</p></div></div>
       <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="Search by name or folder…" value="${E(sess.filter)}"/>
           <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.clear}</button></div>
-        <button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
-      <div id="sessList"></div>`;
+        ${Hub.sessionsToolbar()}<button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
+      <div id="hubSmartInfo"></div><div id="sessList"></div>`;
+    Hub.drawSmartInfo();
     $('#sessFilter').oninput = (e) => setSessionFilter(e.target.value);
     loadSessions();
   }
@@ -494,7 +495,10 @@ const members = (g) => [g.head, ...g.copies, ...g.earlier];
 // A chat and its copies are found together.
 function filteredGroups() {
   const q = sess.filter.trim().toLowerCase();
-  return Fmt.groupCopies(sess.list || [])
+  const all = Fmt.groupCopies(sess.list || []);
+  const smart = q && Hub.rankGroups(all, q, members); // smart search (hub.js), when it is on
+  if (smart) return smart;
+  return all
     .filter((g) => !q || members(g).some((s) => [s.name, s.title, s.folder].some((t) => t && t.toLowerCase().includes(q))));
 }
 
@@ -608,6 +612,9 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>Keep running in tray</b><span>Closing the window keeps Tally monitoring in the system tray.</span></div>${toggle('closeToTray')}</div>
       <div class="set-row"><div class="l"><b>Launch at sign-in</b><span>Start Tally minimized when Windows starts.</span></div>${toggle('launchAtLogin')}</div>
       <div class="set-row"><div class="l"><b>Always on top</b><span>Keep the window above other apps.</span></div>${toggle('alwaysOnTop')}</div>
+    </div>
+    <div class="panel settings ${ANIM}"><h3>AI Hub</h3>
+      <div class="set-row"><div class="l"><b>API keys, Ollama and summaries</b><span>API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.</span></div><button class="btn" data-act="hubgo">Open AI Hub</button></div>
     </div>
     <div class="panel settings ${ANIM}"><h3>Chat history</h3>
       <div class="set-row"><div class="l"><b>Share chat history across accounts</b><span>Every account reads and writes the same chats, so after switching accounts “Continue last” and “Pick a chat” show the same conversations. Chats live in <span class="path">${E(state.hub || '')}</span>.</span></div><button class="toggle ${s.shareHistory ? 'on' : ''}" data-share-toggle></button></div>
@@ -843,6 +850,7 @@ function render(full) {
   if (state.view === 'overview') renderOverview();
   else if (state.view === 'sessions') renderSessions(full);
   else if (state.view === 'activity') renderActivity();
+  else if (state.view === 'tools') Hub.render(full);
   else if (state.view === 'settings') { if (full) renderSettings(); }
   else if (state.view === 'detail') renderDetail(full);
   else if (TallyExt.views[state.view]) TallyExt.views[state.view](full);
@@ -909,6 +917,7 @@ document.addEventListener('click', async (e) => {
   if (act && !act.closest('#modal')) {
     e.stopPropagation();
     const id = act.dataset.id;
+    if (act.dataset.act.startsWith('hub') && await Hub.onClick(act.dataset.act, act)) return; // AI Hub page (hub.js)
     switch (act.dataset.act) {
       case 'add': openAddModal(); break;
       case 'discover': { const n = await tally.discover(); toast(n ? `Found ${n} new account${n > 1 ? 's' : ''}` : 'No new accounts found'); break; }

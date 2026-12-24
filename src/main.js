@@ -14,6 +14,7 @@ const { AccountMonitor } = require('./core/monitor');
 const { watchAlerts } = require('./core/alerts');
 const api = require('./core/api');
 const projects = require('./core/projects');
+const aiHub = require('./hub');
 const { loginItem, needsRegistering } = require('./core/loginItem');
 const { createV12 } = require('./v12');
 const { registerV13 } = require('./features/v13');
@@ -575,6 +576,7 @@ app.whenReady().then(() => {
     },
   });
   v12.start();
+  aiHub.register({ ipcMain, shell, app, getStore: () => store });
   createWindow();
   if (!CAPTURE) createTray();
   for (const acc of store.accounts) startMonitor(acc);
