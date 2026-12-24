@@ -73,6 +73,8 @@ function registerV13(deps) {
     await refreshSessions(true);
     writeSnapshot();
   }
+  // Integrations turned on in an earlier run get fresh data soon after start.
+  setTimeout(() => { if (wanted()) primeSnapshot(); }, 5000).unref();
 
   // ---------- IPC ----------
   ipcMain.handle('v13:integration:list', () => store.accounts.map((a) => ({

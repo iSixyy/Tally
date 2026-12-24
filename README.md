@@ -31,6 +31,10 @@ The builds are not code-signed yet, so SmartScreen may warn on first launch. Cho
 - **Tray icon and alerts:** the tray icon ring shows your highest usage. Desktop notifications fire at your threshold, at 95% and at 100%.
 - **Interactive charts:** hover any bar, ring, sparkline or limit bar to see exact values, the token breakdown and reset times.
 - **Opens Claude Code in the folder you choose:** "Open Claude Code" asks which folder to work in. It lists the folders this account has already used, with their chat count and last use, and you can also browse for one. Claude Code saves chats per folder, so the same folder keeps its history. You can start a **New chat**, **Continue last** (`claude --continue`) or **Pick a chat** (`claude --resume`).
+- **Works inside Claude Code:** add the Tally MCP server so Claude can check your limits, saved chats and activity, and turn on a status line that shows each terminal's account and usage.
+- **Sync configuration between accounts:** copy settings, MCP servers, agents, commands and skills from one account to others, with a preview, backups and undo.
+- **Library:** save and reuse prompts and CLAUDE.md templates across projects.
+- **Hand off a chat:** turn any saved chat into a clean Markdown summary to continue it in Cursor, Codex or another assistant.
 - **Lists your saved chats:** the Sessions page shows them with their name, folder, size and last use, and which ones are open now and in which account. **Continue** opens the chat in its folder with the account you choose (`claude --resume`). With shared history, any account can continue any chat. A chat belongs to the account that started it: with another one, Claude Code continues in a copy, which Tally lists under the original. If you remove the account of the original, the copy takes its place and the original stays one click away. You can also copy the command and folder of a chat, or export the list to a `.txt`.
 
 ## How accounts work
