@@ -158,14 +158,20 @@ function snapshotAll() {
   return store.accounts.map((a) => monitors.get(a.id)).filter(Boolean).map((m) => m.snapshot());
 }
 
+// Coalesces bursts of changes and skips sending when nothing changed, so the window
+// only re-renders for real updates.
+let lastSent = '';
 function broadcast() {
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
     const accounts = snapshotAll();
+    const json = JSON.stringify(accounts);
+    if (json === lastSent) return;
+    lastSent = json;
     send('state', { accounts });
     updateTray(accounts);
-  }, 200);
+  }, 250);
 }
 
 function fullState() {
@@ -192,9 +198,11 @@ function updateTray(accounts) {
     lines.push(`${a.label}: ${state}`);
   }
   const tip = lines.join('\n').slice(0, 127);
-  tray.setToolTip(tip);
-  tray.setImage(drawIcon(32, max, levelColor(max)));
+  if (tip !== trayState.tip) { trayState.tip = tip; tray.setToolTip(tip); }
+  const icon = max + '|' + levelColor(max);
+  if (icon !== trayState.icon) { trayState.icon = icon; tray.setImage(drawIcon(32, max, levelColor(max))); }
 }
+const trayState = { tip: '', icon: '' }; // only touch the shell when the tray really changes
 
 function createTray() {
   tray = new Tray(drawIcon(32, null, '#8B7CFF'));

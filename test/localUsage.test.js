@@ -57,3 +57,38 @@ test('respects session and week window starts and ignores old records', async ()
   assert.equal(s.session.messages, 1);
   assert.equal(s.week.messages, 2);
 });
+
+test('stats are cached until the records change', async () => {
+  const dir = tmpDir('cache');
+  const f = path.join(dir, 'projects', 'p', 's.jsonl');
+  write(f, line({ id: 'a' }));
+  const L = new LocalUsage(dir);
+  await L.scan();
+  const first = L.stats({});
+  assert.equal(L.stats({}), first, 'same object while nothing changed');
+  fs.appendFileSync(f, line({ id: 'b' }));
+  await L.scan();
+  const second = L.stats({});
+  assert.notEqual(second, first);
+  assert.equal(second.week.messages, 2);
+});
+
+test('one shared watcher serves every subscriber and reports whether data changed', async () => {
+  const dir = tmpDir('feed');
+  const f = path.join(dir, 'projects', 'p', 's.jsonl');
+  write(f, line({ id: 'a' }));
+  const L = new LocalUsage(dir);
+  const seenA = [];
+  const seenB = [];
+  const offA = L.subscribe((ev) => seenA.push(ev.changed));
+  const offB = L.subscribe((ev) => seenB.push(ev.changed));
+  assert.ok(L.watcher || L.fallback, 'watching started');
+  await L.refresh(false);
+  await L.refresh(false);
+  assert.deepEqual(seenA, [true, false]);
+  assert.deepEqual(seenB, [true, false]);
+  offA();
+  assert.ok(L.fallback, 'still watching while someone listens');
+  offB();
+  assert.equal(L.watcher, null, 'stopped after the last subscriber left');
+});

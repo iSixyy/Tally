@@ -90,7 +90,7 @@ function limitTip(name, l, color, localTokens) {
   const p = Math.min(100, l.percent);
   const rows = [[color, 'Used', Fmt.pct(p) + '%'], ['#3a3a48', 'Remaining', Fmt.pct(Math.max(0, 100 - p)) + '%']];
   if (localTokens != null) rows.push(['', 'Tokens in window (this PC)', Fmt.tokens(localTokens)]);
-  const foot = l.resetsAt ? `Resets ${E(Fmt.resetDay(l.resetsAt))} · in ${Fmt.countdown(l.resetsAt)}` : '';
+  const foot = l.resetsAt ? `Resets ${E(Fmt.resetDay(l.resetsAt))} · in <span data-reset="${E(l.resetsAt)}"></span>` : '';
   return tipHtml(E(name), rows, foot);
 }
 
@@ -204,15 +204,20 @@ function renderOverview() {
     return !best || p < best.p ? { a, p } : best;
   }, null);
 
-  setHTML(main, `
-    <div class="page-head"><div><h1>${Fmt.greeting()}</h1><p>${list.length} account${list.length === 1 ? '' : 's'} · ${active ? `<b style="color:var(--ok)">${active} active now</b>` : 'no live sessions'}</p></div></div>
-    <div class="tiles ${ANIM}">
+  const ids = list.map((a) => a.id).join(',');
+  if (main.dataset.ids !== ids || !$('#ovGrid')) {
+    main._html = null;
+    main.dataset.ids = ids;
+    main.innerHTML = `<div class="page-head" id="ovHead"></div><div class="tiles ${ANIM}" id="ovTiles"></div>
+      <div class="grid" id="ovGrid">${list.map((a) => `<div class="card-slot ${ANIM}" data-slot="${a.id}"></div>`).join('')}</div>`;
+  }
+  setHTML($('#ovHead'), `<div><h1>${Fmt.greeting()}</h1><p>${list.length} account${list.length === 1 ? '' : 's'} · ${active ? `<b style="color:var(--ok)">${active} active now</b>` : 'no live sessions'}</p></div>`);
+  setHTML($('#ovTiles'), `
       <div class="tile"><div class="k">${ICONS.user}Accounts</div><div class="v num">${list.length}<small>${ok.length} online</small></div><div class="h">${planSummary(list)}</div></div>
-      <div class="tile"><div class="k">${ICONS.gauge}Busiest session</div><div class="v num">${hottest ? Fmt.pct(hottest.usage.session.percent) + '<small>%</small>' : '–'}</div><div class="h">${hottest ? E(hottest.label) + ' · resets in <span data-reset="' + E(hottest.usage.session.resetsAt || '') + '">' + Fmt.countdown(hottest.usage.session.resetsAt) + '</span>' : 'No data yet'}</div></div>
+      <div class="tile"><div class="k">${ICONS.gauge}Busiest session</div><div class="v num">${hottest ? Fmt.pct(hottest.usage.session.percent) + '<small>%</small>' : '–'}</div><div class="h">${hottest ? E(hottest.label) + ' · resets in <span data-reset="' + E(hottest.usage.session.resetsAt || '') + '"></span>' : 'No data yet'}</div></div>
       <div class="tile"><div class="k">${ICONS.bolt}Most headroom</div><div class="v num">${coolest ? Fmt.pct(100 - coolest.p) + '<small>% left</small>' : '–'}</div><div class="h">${coolest ? E(coolest.a.label) : 'No data yet'}</div></div>
-      <div class="tile"><div class="k">${ICONS.cal}Tokens today</div><div class="v num">${Fmt.tokens(tokensToday)}</div><div class="h">${Fmt.tokens(tokensWeek)} this week · all accounts</div></div>
-    </div>
-    <div class="grid">${list.map(card).join('')}</div>`);
+      <div class="tile"><div class="k">${ICONS.cal}Tokens today</div><div class="v num">${Fmt.tokens(tokensToday)}</div><div class="h">${Fmt.tokens(tokensWeek)} this week · all accounts</div></div>`);
+  for (const a of list) setHTML(main.querySelector(`[data-slot="${a.id}"]`), card(a));
 }
 
 function planSummary(list) {
@@ -236,14 +241,14 @@ function card(a) {
     ${errorLine(a)}
     <div class="rings">
       <div class="ring-box" ${tipAttr(limitTip('Current session · 5h', s, colorFor(a, s && s.percent, meter), a.local && a.local.session.total))}>${ring(s ? s.percent : null, colorFor(a, s && s.percent, meter))}
-        <div class="ring-info"><div class="t">Session</div><div class="r">Resets in <b data-reset="${E(s && s.resetsAt || '')}">${Fmt.countdown(s && s.resetsAt)}</b></div>
+        <div class="ring-info"><div class="t">Session</div><div class="r">Resets in <b data-reset="${E(s && s.resetsAt || '')}"></b></div>
         <div class="r">${a.local ? Fmt.tokens(a.local.session.total) + ' tokens' + sharedTag(a) : ''}</div></div></div>
       <div class="ring-box" ${tipAttr(limitTip('Weekly · all models', w, colorFor(a, w && w.percent, meter), a.local && a.local.week.total))}>${ring(w ? w.percent : null, colorFor(a, w && w.percent, meter))}
-        <div class="ring-info"><div class="t">Weekly</div><div class="r">Resets in <b data-reset="${E(w && w.resetsAt || '')}">${Fmt.countdown(w && w.resetsAt)}</b></div>
+        <div class="ring-info"><div class="t">Weekly</div><div class="r">Resets in <b data-reset="${E(w && w.resetsAt || '')}"></b></div>
         <div class="r">${a.local ? Fmt.tokens(a.local.week.total) + ' tokens' + sharedTag(a) : ''}</div></div></div>
     </div>
     ${others.length ? `<div class="bars">${others.map((l) => `<div class="bar-row"><div class="top"><span>${E(l.label)}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, colorFor(a, l.percent, meter), limitTip(l.label, l, colorFor(a, l.percent, meter)))}</div>`).join('')}</div>` : ''}`;
-  return `<div class="card ${ANIM}" style="--c:${a.color}" data-open="${a.id}">
+  return `<div class="card" style="--c:${a.color}" data-open="${a.id}">
     <div class="card-head">${avatar(a)}
       <div class="card-title"><div class="name">${E(a.label)}${a.active ? '<span class="badge live"><i class="dot-live"></i>Live</span>' : ''}</div><div class="email">${email}</div></div>
       ${planBadge(a)}
@@ -297,13 +302,13 @@ function renderDetail(full) {
     ${stateBlock(a) ? `<div class="panel">${stateBlock(a)}</div>` : ''}
     ${a.status === 'error' ? `<div class="panel">${errorLine(a)}</div>` : ''}
     <div class="panel">
-      <h3>Plan limits <span>updated <span data-ago="${a.lastPoll || ''}">${Fmt.ago(u && u.fetchedAt)}</span></span></h3>
+      <h3>Plan limits <span>updated <span data-ago="${(u && u.fetchedAt) || ''}"></span></span></h3>
       <div class="big-rings">
-        <div class="ring-col" ${tipAttr(limitTip('Current session · 5h', s, colorFor(a, s && s.percent, meter), L && L.session.total))}>${ring(s ? s.percent : null, colorFor(a, s && s.percent, meter), 120, 10)}<div><b>Current session</b><div class="hint" style="margin:2px 0 0">Resets in <span data-reset="${E(s && s.resetsAt || '')}">${Fmt.countdown(s && s.resetsAt)}</span></div></div></div>
+        <div class="ring-col" ${tipAttr(limitTip('Current session · 5h', s, colorFor(a, s && s.percent, meter), L && L.session.total))}>${ring(s ? s.percent : null, colorFor(a, s && s.percent, meter), 120, 10)}<div><b>Current session</b><div class="hint" style="margin:2px 0 0">Resets in <span data-reset="${E(s && s.resetsAt || '')}"></span></div></div></div>
         <div class="ring-col" ${tipAttr(limitTip('Weekly · all models', w, colorFor(a, w && w.percent, meter), L && L.week.total))}>${ring(w ? w.percent : null, colorFor(a, w && w.percent, meter), 120, 10)}<div><b>Weekly</b><div class="hint" style="margin:2px 0 0">${w && w.resetsAt ? 'Resets ' + E(Fmt.resetDay(w.resetsAt)) : '—'}</div></div></div>
         <div style="flex:1;display:flex;flex-direction:column;gap:12px">
           ${(u ? u.limits.filter((l) => l !== s && l !== w) : []).map((l) => `<div class="bar-row"><div class="top"><span>${E(l.label)}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, colorFor(a, l.percent, meter), limitTip(l.label, l, colorFor(a, l.percent, meter)))}
-            <div class="hint" style="margin:5px 0 0">Resets in <span data-reset="${E(l.resetsAt || '')}">${Fmt.countdown(l.resetsAt)}</span></div></div>`).join('') || `<div class="hint" style="margin:0">${u ? 'No model-specific weekly limits on this plan.' : 'No limit data yet.'}</div><div class="hint" style="margin:0">Session window: 5 hours from your first message. Weekly window: 7 days.</div>`}
+            <div class="hint" style="margin:5px 0 0">Resets in <span data-reset="${E(l.resetsAt || '')}"></span></div></div>`).join('') || `<div class="hint" style="margin:0">${u ? 'No model-specific weekly limits on this plan.' : 'No limit data yet.'}</div><div class="hint" style="margin:0">Session window: 5 hours from your first message. Weekly window: 7 days.</div>`}
           ${u && u.extra ? `<div class="bar-row"><div class="top"><span>Extra usage</span><b class="num">${u.extra.used != null ? u.extra.used.toFixed(2) : '–'} / ${u.extra.limit != null ? u.extra.limit.toFixed(2) : '∞'} ${E(u.extra.currency)}</b></div>${bar(u.extra.percent, a.color)}</div>` : ''}
         </div>
       </div>
@@ -337,7 +342,7 @@ function renderDetail(full) {
       <dt>Session tokens</dt><dd class="num">${L ? Fmt.tokens(L.session.total) : '–'}</dd>
       <dt>Week tokens</dt><dd class="num">${L ? Fmt.tokens(L.week.total) : '–'}</dd>
       <dt>Output this week</dt><dd class="num">${L ? Fmt.tokens(L.week.output) : '–'}</dd>
-      <dt>Last activity</dt><dd>${L && L.lastActivity ? Fmt.ago(L.lastActivity) : '—'}</dd>
+      <dt>Last activity</dt><dd>${L && L.lastActivity ? `<span data-ago="${L.lastActivity}"></span>` : '—'}</dd>
       <dt>Chat history</dt><dd>${historyLabel(a)}</dd>
     </dl>
     <div class="field" style="margin:16px 0 0"><label>Config folder</label><div class="path">${E(a.configDir)}</div></div>`);
@@ -388,7 +393,7 @@ function renderActivity() {
       <td class="r num">${L ? Fmt.tokens(L.today.total) + sharedTag(a) : '–'}</td>
       <td class="r num">${L ? Fmt.tokens(L.week.total) : '–'}</td>
       <td class="r num">${L ? L.week.messages : '–'}</td>
-      <td class="r">${L && L.lastActivity ? Fmt.ago(L.lastActivity) : '—'}</td>
+      <td class="r">${L && L.lastActivity ? `<span data-ago="${L.lastActivity}"></span>` : '—'}</td>
     </tr>`;
   }).join('');
 
@@ -423,6 +428,7 @@ function renderSettings() {
   const toggle = (key) => `<button class="toggle ${s[key] ? 'on' : ''}" data-toggle="${key}"></button>`;
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(s[key]) === String(v) ? 'on' : ''}" data-seg="${key}" data-val="${v}">${l}</button>`).join('')}</div>`;
   main._html = null;
+  main.dataset.ids = '';
   main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Tally ${E(state.version || '')} · everything stays on this computer.</p></div></div>
     <div class="panel settings ${ANIM}">
       <div class="set-row"><div class="l"><b>Refresh interval</b><span>How often each account's limits are fetched. Live activity triggers extra refreshes automatically.</span></div>${seg('interval', [[30, '30s'], [60, '1m'], [120, '2m'], [300, '5m']])}</div>
@@ -633,7 +639,7 @@ function updateTip(target) {
   const el = target && target.closest ? target.closest('[data-tip]') : null;
   setHot(el);
   if (!el || mouse.x < 0) { tipEl.classList.remove('show'); tipSrc = null; return; }
-  if (tipSrc !== el.dataset.tip) { tipSrc = el.dataset.tip; tipEl.innerHTML = tipSrc; }
+  if (tipSrc !== el.dataset.tip) { tipSrc = el.dataset.tip; tipEl.innerHTML = tipSrc; fillTimes(tipEl); }
   const pad = 14;
   const r = tipEl.getBoundingClientRect();
   let x = mouse.x + pad;
@@ -668,6 +674,7 @@ function render(full) {
   else if (state.view === 'settings') { if (full) renderSettings(); }
   else if (state.view === 'detail') renderDetail(full);
   updateLive();
+  fillTimes();
   refreshTip();
 }
 
@@ -683,8 +690,20 @@ function updateLive() {
     : okCount ? `Live · updated ${Fmt.ago(last)}` : 'Offline';
 }
 
+function fillTimes(root = document) {
+  root.querySelectorAll('[data-reset]').forEach((el) => {
+    const v = el.dataset.reset ? Fmt.countdown(el.dataset.reset) : '—';
+    if (el.textContent !== v) el.textContent = v;
+  });
+  root.querySelectorAll('[data-ago]').forEach((el) => {
+    const v = el.dataset.ago ? Fmt.ago(Number(el.dataset.ago)) : 'never';
+    if (el.textContent !== v) el.textContent = v;
+  });
+}
+
 function tick() {
-  document.querySelectorAll('[data-reset]').forEach((el) => { if (el.dataset.reset) el.textContent = Fmt.countdown(el.dataset.reset); });
+  if (document.hidden) return;
+  fillTimes();
   updateLive();
 }
 
@@ -809,9 +828,17 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !$('#modal').hidden) { const g = $('#fgo'); if (g && !g.disabled) { e.preventDefault(); g.click(); } }
 });
 
+// While the window is hidden (tray) or minimized, keep the data but skip drawing it.
+let stale = false;
 tally.onState((s) => {
   state.accounts = s.accounts;
   if (state.view === 'detail' && !acc(state.detailId)) state.view = 'overview';
+  if (document.hidden) { stale = true; return; }
+  render(false);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !stale) return;
+  stale = false;
   render(false);
 });
 
