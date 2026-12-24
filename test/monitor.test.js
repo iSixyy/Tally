@@ -47,3 +47,16 @@ test('stopping during a poll ends polling and leaves no cache for a removed acco
   await nextTurn();
   assert.equal(fetch.mock.callCount(), calls);
 });
+
+test('an idle transcript scan does not ask the window to redraw', async (t) => {
+  const { monitor } = setup(t);
+  const changes = [];
+  monitor.on('change', () => changes.push(1));
+  monitor.onLocal({ changed: false, fromWatch: false }); // first result is always shown
+  monitor.onLocal({ changed: false, fromWatch: false });
+  monitor.onLocal({ changed: false, fromWatch: true });
+  assert.equal(changes.length, 1);
+  monitor.onLocal({ changed: true, fromWatch: false });
+  assert.equal(changes.length, 2);
+  monitor.stop();
+});

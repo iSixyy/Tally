@@ -3,7 +3,6 @@
 // watches local transcripts for live activity and reports a sanitized snapshot.
 
 const fs = require('fs');
-const path = require('path');
 const { EventEmitter } = require('events');
 const api = require('./api');
 const { LocalUsage } = require('./localUsage');
@@ -43,35 +42,26 @@ class AccountMonitor extends EventEmitter {
   get settings() { return this.store.settings; }
 
   start() {
-    this.scanLocal();
+    // The transcript reader is shared by accounts with the same history: one watcher,
+    // one scan, and every subscriber is told when it finishes.
+    this.unsubscribe = this.local_.subscribe((ev) => this.onLocal(ev));
+    this.local_.refresh(false);
     this.watch();
-    this.fallbackScan = setInterval(() => this.scanLocal(), 15000);
     this.poll();
   }
 
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
-    clearTimeout(this.scanTimer);
     clearTimeout(this.liveTimer);
-    clearInterval(this.fallbackScan);
+    if (this.unsubscribe) { this.unsubscribe(); this.unsubscribe = null; }
     for (const w of this.watchers) try { w.close(); } catch { /* ignore */ }
     this.watchers = [];
   }
 
+  // Only the sign-in file is watched here; chat folders are watched by LocalUsage.
   watch() {
     const dir = this.account.configDir;
-    const projects = path.join(dir, 'projects');
-    try {
-      fs.mkdirSync(projects, { recursive: true });
-      const w = fs.watch(projects, { recursive: true }, (_e, file) => {
-        if (file && !String(file).endsWith('.jsonl')) return;
-        clearTimeout(this.scanTimer);
-        this.scanTimer = setTimeout(() => this.scanLocal(true), 800);
-      });
-      w.on('error', () => {});
-      this.watchers.push(w);
-    } catch { /* folder not accessible; fallback interval still runs */ }
     try {
       const w = fs.watch(dir, (_e, file) => {
         if (file === '.credentials.json' && this.status !== 'ok') {
@@ -93,11 +83,12 @@ class AccountMonitor extends EventEmitter {
     return out;
   }
 
-  async scanLocal(fromWatch) {
-    const changed = await this.local_.scan();
+  onLocal({ changed, fromWatch }) {
     if (this.stopped) return;
+    const first = !this.local;
     this.local = this.local_.stats(this.windowStarts());
-    if (changed || !fromWatch) this.emit('change');
+    // Tell the UI only when something changed; idle scans cost nothing downstream.
+    if (changed || first) this.emit('change');
     // New activity: pull fresh numbers from the API soon (throttled).
     if (changed && fromWatch && this.status === 'ok') {
       const since = Date.now() - this.lastPoll;

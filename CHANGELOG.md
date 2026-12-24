@@ -8,6 +8,9 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 - Each release now offers two downloads. The installer stays as before. There is also `Tally.exe`, a single file with nothing to install: it is not compressed, so it is bigger but opens in about a second. Both use the same accounts, settings and chats.
 - Emails are hidden: only the @ and the domain are shown, for example `••••••@gmail.com`. Click one to show it in full, and again to hide it. An email inside an organization name is hidden too.
 
+### Changed
+- Smoother app: the window only redraws what changed and pauses while hidden in the tray. Accounts that share chat history share one file watcher and one scan, statistics are cached, and big chat files are read in slices so the app no longer stutters while Claude Code is writing.
+
 ### Fixed
 - "Launch at sign-in" now works with `Tally.exe`, also after moving it.
 - Renewing an expired token no longer overwrites the credentials if you signed in or out of that account in the meantime.
