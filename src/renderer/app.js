@@ -453,8 +453,9 @@ function renderSessions(full) {
     main.innerHTML = `<div class="page-head"><div><h1>Sessions</h1><p>Your saved chats. Continue any of them with the account you choose.</p></div></div>
       <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="Search by name or folder…" value="${E(sess.filter)}"/>
           <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.clear}</button></div>
-        <button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
-      <div id="sessList"></div>`;
+        ${Hub.sessionsToolbar()}<button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
+      <div id="hubSmartInfo"></div><div id="sessList"></div>`;
+    Hub.drawSmartInfo();
     $('#sessFilter').oninput = (e) => setSessionFilter(e.target.value);
     loadSessions();
   }
@@ -491,7 +492,10 @@ const members = (g) => [g.head, ...g.copies, ...g.earlier];
 // A chat and its copies are found together.
 function filteredGroups() {
   const q = sess.filter.trim().toLowerCase();
-  return Fmt.groupCopies(sess.list || [])
+  const all = Fmt.groupCopies(sess.list || []);
+  const smart = q && Hub.rankGroups(all, q, members); // smart search (hub.js), when it is on
+  if (smart) return smart;
+  return all
     .filter((g) => !q || members(g).some((s) => [s.name, s.title, s.folder].some((t) => t && t.toLowerCase().includes(q))));
 }
 

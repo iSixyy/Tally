@@ -28,7 +28,7 @@ module.exports = [
       globals: {
         Fmt: 'readonly', tally: 'readonly', state: 'readonly', main: 'readonly', E: 'readonly', ICONS: 'readonly',
         ANIM: 'readonly', setHTML: 'readonly', toast: 'readonly', tipHtml: 'readonly', tipAttr: 'readonly', bar: 'readonly',
-        fillTimes: 'readonly', $: 'readonly', go: 'readonly', sess: 'readonly',
+        fillTimes: 'readonly', $: 'readonly', go: 'readonly', sess: 'readonly', renderSessionList: 'readonly',
       },
     },
   },

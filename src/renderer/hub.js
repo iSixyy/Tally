@@ -1,5 +1,6 @@
 'use strict';
-// The AI Hub page: other AI coding tools, API spend and local models. Uses the
+// The AI Hub page (other AI coding tools, API spend, local models) and smart chat
+// search on the Sessions page. Uses the
 // helpers that app.js defines (E, Fmt, setHTML, main, toast, tipHtml, tipAttr, ICONS).
 
 /* exported Hub */
@@ -165,6 +166,95 @@ const Hub = (() => {
       <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button></div></div>`);
   }
 
+  // ---------- smart chat search (Sessions page) ----------
+  // Off by default. When on, a search asks the local index (Ollama embeddings) and the
+  // chats are ranked by meaning; until the answer arrives, or if it fails, the plain
+  // text search is used.
+  const smart = { on: localStorage.getItem('tally.smartSearch') === '1', status: null, q: '', scores: null, error: null, timer: null, progress: null };
+  const MIN_SCORE = 0.45;
+
+  function sessionsToolbar() {
+    return `<button class="btn ${smart.on ? 'primary' : ''}" data-act="hubsmart" title="Search by meaning with a local model (Ollama)">${ICONS.search}Smart</button>`;
+  }
+
+  async function loadSmartStatus() {
+    try { smart.status = await tally.hub.searchStatus(); } catch { smart.status = null; }
+    drawSmartInfo();
+  }
+
+  function drawSmartInfo() {
+    const el = $('#hubSmartInfo');
+    if (!el) return;
+    if (!smart.on) { setHTML(el, ''); return; }
+    const s = smart.status;
+    let text;
+    if (smart.progress && !smart.progress.finished) text = `Indexing chats… ${smart.progress.done || 0} of ${smart.progress.total || 0} <button class="btn hub-dash" data-act="hubsmartcancel">Stop</button>`;
+    else if (smart.error) text = `<span style="color:#ff8f99">${E(smart.error)}</span> Plain text search is used.`;
+    else if (s && s.indexed && s.model === s.embedModel) text = `Smart search on · ${s.indexed} chats indexed with ${E(s.model)}. <button class="btn hub-dash" data-act="hubsmartbuild">Update index</button>`;
+    else text = `Smart search needs an index of your chats, made on this computer with ${E((s && s.embedModel) || 'an embedding model')}. <button class="btn hub-dash" data-act="hubsmartbuild">Build index</button>`;
+    setHTML(el, `<div class="hint hub-smart">${text}</div>`);
+  }
+
+  async function buildIndex() {
+    smart.error = null;
+    const r = await tally.hub.buildSearch();
+    if (!r.ok) { smart.error = r.error; drawSmartInfo(); return; }
+    smart.progress = { done: 0, total: 0 };
+    drawSmartInfo();
+  }
+
+  tally.hub.onSearchProgress((p) => {
+    smart.progress = p;
+    if (p.finished) {
+      smart.progress = null;
+      if (p.error) smart.error = p.error;
+      else toast(p.cancelled ? 'Indexing stopped' : `Search index ready · ${p.indexed} chats`);
+      smart.scores = null;
+      loadSmartStatus();
+      if (state.view === 'sessions') renderSessionList();
+      return;
+    }
+    drawSmartInfo();
+  });
+
+  function ask(q) {
+    clearTimeout(smart.timer);
+    smart.timer = setTimeout(async () => {
+      const r = await tally.hub.search(q);
+      if (q !== smart.q) return; // a newer search is on its way
+      if (r.ok) { smart.scores = new Map(r.results.map((x) => [x.id, x.score])); smart.error = null; } else { smart.scores = null; smart.error = r.error; }
+      drawSmartInfo();
+      if (state.view === 'sessions') renderSessionList();
+    }, 350);
+  }
+
+  // Groups ranked by meaning, or null to fall back to the plain text filter.
+  function rankGroups(groups, q, members) {
+    if (!smart.on || !smart.status || !smart.status.indexed) return null;
+    if (q !== smart.q) { smart.q = q; smart.scores = null; ask(q); return null; }
+    if (!smart.scores) return null;
+    const text = (g) => members(g).some((s) => [s.name, s.title, s.folder].some((t) => t && t.toLowerCase().includes(q)));
+    const score = (g) => Math.max(0, ...members(g).map((s) => smart.scores.get(s.id) || 0));
+    return groups
+      .map((g) => ({ g, s: score(g), t: text(g) }))
+      .filter((x) => x.t || x.s >= MIN_SCORE)
+      .sort((a, b) => (b.s + (b.t ? 0.2 : 0)) - (a.s + (a.t ? 0.2 : 0)))
+      .map((x) => x.g);
+  }
+
+  async function toggleSmart(btn) {
+    smart.on = !smart.on;
+    localStorage.setItem('tally.smartSearch', smart.on ? '1' : '0');
+    btn.classList.toggle('primary', smart.on);
+    smart.q = '';
+    smart.scores = null;
+    smart.error = null;
+    if (smart.on) await loadSmartStatus(); else drawSmartInfo();
+    renderSessionList();
+  }
+
+  if (smart.on) loadSmartStatus();
+
   // ---------- page ----------
   function render(full) {
     if (full || !$('#hubTools')) {
@@ -188,6 +278,9 @@ const Hub = (() => {
   async function onClick(act, el) {
     if (act === 'hubopen') { if (!await tally.hub.open(el.dataset.url)) toast('That link is not allowed.'); return true; }
     if (act === 'hubrefresh') { loadTools(); loadSpend(true); loadOllama(); return true; }
+    if (act === 'hubsmart') { toggleSmart(el); return true; }
+    if (act === 'hubsmartbuild') { buildIndex(); return true; }
+    if (act === 'hubsmartcancel') { await tally.hub.cancelSearch(); return true; }
     if (act === 'hubollama') { st.ollama = null; drawOllama(); loadOllama(); return true; }
     if (act === 'hubollamaurl') {
       const r = await tally.hub.setSettings({ ollamaUrl: $('#hubOllamaUrl').value });
@@ -205,5 +298,5 @@ const Hub = (() => {
     return false;
   }
 
-  return { render, onClick };
+  return { render, onClick, sessionsToolbar, drawSmartInfo, rankGroups };
 })();

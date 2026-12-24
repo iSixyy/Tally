@@ -24,3 +24,4 @@
 .hub-pill.ok { background: rgba(61, 214, 181, 0.12); color: var(--ok); }
 .hub-pill.err { background: rgba(255, 93, 108, 0.12); color: #ff8f99; }
 .hub-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.hub-smart { margin: -4px 0 12px 2px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

@@ -7,6 +7,9 @@ const { AiTools, DASHBOARDS } = require('./core/aitools');
 const { Secrets } = require('./core/secrets');
 const { Spend, PROVIDERS } = require('./core/apispend');
 const ollama = require('./core/ollama');
+const sessions = require('./core/sessions');
+const { real } = require('./core/sharing');
+const { SemanticIndex, sessionFiles } = require('./core/semantic');
 
 const HUB_DEFAULTS = {
   ollamaUrl: ollama.DEFAULT_URL,
@@ -43,6 +46,20 @@ function register({ ipcMain, shell, app, getStore }) {
   const tools = new AiTools();
   const secrets = new Secrets(path.join(userData, 'hub-secrets.json'), safeStorage);
   const spend = new Spend(secrets);
+  const settings = () => hubSettings(getStore());
+  const index = new SemanticIndex(path.join(userData, 'hub-search-index.json'), {
+    embed: (model, texts) => ollama.embed(settings().ollamaUrl, model, texts),
+  });
+  let buildSignal = null;
+
+  // Saved chats with their names and transcript files (for the search index).
+  async function chatList() {
+    const store = getStore();
+    const list = sessions.nameSessions(await sessions.listSessions(store.accounts), store.sessionNames);
+    const roots = [...new Set(store.accounts.map((a) => real(path.join(a.configDir, 'projects'))).filter(Boolean))];
+    const files = sessionFiles(roots);
+    return list.map((x) => ({ id: x.id, file: files.get(x.id) || null, name: x.name, title: x.title, folder: x.folder, size: x.size, lastUsed: x.lastUsed }));
+  }
 
   ipcMain.handle('hub:tools', () => tools.list());
 
@@ -66,6 +83,26 @@ function register({ ipcMain, shell, app, getStore }) {
   });
 
   ipcMain.handle('hub:ollama', () => ollama.status(hubSettings(getStore()).ollamaUrl));
+
+  // Smart chat search (local embeddings through Ollama).
+  ipcMain.handle('hub:search-status', () => ({ ...index.status(), embedModel: settings().embedModel }));
+  ipcMain.handle('hub:search-build', async (e) => {
+    if (index.building) return { ok: true, already: true };
+    const model = settings().embedModel;
+    const o = await ollama.status(settings().ollamaUrl);
+    if (!o.running) return { ok: false, error: 'Ollama is not running.' };
+    if (!o.models.some((m) => m.name === model || m.name === model + ':latest')) return { ok: false, error: `The model ${model} is not installed. Run: ollama pull ${model}` };
+    buildSignal = { cancelled: false };
+    const send = (p) => { if (!e.sender.isDestroyed()) e.sender.send('hub:search-progress', p); };
+    index.build(await chatList(), { model, signal: buildSignal, onProgress: send })
+      .then((r) => send({ ...r, finished: true }))
+      .catch((err) => send({ finished: true, error: err.message }));
+    return { ok: true };
+  });
+  ipcMain.handle('hub:search-cancel', () => { if (buildSignal) buildSignal.cancelled = true; return true; });
+  ipcMain.handle('hub:search', async (_e, query) => {
+    try { return { ok: true, results: await index.search(query, { model: settings().embedModel }) }; } catch (err) { return { ok: false, error: err.message }; }
+  });
 }
 
 module.exports = { register, OPENABLE, hubSettings, saveHubSettings, HUB_DEFAULTS };

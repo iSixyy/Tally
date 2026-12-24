@@ -43,5 +43,10 @@ contextBridge.exposeInMainWorld('tally', {
     settings: invoke('hub:settings'),
     setSettings: invoke('hub:settings-set'),
     ollama: invoke('hub:ollama'),
+    searchStatus: invoke('hub:search-status'),
+    buildSearch: invoke('hub:search-build'),
+    cancelSearch: invoke('hub:search-cancel'),
+    search: invoke('hub:search'),
+    onSearchProgress: (fn) => ipcRenderer.on('hub:search-progress', (_e, p) => fn(p)),
   },
 });
