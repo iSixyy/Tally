@@ -50,7 +50,8 @@ class Library {
     } catch (e) {
       if (e.code !== 'ENOENT') throw new Error('The library file could not be read: ' + e.message, { cause: e });
       const now = Date.now();
-      this.items = STARTERS.map((s, i) => ({ id: crypto.randomUUID(), ...s, createdAt: now + i, updatedAt: now + i }));
+      // Starters sit in the past, so anything the user saves is always listed above them.
+      this.items = STARTERS.map((s, i) => ({ id: crypto.randomUUID(), ...s, createdAt: now - STARTERS.length + i, updatedAt: now - STARTERS.length + i }));
       this.persist();
     }
     return this.items;
@@ -71,7 +72,8 @@ class Library {
   save(item) {
     const items = this.load();
     const data = clean(item);
-    const now = Date.now();
+    // Strictly newer than every item, so two saves in the same millisecond keep their order.
+    const now = Math.max(Date.now(), ...items.map((x) => (x.updatedAt || 0) + 1));
     const existing = item.id && items.find((x) => x.id === item.id);
     if (existing) Object.assign(existing, data, { updatedAt: now });
     else items.push({ id: crypto.randomUUID(), ...data, createdAt: now, updatedAt: now });
