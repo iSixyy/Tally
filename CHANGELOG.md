@@ -5,6 +5,11 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 ## [Unreleased]
 
 ### Added
+- Tally MCP server: add Tally to Claude Code from Settings, per account, and Claude can ask for your plan limits, saved chats and token activity. Read-only, with no tokens or emails. The Claude Code config is backed up before every change.
+- Claude Code status line: turn it on per account in Settings and every terminal shows that account's plan and session and weekly use. If the account already has a status line, Tally asks whether to show both or replace it, and puts yours back when you turn it off.
+- Sync configuration between accounts: copy chosen `settings.json` keys, MCP servers, agents, commands and skills from one account to others. You see a preview first, everything is backed up, and each sync can be undone from Settings. Sign-ins and chats are never copied.
+- Library page: save, tag and search prompts and CLAUDE.md templates. Copy a prompt in one click, or apply a template to a project folder with a preview. An existing CLAUDE.md is never overwritten without asking and is backed up first.
+- Hand off a chat to another AI: from Sessions, turn any chat into a clean Markdown summary (what was asked, files changed, commands run, where it ended and the last messages) to copy or save, ready for Cursor, Codex or any other assistant. Huge chats are summarized without loading them whole.
 - Pace forecast: from the last readings, Tally estimates when the session and weekly limits reach your alert level at the current pace ("Session 80% by 6:40 PM") and can warn you before it happens.
 - API-equivalent cost: what each account's local tokens would cost on the Anthropic API, per session, day and week, by model. Plans are not billed per token; this shows the value you get.
 - Limits history: every limit check is kept for 60 days and charted on the account page (highest reading every 2 hours, last 7 days).

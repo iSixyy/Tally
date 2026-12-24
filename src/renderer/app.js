@@ -6,6 +6,9 @@ const MODEL_COLORS = { Opus: '#F4F4F5', Sonnet: '#B4B4BB', Haiku: '#7C7C85', Fab
 const SHADES = { output: '#FAFAFA', input: '#B4B4BB', cacheWrite: '#7C7C85', cacheRead: '#3A3A41' };
 
 const state = { accounts: [], settings: {}, view: 'overview', detailId: null };
+// Extension points for feature scripts loaded after this one (see v13.js): extra pages,
+// extra Settings panels and extra buttons on each Sessions row.
+const TallyExt = { views: {}, settings: [], sessionActions: [] };
 const shownEmails = new Set(); // account ids whose email the user clicked to see
 let ANIM = 'fade-in'; // entrance animation only on full renders
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -482,7 +485,7 @@ function sessionRow(s, { indent = false, earlier = 0 } = {}) {
     <span class="fi">${ICONS.chat}</span>
     <div class="fm"><b><span class="sess-title">${E(sessionTitle(s))}</span>${ownerTag(s, earlier > 0)}<button class="icon-btn sess-edit" title="Rename" data-act="sessrename" data-id="${s.id}">${ICONS.edit}</button></b>${copyLine(s, 'folder', s.folder)}${copyLine(s, 'command', s.command)}${toggle}</div>
     <span class="fs">${Fmt.ago(s.lastUsed)}<br/>${Fmt.bytes(s.size)}</span>
-    <div class="sess-go">${right}</div>
+    <div class="sess-go">${TallyExt.sessionActions.map((fn) => fn(s)).join('')}${right}</div>
   </div>`;
 }
 
@@ -614,6 +617,7 @@ function renderSettings() {
     <div class="panel settings ${ANIM}"><h3>Accounts</h3>
       <div class="set-row"><div class="l"><b>Scan for accounts</b><span>Looks for signed-in folders: %USERPROFILE%\\.claude, .claude-*, and %USERPROFILE%\\.claude-accounts\\*.</span></div><button class="btn" data-act="discover">${ICONS.search}Scan</button></div>
     </div>`;
+  for (const panel of TallyExt.settings) main.insertAdjacentHTML('beforeend', panel());
 }
 
 // ---------- modal: add account ----------
@@ -841,6 +845,7 @@ function render(full) {
   else if (state.view === 'activity') renderActivity();
   else if (state.view === 'settings') { if (full) renderSettings(); }
   else if (state.view === 'detail') renderDetail(full);
+  else if (TallyExt.views[state.view]) TallyExt.views[state.view](full);
   updateLive();
   fillTimes();
   refreshTip();

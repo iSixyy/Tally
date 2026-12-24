@@ -40,7 +40,8 @@
     "files": [
       "src/**/*",
       "package.json",
-      "LICENSE"
+      "LICENSE",
+      "resources/**/*"
     ],
     "directories": {
       "output": "dist"
@@ -73,7 +74,10 @@
     "portable": {
       "artifactName": "${productName}.${ext}",
       "useZip": true
-    }
+    },
+    "asarUnpack": [
+      "resources/**"
+    ]
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
