@@ -112,3 +112,111 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   v13Action(btn);
 });
+
+// ---------- Settings: sync configuration between accounts ----------
+TallyExt.settings.push(() => `<div class="panel settings ${ANIM}"><h3>Sync configuration</h3>
+  <div class="set-row"><div class="l"><b>Copy settings between accounts</b><span>Copy chosen settings.json keys, MCP servers, agents, commands and skills from one account to others. You see a preview first, everything is backed up, and any sync can be undone. Sign-ins and chats are never copied.</span></div><button class="btn" data-v13="sync-open">Sync…</button></div>
+  <div id="v13SyncHistory"></div>
+</div>`);
+
+async function fillSyncHistory() {
+  const box = $('#v13SyncHistory');
+  if (!box) return;
+  let rows = [];
+  try { rows = await V13.call('v13:sync:history'); } catch { /* none */ }
+  const items = rows.flatMap((r) => r.backups.map((b) => ({ ...b, id: r.id, label: r.label })));
+  box.innerHTML = items.length ? `<div class="side-label" style="padding:10px 0 6px">Recent syncs</div>` + items.slice(0, 8).map((b) => `
+    <div class="share-row"><span>${E(b.label)} <em class="hint" style="margin:0;font-style:normal">from ${E(b.from)} · ${b.count} change${b.count === 1 ? '' : 's'} · ${Fmt.ago(b.at)}</em></span>
+      ${b.undone ? '<em class="int-chip">Undone</em>' : `<button class="btn" data-v13="sync-undo" data-id="${b.id}" data-stamp="${E(b.stamp)}">Undo</button>`}</div>`).join('') : '';
+}
+
+const v13SyncObserver = new MutationObserver(() => {
+  const box = $('#v13SyncHistory');
+  if (box && !box.dataset.filled) { box.dataset.filled = '1'; fillSyncHistory(); }
+});
+v13SyncObserver.observe(main, { childList: true });
+
+function openSyncModal() {
+  const m = $('#modal');
+  const list = state.accounts;
+  if (list.length < 2) { toast('Add a second account to sync settings between them.'); return; }
+  const sel = { source: list[0].id, targets: new Set(), settingsKeys: new Set(), mcpServers: new Set(), dirs: new Set() };
+  let opts = null;
+  let preview = null;
+  const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
+  const check = (group, value, label, on) => `<label class="check v13-check"><input type="checkbox" data-group="${group}" value="${E(value)}" ${on ? 'checked' : ''}/> ${label}</label>`;
+
+  const draw = () => {
+    const optsHtml = !opts ? '<div class="hint">Loading…</div>' : opts.error ? `<div class="hint">${E(opts.error)}</div>` : `
+      <div class="v13-sync-cols">
+        <div><div class="side-label">settings.json keys</div>${opts.settingsKeys.length ? opts.settingsKeys.map((k) => check('settingsKeys', k, `<code>${E(k)}</code>${k === 'env' ? ' <em class="int-chip warn">may hold keys</em>' : ''}`, sel.settingsKeys.has(k))).join('') : '<div class="hint">None</div>'}</div>
+        <div><div class="side-label">MCP servers</div>${opts.mcpServers.length ? opts.mcpServers.map((k) => check('mcpServers', k, `<code>${E(k)}</code>`, sel.mcpServers.has(k))).join('') : '<div class="hint">None</div>'}</div>
+        <div><div class="side-label">Folders</div>${['agents', 'commands', 'skills'].map((d) => check('dirs', d, `${d}/ <span class="hint" style="margin:0">${opts.dirs[d]} file${opts.dirs[d] === 1 ? '' : 's'}</span>`, sel.dirs.has(d))).join('')}</div>
+      </div>`;
+    const previewHtml = !preview ? '' : `<div class="v13-preview">${preview.map((t) => {
+      if (t.error) return `<div class="share-row"><span>${E(t.label || '')}</span><em class="int-chip err">${E(t.error)}</em></div>`;
+      const todo = t.changes.filter((c) => c.action !== 'same');
+      return `<div class="v13-preview-acc"><b>${E(t.label)}</b> <span class="hint" style="margin:0">${todo.length ? `${todo.length} change${todo.length === 1 ? '' : 's'}` : 'already the same'}</span>
+        ${todo.length ? `<ul>${todo.slice(0, 40).map((c) => `<li><em class="int-chip ${c.action === 'add' ? 'on' : 'warn'}">${c.action}</em> ${c.kind === 'setting' ? 'setting' : c.kind === 'mcp' ? 'MCP server' : 'file'} <code>${E(c.name)}</code></li>`).join('')}${todo.length > 40 ? `<li class="hint">…and ${todo.length - 40} more</li>` : ''}</ul>` : ''}</div>`;
+    }).join('')}</div>`;
+    m.innerHTML = `<div class="modal v13-sync">
+      <h2>Sync configuration</h2><p>Copy from one account to others. Nothing changes until you press Apply.</p>
+      <div class="field"><label>From</label><div class="seg">${list.map((a) => `<button class="${a.id === sel.source ? 'on' : ''}" data-src="${a.id}">${E(a.label)}</button>`).join('')}</div></div>
+      <div class="field"><label>To</label><div>${list.filter((a) => a.id !== sel.source).map((a) => check('targets', a.id, E(a.label), sel.targets.has(a.id))).join('')}</div></div>
+      ${optsHtml}
+      ${previewHtml}
+      <div class="modal-actions"><button class="btn" data-sync="cancel">Cancel</button><button class="btn" data-sync="preview">Preview</button><button class="btn primary" data-sync="apply" ${preview ? '' : 'disabled'}>Apply</button></div>
+    </div>`;
+  };
+
+  const loadOptions = async () => {
+    opts = null; preview = null; draw();
+    const r = await V13.call('v13:sync:options', sel.source);
+    opts = r.ok ? r : { error: r.error };
+    draw();
+  };
+  const selection = () => ({ settingsKeys: [...sel.settingsKeys], mcpServers: [...sel.mcpServers], dirs: [...sel.dirs] });
+  const ready = () => {
+    if (!sel.targets.size) { toast('Choose at least one account to copy to.'); return false; }
+    if (!sel.settingsKeys.size && !sel.mcpServers.size && !sel.dirs.size) { toast('Choose what to copy.'); return false; }
+    return true;
+  };
+
+  m.hidden = false;
+  loadOptions();
+  m.onclick = async (e) => {
+    if (e.target === m) return close();
+    const src = e.target.closest('[data-src]');
+    if (src) { sel.source = src.dataset.src; sel.targets.delete(sel.source); sel.settingsKeys.clear(); sel.mcpServers.clear(); sel.dirs.clear(); loadOptions(); return; }
+    const box = e.target.closest('input[data-group]');
+    if (box) { const set = sel[box.dataset.group]; if (box.checked) set.add(box.value); else set.delete(box.value); preview = null; draw(); return; }
+    const b = e.target.closest('[data-sync]');
+    if (!b) return;
+    if (b.dataset.sync === 'cancel') return close();
+    if (!ready()) return;
+    const args = { sourceId: sel.source, targetIds: [...sel.targets], selection: selection() };
+    if (b.dataset.sync === 'preview') {
+      const r = await V13.call('v13:sync:preview', args);
+      preview = r.ok ? r.targets : null;
+      if (!r.ok) toast(r.error, 5000);
+      draw();
+    } else if (b.dataset.sync === 'apply') {
+      b.disabled = true;
+      const r = await V13.call('v13:sync:apply', args);
+      if (!r.ok) { toast(r.error, 6000); b.disabled = false; return; }
+      const failed = r.results.filter((x) => x.error);
+      const changed = r.results.reduce((n, x) => n + (x.changed || 0), 0);
+      close();
+      toast(failed.length ? `${failed.map((x) => x.label).join(', ')}: ${failed[0].error}` : `Synced: ${changed} change${changed === 1 ? '' : 's'}. You can undo it in Settings.`, 6000);
+      const hist = $('#v13SyncHistory');
+      if (hist) fillSyncHistory();
+    }
+  };
+}
+
+V13.handlers['sync-open'] = () => openSyncModal();
+V13.handlers['sync-undo'] = async (btn) => {
+  const r = await V13.call('v13:sync:undo', { id: btn.dataset.id, stamp: btn.dataset.stamp });
+  toast(r.ok ? `Undone: ${r.restored} change${r.restored === 1 ? '' : 's'} restored.` : r.error, 5000);
+  fillSyncHistory();
+};

@@ -4,6 +4,7 @@
 
 const path = require('path');
 const integration = require('../core/integration');
+const configSync = require('../core/configSync');
 
 // deps: { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions }
 function registerV13(deps) {
@@ -136,6 +137,54 @@ function registerV13(deps) {
       store.save();
       return { ok: true, backup: r.backup, restored: !!(saved && saved.previous) };
     } catch (e) { return fail(e); }
+  });
+
+  // ---------- config sync between accounts ----------
+  const syncAcc = (id) => {
+    const a = account(id);
+    if (!a) throw new Error('Account not found');
+    return { configDir: a.configDir, isDefault: isDefaultDir(a.configDir), label: a.label };
+  };
+  const cleanSelection = (s = {}) => ({
+    settingsKeys: (s.settingsKeys || []).map(String),
+    mcpServers: (s.mcpServers || []).map(String),
+    dirs: (s.dirs || []).filter((d) => configSync.DIRS.includes(d)),
+  });
+
+  ipcMain.handle('v13:sync:options', (_e, sourceId) => {
+    try { return { ok: true, ...configSync.options(syncAcc(sourceId)) }; } catch (e) { return fail(e); }
+  });
+
+  ipcMain.handle('v13:sync:preview', (_e, { sourceId, targetIds, selection }) => {
+    try {
+      const source = syncAcc(sourceId);
+      return {
+        ok: true,
+        targets: (targetIds || []).map((id) => {
+          try { return { id, label: account(id).label, ...configSync.plan(source, syncAcc(id), cleanSelection(selection)) }; } catch (e) { return { id, error: e.message }; }
+        }),
+      };
+    } catch (e) { return fail(e); }
+  });
+
+  ipcMain.handle('v13:sync:apply', (_e, { sourceId, targetIds, selection }) => {
+    try {
+      const source = syncAcc(sourceId);
+      return {
+        ok: true,
+        results: (targetIds || []).map((id) => {
+          try { return { id, label: account(id).label, ...configSync.apply(source, syncAcc(id), cleanSelection(selection), { label: source.label }) }; } catch (e) { return { id, error: e.message }; }
+        }),
+      };
+    } catch (e) { return fail(e); }
+  });
+
+  ipcMain.handle('v13:sync:history', () => store.accounts.map((a) => ({
+    id: a.id, label: a.label, backups: configSync.backups({ configDir: a.configDir }).slice(0, 5),
+  })).filter((x) => x.backups.length));
+
+  ipcMain.handle('v13:sync:undo', (_e, { id, stamp }) => {
+    try { return { ok: true, ...configSync.undo(syncAcc(id), stamp) }; } catch (e) { return fail(e); }
   });
 
   return { onState, writeSnapshot, snapshotFile, paths, data, primeSnapshot };

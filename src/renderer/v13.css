@@ -13,3 +13,14 @@
 .int-chip.warn { background: rgba(255,184,77,0.12); color: var(--warn); }
 .int-chip.err { background: rgba(255,93,108,0.12); color: #ff8f99; }
 .int-cell .btn { padding: 6px 12px; }
+
+/* ---------- v1.3: config sync ---------- */
+.modal.v13-sync { width: min(760px, 94vw); }
+.v13-sync-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 6px 0 10px; }
+.v13-sync-cols .side-label { padding: 0 0 6px; }
+.v13-check { padding: 3px 0; }
+.v13-check code, .v13-preview code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--text-2); }
+.v13-preview { max-height: 220px; overflow-y: auto; border-radius: 12px; border: 1px solid var(--border); background: rgba(0,0,0,0.22); padding: 10px 12px; margin-bottom: 8px; }
+.v13-preview-acc + .v13-preview-acc { margin-top: 10px; }
+.v13-preview ul { list-style: none; margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.v13-preview li { font-size: 12px; display: flex; align-items: center; gap: 8px; }
