@@ -14,6 +14,7 @@ const sessions = require('./core/sessions');
 const { LocalUsage } = require('./core/localUsage');
 const { AccountMonitor } = require('./core/monitor');
 const { watchAlerts } = require('./core/alerts');
+const { shortcutTarget } = require('./core/shortcut');
 const api = require('./core/api');
 const projects = require('./core/projects');
 const aiHub = require('./hub');
@@ -29,7 +30,8 @@ const gotLock = !!CAPTURE || app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else app.on('second-instance', () => showWindow());
 
-app.setAppUserModelId('local.tally.monitor');
+const APP_ID = 'local.tally.monitor';
+app.setAppUserModelId(APP_ID);
 // Isolated profile for testing; never set in normal use.
 if (process.env.TALLY_USER_DATA) app.setPath('userData', process.env.TALLY_USER_DATA);
 const motion = motionSwitch(app.getPath('userData'));
@@ -214,16 +216,33 @@ function buildTrayMenu() {
 }
 
 // ---------- notifications ----------
+function showNotification(options) {
+  if (!store.settings.notify || !Notification.isSupported()) return;
+  const n = new Notification(options);
+  n.on('click', showWindow);
+  n.show();
+  fixShortcut(); // Electron has just written it
+}
+
 function notifyLimit(acc, l, level) {
   if (v12) v12.onLimitAlert(acc, l, level); // phone alerts have their own switch
-  if (!store.settings.notify || !Notification.isSupported()) return;
   const title = `${acc.label} · ${l.label}`;
   const body = level >= 100
     ? `Limit reached. Resets ${formatReset(l.resetsAt)}.`
     : `${Math.round(l.percent)}% used. Resets ${formatReset(l.resetsAt)}.`;
-  const n = new Notification({ title, body, icon: meterIcon(64, l.percent) });
-  n.on('click', showWindow);
-  n.show();
+  showNotification({ title, body, icon: meterIcon(64, l.percent) });
+}
+
+function fixShortcut() {
+  if (process.platform !== 'win32') return;
+  const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tally.lnk');
+  try {
+    if (!fs.existsSync(file)) return;
+    const target = shortcutTarget(shell.readShortcutLink(file).target);
+    if (target) shell.writeShortcutLink(file, 'update', { target, cwd: path.dirname(target), icon: target, iconIndex: 0, appUserModelId: APP_ID });
+  } catch (e) {
+    console.error('shortcut not updated', e);
+  }
 }
 
 function formatReset(iso) {
@@ -551,12 +570,7 @@ app.whenReady().then(() => {
   registerIpc();
   v12 = createV12({
     app, ipcMain, dialog, shell, globalShortcut, safeStorage, store, monitors, send, showWindow, openTerminal,
-    notify: (title, body) => {
-      if (!store.settings.notify || !Notification.isSupported()) return;
-      const n = new Notification({ title, body, icon: logoIcon(256) });
-      n.on('click', showWindow);
-      n.show();
-    },
+    notify: (title, body) => showNotification({ title, body, icon: logoIcon(256) }),
   });
   v12.start();
   aiHub.register({ ipcMain, shell, app, getStore: () => store });
@@ -566,6 +580,7 @@ app.whenReady().then(() => {
   createWindow();
   if (!CAPTURE) discord.setEnabled(store.settings.discordPresence);
   if (!CAPTURE) createTray();
+  fixShortcut(); // an earlier version or run may have left it broken
   for (const acc of store.accounts) startMonitor(acc);
 });
 

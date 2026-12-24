@@ -4,6 +4,9 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Fixed
+- The "Tally" shortcut in the Start menu now opens the `Tally.exe` you keep. It pointed at a temporary folder and stopped working when Tally was closed.
+
 ## [1.12.0] - 2026-12-28
 
 A new look, drawn pixel by pixel, and Tally the lemur.
