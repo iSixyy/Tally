@@ -4,6 +4,9 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Fixed
+- After signing in to an account folder as someone else, the new email and plan show at the next check instead of up to 30 minutes later.
+
 ## [1.12.0] - 2026-12-28
 
 A new look, drawn pixel by pixel, and Tally the lemur.
