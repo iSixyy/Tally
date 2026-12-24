@@ -9,6 +9,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 - API spend on the AI Hub page: add an Anthropic Admin API key, an OpenAI admin key or an OpenRouter key to see what you spent today and this month. Keys are encrypted with the system's secure storage, never shown again, and only sent to their own provider.
 - Local models on the AI Hub page: when Ollama runs on this computer, see its version, installed models (size, parameters, quantization) and which ones are loaded with how much VRAM. Only addresses on this computer are accepted.
 - Smart search on the Sessions page (off by default): turn on **Smart** to find chats by meaning, not only by name. It builds an index of your chats (names, folder and first prompts) with a local Ollama embedding model, updates only what changed, and can be stopped. Nothing leaves your computer; without Ollama the normal text search is used.
+- Weekly summary on the AI Hub page: press **Write this week's summary** to get what you worked on (per project), the main tasks and the long or unfinished chats, written from a short digest of the week's Claude Code chats. It runs locally with Ollama by default, or with the Anthropic API (claude-opus-5-5) if you add an API key; the page says which one is used and what is sent.
 
 ## [1.1.0] - 2026-12-24
 

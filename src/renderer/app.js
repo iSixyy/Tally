@@ -610,6 +610,9 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>Launch at sign-in</b><span>Start Tally minimized when Windows starts.</span></div>${toggle('launchAtLogin')}</div>
       <div class="set-row"><div class="l"><b>Always on top</b><span>Keep the window above other apps.</span></div>${toggle('alwaysOnTop')}</div>
     </div>
+    <div class="panel settings ${ANIM}"><h3>AI Hub</h3>
+      <div class="set-row"><div class="l"><b>API keys, Ollama and summaries</b><span>API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.</span></div><button class="btn" data-act="hubgo">Open AI Hub</button></div>
+    </div>
     <div class="panel settings ${ANIM}"><h3>Chat history</h3>
       <div class="set-row"><div class="l"><b>Share chat history across accounts</b><span>Every account reads and writes the same chats, so after switching accounts “Continue last” and “Pick a chat” show the same conversations. Chats live in <span class="path">${E(state.hub || '')}</span>.</span></div><button class="toggle ${s.shareHistory ? 'on' : ''}" data-share-toggle></button></div>
       <div class="share-list">${state.accounts.map((a) => `<div class="share-row">${avatar(a, 26)}<span>${E(a.label)}</span><em class="hs ${a.shareError ? 'err' : a.history}">${historyLabel(a)}</em></div>`).join('')}</div>

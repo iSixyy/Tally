@@ -295,7 +295,7 @@ const DASHBOARDS = {
 };
 
 class AiTools {
-  constructor({ home = os.homedir(), env = process.env } = {}) {
+  constructor({ home = process.env.TALLY_HOME || os.homedir(), env = process.env } = {}) {
     this.home = home;
     this.env = env;
     this.codex = new CodexUsage(home);

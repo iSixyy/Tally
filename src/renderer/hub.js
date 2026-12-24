@@ -1,5 +1,5 @@
 'use strict';
-// The AI Hub page (other AI coding tools, API spend, local models) and smart chat
+// The AI Hub page (other AI coding tools, API spend, local models, weekly summary) and smart chat
 // search on the Sessions page. Uses the
 // helpers that app.js defines (E, Fmt, setHTML, main, toast, tipHtml, tipAttr, ICONS).
 
@@ -7,11 +7,13 @@
 const Hub = (() => {
   const st = { tools: null, loading: false, spend: null, keys: null, spendLoading: false, ollama: null, settings: null };
   const TOOL_COLORS = { codex: '#F4F4F5', gemini: '#A9B9CB', cursor: '#BDBDC4', windsurf: '#A3C2B5' };
-  const KEY_FOR = { anthropic: 'anthropic-admin', openai: 'openai-admin', openrouter: 'openrouter' };
+  const KEY_FOR = { anthropic: 'anthropic-admin', openai: 'openai-admin', openrouter: 'openrouter', claudeapi: 'anthropic-api' };
+  const KEY_NAME = { claudeapi: 'Anthropic API (summaries)' };
   const KEY_HELP = {
     anthropic: 'An Admin API key (sk-ant-admin…) from the Claude Console. It can read usage and cost; Tally only reads.',
     openai: 'An admin key from the OpenAI platform (Organization → Admin keys).',
     openrouter: 'Any OpenRouter API key. Tally reads the usage of that key.',
+    claudeapi: 'A regular Anthropic API key (sk-ant-api…) from the Claude Console. It is used only when you ask for a weekly summary with the Anthropic API, and that use is billed to your API account.',
   };
 
   // ---------- coding tools ----------
@@ -78,7 +80,7 @@ const Hub = (() => {
     st.spendLoading = true;
     try { [st.spend, st.keys] = await Promise.all([tally.hub.spend(!!force), tally.hub.keys()]); } catch { st.spend = st.spend || []; }
     st.spendLoading = false;
-    if (state.view === 'tools') drawSpend();
+    if (state.view === 'tools') { drawSpend(); drawWeekly(); }
   }
 
   const money = (v) => (v == null ? '–' : '$' + Number(v).toFixed(2));
@@ -115,7 +117,7 @@ const Hub = (() => {
   }
 
   function keyModal(id) {
-    const p = (st.spend || []).find((x) => x.id === id);
+    const p = (st.spend || []).find((x) => x.id === id) || (KEY_NAME[id] ? { id, name: KEY_NAME[id] } : null);
     if (!p) return;
     const m = $('#modal');
     const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
@@ -133,13 +135,14 @@ const Hub = (() => {
       close();
       toast('Key saved');
       loadSpend(true);
+      drawWeekly();
     };
   }
 
   // ---------- local models (Ollama) ----------
   async function loadOllama() {
     try { [st.ollama, st.settings] = await Promise.all([tally.hub.ollama(), tally.hub.settings()]); } catch { st.ollama = { running: false }; }
-    if (state.view === 'tools') drawOllama();
+    if (state.view === 'tools') { drawOllama(); drawWeekly(); }
   }
 
   const gb = (n) => (n ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : '–');
@@ -164,6 +167,71 @@ const Hub = (() => {
       : '<div class="hint" style="margin:14px 0 0">Install Ollama from ollama.com and start it to use local models for smart search and summaries. Nothing leaves your computer.</div>';
     setHTML(el, `<div class="panel">${head}<div style="margin-top:12px">${body}</div>
       <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button></div></div>`);
+  }
+
+  // ---------- weekly summary ----------
+  const week = { latest: null, busy: false, loaded: false };
+
+  async function loadWeekly() {
+    try { week.latest = await tally.hub.weekly(); } catch { week.latest = null; }
+    week.loaded = true;
+    if (state.view === 'tools') drawWeekly();
+  }
+
+  // A small, safe Markdown subset: headings, bullets and bold. Everything is escaped first.
+  function markdown(text) {
+    const out = [];
+    let list = false;
+    for (const raw of String(text || '').split('\n')) {
+      const line = E(raw).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      const h = line.match(/^#{1,4}\s+(.*)$/);
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (li) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${li[1]}</li>`); continue; }
+      if (list) { out.push('</ul>'); list = false; }
+      if (h) out.push(`<h4>${h[1]}</h4>`);
+      else if (line.trim()) out.push(`<p>${line}</p>`);
+    }
+    if (list) out.push('</ul>');
+    return out.join('');
+  }
+
+  function drawWeekly() {
+    const el = $('#hubWeekly');
+    if (!el) return;
+    const cfg = st.settings || { summaryProvider: 'ollama', summaryModel: '' };
+    const anthropic = cfg.summaryProvider === 'anthropic';
+    const keyOk = st.keys && st.keys.saved && st.keys.saved['anthropic-api'];
+    const chatModels = ((st.ollama && st.ollama.models) || []).filter((m) => !m.embedding).map((m) => m.name);
+    const modelPick = anthropic
+      ? `<span class="hint" style="margin:0">Model: claude-opus-5-5 · ${keyOk ? 'key saved' : 'no key yet'}</span><button class="btn hub-dash" data-act="hubkey" data-id="claudeapi">${keyOk ? 'Change key' : 'Add key'}</button>`
+      : `<select class="input" id="hubSumModel" style="max-width:240px">${['', ...chatModels].map((m) => `<option value="${E(m)}" ${m === cfg.summaryModel ? 'selected' : ''}>${m ? E(m) : 'First installed chat model'}</option>`).join('')}</select>`;
+    const privacy = anthropic
+      ? 'Sends a short digest (folder names, chat names and a few of your prompts from this week) to Anthropic.'
+      : 'Runs on this computer with Ollama. Nothing leaves your computer.';
+    const l = week.latest;
+    const result = l
+      ? `<div class="hub-summary">${markdown(l.text)}</div><div class="hint" style="margin:10px 0 0">Written <span data-ago="${l.at}"></span> by ${E(l.model || l.provider)} (${l.provider === 'anthropic' ? 'Anthropic API' : 'Ollama, on this computer'}) from ${l.chats} chats.</div>`
+      : `<div class="hint" style="margin:0">${week.loaded ? 'No summary yet.' : 'Loading…'}</div>`;
+    setHTML(el, `<div class="panel">
+      <div class="hub-actions" style="margin:0 0 14px">
+        <div class="seg"><button class="${anthropic ? '' : 'on'}" data-act="hubsumprov" data-id="ollama">Local (Ollama)</button><button class="${anthropic ? 'on' : ''}" data-act="hubsumprov" data-id="anthropic">Anthropic API</button></div>
+        ${modelPick}
+        <button class="btn primary" data-act="hubsumgen" ${week.busy ? 'disabled' : ''}>${week.busy ? 'Writing…' : 'Write this week\'s summary'}</button>
+      </div>
+      <div class="hint" style="margin:0 0 14px">${E(privacy)}</div>
+      ${result}</div>`);
+    fillTimes(el);
+    const sel = $('#hubSumModel');
+    if (sel) sel.onchange = async () => { const r = await tally.hub.setSettings({ summaryModel: sel.value }); if (r.ok) st.settings = r.settings; };
+  }
+
+  async function generateWeekly() {
+    week.busy = true;
+    drawWeekly();
+    const r = await tally.hub.generateWeekly();
+    week.busy = false;
+    if (r.ok) { week.latest = r.result; toast('Summary ready'); } else toast(r.error, 6000);
+    drawWeekly();
   }
 
   // ---------- smart chat search (Sessions page) ----------
@@ -264,20 +332,31 @@ const Hub = (() => {
           <button class="btn" data-act="hubrefresh">${ICONS.refresh}Refresh</button></div>
         <div class="hub-section ${ANIM}"><h2>Coding tools</h2><div id="hubTools"></div></div>
         <div class="hub-section ${ANIM}"><h2>API spend <span class="hint">with your own keys, today and this month</span></h2><div id="hubSpend"></div></div>
-        <div class="hub-section ${ANIM}"><h2>Local models <span class="hint">Ollama on this computer</span></h2><div id="hubOllama"></div></div>`;
+        <div class="hub-section ${ANIM}"><h2>Local models <span class="hint">Ollama on this computer</span></h2><div id="hubOllama"></div></div>
+        <div class="hub-section ${ANIM}"><h2>Weekly summary <span class="hint">what you worked on, written only when you ask</span></h2><div id="hubWeekly"></div></div>`;
       loadTools();
       loadSpend(false);
       loadOllama();
+      loadWeekly();
     }
     drawTools();
     drawSpend();
     drawOllama();
+    drawWeekly();
   }
 
   // Clicks on hub controls (called from app.js' click handler). Returns true when handled.
   async function onClick(act, el) {
     if (act === 'hubopen') { if (!await tally.hub.open(el.dataset.url)) toast('That link is not allowed.'); return true; }
     if (act === 'hubrefresh') { loadTools(); loadSpend(true); loadOllama(); return true; }
+    if (act === 'hubgo') { go('tools'); return true; }
+    if (act === 'hubsumgen') { if (!week.busy) generateWeekly(); return true; }
+    if (act === 'hubsumprov') {
+      const r = await tally.hub.setSettings({ summaryProvider: el.dataset.id });
+      if (r.ok) st.settings = r.settings;
+      drawWeekly();
+      return true;
+    }
     if (act === 'hubsmart') { toggleSmart(el); return true; }
     if (act === 'hubsmartbuild') { buildIndex(); return true; }
     if (act === 'hubsmartcancel') { await tally.hub.cancelSearch(); return true; }

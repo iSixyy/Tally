@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('tally', {
     buildSearch: invoke('hub:search-build'),
     cancelSearch: invoke('hub:search-cancel'),
     search: invoke('hub:search'),
+    weekly: invoke('hub:weekly'),
+    generateWeekly: invoke('hub:weekly-generate'),
     onSearchProgress: (fn) => ipcRenderer.on('hub:search-progress', (_e, p) => fn(p)),
   },
 });

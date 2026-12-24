@@ -10,6 +10,7 @@ const ollama = require('./core/ollama');
 const sessions = require('./core/sessions');
 const { real } = require('./core/sharing');
 const { SemanticIndex, sessionFiles } = require('./core/semantic');
+const { Weekly } = require('./core/weekly');
 
 const HUB_DEFAULTS = {
   ollamaUrl: ollama.DEFAULT_URL,
@@ -51,6 +52,8 @@ function register({ ipcMain, shell, app, getStore }) {
     embed: (model, texts) => ollama.embed(settings().ollamaUrl, model, texts),
   });
   let buildSignal = null;
+  const weekly = new Weekly(path.join(userData, 'hub-weekly.json'));
+  let generating = null;
 
   // Saved chats with their names and transcript files (for the search index).
   async function chatList() {
@@ -58,7 +61,7 @@ function register({ ipcMain, shell, app, getStore }) {
     const list = sessions.nameSessions(await sessions.listSessions(store.accounts), store.sessionNames);
     const roots = [...new Set(store.accounts.map((a) => real(path.join(a.configDir, 'projects'))).filter(Boolean))];
     const files = sessionFiles(roots);
-    return list.map((x) => ({ id: x.id, file: files.get(x.id) || null, name: x.name, title: x.title, folder: x.folder, size: x.size, lastUsed: x.lastUsed }));
+    return list.map((x) => ({ id: x.id, file: files.get(x.id) || null, name: x.name, title: x.title, folder: x.folder, size: x.size, lastUsed: x.lastUsed, open: !!x.open }));
   }
 
   ipcMain.handle('hub:tools', () => tools.list());
@@ -100,6 +103,27 @@ function register({ ipcMain, shell, app, getStore }) {
     return { ok: true };
   });
   ipcMain.handle('hub:search-cancel', () => { if (buildSignal) buildSignal.cancelled = true; return true; });
+  // Weekly summary, only when asked.
+  ipcMain.handle('hub:weekly', () => weekly.latest());
+  ipcMain.handle('hub:weekly-generate', async () => {
+    if (generating) return { ok: false, error: 'A summary is already being written.' };
+    const cfg = settings();
+    generating = (async () => {
+      const opts = { provider: cfg.summaryProvider };
+      if (cfg.summaryProvider === 'anthropic') {
+        opts.anthropic = { key: secrets.get('anthropic-api') };
+      } else {
+        const o = await ollama.status(cfg.ollamaUrl);
+        if (!o.running) throw new Error('Ollama is not running.');
+        const chatModels = o.models.filter((m) => !m.embedding).map((m) => m.name);
+        const model = cfg.summaryModel && chatModels.includes(cfg.summaryModel) ? cfg.summaryModel : chatModels[0];
+        opts.ollama = { url: cfg.ollamaUrl, model, chat: ollama.chat };
+      }
+      return weekly.generate(await chatList(), opts);
+    })();
+    try { return { ok: true, result: await generating }; } catch (err) { return { ok: false, error: err.message }; } finally { generating = null; }
+  });
+
   ipcMain.handle('hub:search', async (_e, query) => {
     try { return { ok: true, results: await index.search(query, { model: settings().embedModel }) }; } catch (err) { return { ok: false, error: err.message }; }
   });

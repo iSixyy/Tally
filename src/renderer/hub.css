@@ -5,7 +5,7 @@
 
 .hub-tool { cursor: default; }
 .hub-tool:hover { transform: none; }
-.hub-tool.off { opacity: 0.55; }
+.hub-tool.off .card-head, .hub-tool.off > .hint { opacity: 0.55; }
 .hub-dash { padding: 6px 10px; font-size: 12px; }
 
 .hub-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 16px 0 6px; }
@@ -25,3 +25,10 @@
 .hub-pill.err { background: rgba(255, 93, 108, 0.12); color: #ff8f99; }
 .hub-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .hub-smart { margin: -4px 0 12px 2px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hub-summary { font-size: 13.5px; line-height: 1.55; color: var(--text); user-select: text; }
+.hub-summary h4 { font-size: 13px; font-weight: 650; color: var(--text-2); margin: 14px 0 6px; }
+.hub-summary h4:first-child { margin-top: 0; }
+.hub-summary ul { margin: 0 0 6px 18px; }
+.hub-summary li { margin: 3px 0; }
+.hub-summary p { margin: 4px 0; }
+.hub-section .grid { align-items: start; }
