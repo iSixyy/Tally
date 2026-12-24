@@ -1,10 +1,10 @@
 'use strict';
-// The AI Hub page: other AI coding tools on this computer and API spend. Uses the
+// The AI Hub page: other AI coding tools, API spend and local models. Uses the
 // helpers that app.js defines (E, Fmt, setHTML, main, toast, tipHtml, tipAttr, ICONS).
 
 /* exported Hub */
 const Hub = (() => {
-  const st = { tools: null, loading: false, spend: null, keys: null, spendLoading: false };
+  const st = { tools: null, loading: false, spend: null, keys: null, spendLoading: false, ollama: null, settings: null };
   const TOOL_COLORS = { codex: '#F4F4F5', gemini: '#A9B9CB', cursor: '#BDBDC4', windsurf: '#A3C2B5' };
   const KEY_FOR = { anthropic: 'anthropic-admin', openai: 'openai-admin', openrouter: 'openrouter' };
   const KEY_HELP = {
@@ -135,6 +135,36 @@ const Hub = (() => {
     };
   }
 
+  // ---------- local models (Ollama) ----------
+  async function loadOllama() {
+    try { [st.ollama, st.settings] = await Promise.all([tally.hub.ollama(), tally.hub.settings()]); } catch { st.ollama = { running: false }; }
+    if (state.view === 'tools') drawOllama();
+  }
+
+  const gb = (n) => (n ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : '–');
+
+  function drawOllama() {
+    const el = $('#hubOllama');
+    if (!el) return;
+    const o = st.ollama;
+    if (!o) { setHTML(el, '<div class="hint">Checking…</div>'); return; }
+    const url = (st.settings && st.settings.ollamaUrl) || o.url || '';
+    const head = `<div class="card-head"><div class="avatar" style="background:#E4E4E7">O</div>
+      <div class="card-title"><div class="name">Ollama ${o.version ? `<span class="hint" style="margin:0">v${E(o.version)}</span>` : ''}</div><div class="email">${E(url)}</div></div>
+      <span class="hub-pill ${o.running ? 'ok' : ''}">${o.running ? 'Running' : 'Not running'}</span></div>`;
+    const loaded = new Map((o.loaded || []).map((m) => [m.name, m]));
+    const rows = (o.models || []).map((m) => {
+      const l = loaded.get(m.name);
+      const meta = [m.parameters, m.quantization, gb(m.size)].filter(Boolean).join(' · ');
+      return `<div class="hub-kv"><span>${E(m.name)}${m.embedding ? ' <em class="stag">embeddings</em>' : ''}</span><b>${E(meta)}${l ? ` · <span style="color:var(--ok)">loaded${l.vram ? ', ' + gb(l.vram) + ' VRAM' : ''}</span>` : ''}</b></div>`;
+    }).join('');
+    const body = o.running
+      ? (rows || '<div class="hint" style="margin:14px 0 0">No models installed yet. Run <span class="path">ollama pull llama3.2</span>.</div>')
+      : '<div class="hint" style="margin:14px 0 0">Install Ollama from ollama.com and start it to use local models for smart search and summaries. Nothing leaves your computer.</div>';
+    setHTML(el, `<div class="panel">${head}<div style="margin-top:12px">${body}</div>
+      <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button></div></div>`);
+  }
+
   // ---------- page ----------
   function render(full) {
     if (full || !$('#hubTools')) {
@@ -143,18 +173,30 @@ const Hub = (() => {
       main.innerHTML = `<div class="page-head"><div><h1>AI Hub</h1><p>Your other AI tools, side by side with your Claude Code accounts. Usage is read on this computer; API spend only with keys you add.</p></div>
           <button class="btn" data-act="hubrefresh">${ICONS.refresh}Refresh</button></div>
         <div class="hub-section ${ANIM}"><h2>Coding tools</h2><div id="hubTools"></div></div>
-        <div class="hub-section ${ANIM}"><h2>API spend <span class="hint">with your own keys, today and this month</span></h2><div id="hubSpend"></div></div>`;
+        <div class="hub-section ${ANIM}"><h2>API spend <span class="hint">with your own keys, today and this month</span></h2><div id="hubSpend"></div></div>
+        <div class="hub-section ${ANIM}"><h2>Local models <span class="hint">Ollama on this computer</span></h2><div id="hubOllama"></div></div>`;
       loadTools();
       loadSpend(false);
+      loadOllama();
     }
     drawTools();
     drawSpend();
+    drawOllama();
   }
 
   // Clicks on hub controls (called from app.js' click handler). Returns true when handled.
   async function onClick(act, el) {
     if (act === 'hubopen') { if (!await tally.hub.open(el.dataset.url)) toast('That link is not allowed.'); return true; }
-    if (act === 'hubrefresh') { loadTools(); loadSpend(true); return true; }
+    if (act === 'hubrefresh') { loadTools(); loadSpend(true); loadOllama(); return true; }
+    if (act === 'hubollama') { st.ollama = null; drawOllama(); loadOllama(); return true; }
+    if (act === 'hubollamaurl') {
+      const r = await tally.hub.setSettings({ ollamaUrl: $('#hubOllamaUrl').value });
+      if (!r.ok) { toast(r.error, 4000); return true; }
+      st.settings = r.settings;
+      toast('Address saved');
+      loadOllama();
+      return true;
+    }
     if (act === 'hubkey') { keyModal(el.dataset.id); return true; }
     if (act === 'hubkeydel') {
       if (confirm('Disconnect this provider? The saved key is deleted.')) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }
