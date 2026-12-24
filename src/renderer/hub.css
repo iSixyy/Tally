@@ -1,0 +1,26 @@
+/* AI Hub page (hub.js). Onyx theme variables come from styles.css. */
+.hub-section { margin-bottom: 28px; }
+.hub-section > h2 { font-size: 13px; font-weight: 650; letter-spacing: 0.8px; text-transform: uppercase; color: var(--text-3); margin: 0 0 12px 2px; display: flex; align-items: center; gap: 10px; }
+.hub-section > h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 500; margin: 0; }
+
+.hub-tool { cursor: default; }
+.hub-tool:hover { transform: none; }
+.hub-tool.off { opacity: 0.55; }
+.hub-dash { padding: 6px 10px; font-size: 12px; }
+
+.hub-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 16px 0 6px; }
+.hub-stats > div { padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--border); }
+.hub-stats span { display: block; font-size: 11px; color: var(--text-3); margin-bottom: 4px; }
+.hub-stats b { font-size: 16px; font-weight: 650; }
+
+.chart.hub-mini { height: 70px; gap: 6px; margin-top: 8px; }
+.chart.hub-mini .lbl { font-size: 10px; }
+
+.hub-kv { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.hub-kv:last-child { border-bottom: 0; }
+.hub-kv span { color: var(--text-3); }
+.hub-kv b { font-weight: 600; text-align: right; }
+.hub-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 650; background: var(--surface-2); color: var(--text-2); }
+.hub-pill.ok { background: rgba(61, 214, 181, 0.12); color: var(--ok); }
+.hub-pill.err { background: rgba(255, 93, 108, 0.12); color: #ff8f99; }
+.hub-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }

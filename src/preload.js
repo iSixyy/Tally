@@ -32,4 +32,9 @@ contextBridge.exposeInMainWorld('tally', {
   close: () => ipcRenderer.send('window:close'),
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
   onWindowState: (fn) => ipcRenderer.on('window:state', (_e, s) => fn(s)),
+  // AI Hub page (src/hub.js)
+  hub: {
+    tools: invoke('hub:tools'),
+    open: invoke('hub:open'),
+  },
 });

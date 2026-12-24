@@ -839,6 +839,7 @@ function render(full) {
   if (state.view === 'overview') renderOverview();
   else if (state.view === 'sessions') renderSessions(full);
   else if (state.view === 'activity') renderActivity();
+  else if (state.view === 'tools') Hub.render(full);
   else if (state.view === 'settings') { if (full) renderSettings(); }
   else if (state.view === 'detail') renderDetail(full);
   updateLive();
@@ -904,6 +905,7 @@ document.addEventListener('click', async (e) => {
   if (act && !act.closest('#modal')) {
     e.stopPropagation();
     const id = act.dataset.id;
+    if (act.dataset.act.startsWith('hub') && await Hub.onClick(act.dataset.act, act)) return; // AI Hub page (hub.js)
     switch (act.dataset.act) {
       case 'add': openAddModal(); break;
       case 'discover': { const n = await tally.discover(); toast(n ? `Found ${n} new account${n > 1 ? 's' : ''}` : 'No new accounts found'); break; }

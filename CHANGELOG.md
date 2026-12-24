@@ -2,6 +2,11 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- AI Hub page with your other AI coding tools: Codex CLI and Gemini CLI show tokens per day, models and (for Codex) the plan limit, read from their local session logs. Cursor and Windsurf show whether they are installed and when they were last used; their usage lives on their servers, so the card links to their dashboard instead.
+
 ## [1.1.0] - 2026-12-24
 
 ### Added
