@@ -57,10 +57,10 @@ function drawIcon(size, pct, colorHex) {
           let ang = Math.atan2(dx, -dy) / (2 * Math.PI);
           if (ang < 0) ang += 1;
           const on = ang <= frac;
-          [R, G, B] = on ? [r, g, b] : [70, 72, 88];
+          [R, G, B] = on ? [r, g, b] : [62, 62, 68];
           a = 255 * edge;
         } else {
-          [R, G, B] = [22, 23, 30];
+          [R, G, B] = [14, 14, 16];
           a = 255 * edge;
           if (d <= size * 0.11) [R, G, B] = [r, g, b];
         }
@@ -72,7 +72,7 @@ function drawIcon(size, pct, colorHex) {
 }
 
 function levelColor(pct) {
-  if (pct == null) return '#8B7CFF';
+  if (pct == null) return '#E4E4E7';
   if (pct >= 90) return '#FF5D6C';
   if (pct >= 75) return '#FFB84D';
   return '#3DD6B5';
@@ -88,9 +88,9 @@ function createWindow() {
     minHeight: 600,
     frame: false,
     show: false,
-    backgroundColor: '#0B0B10',
+    backgroundColor: '#0A0A0B',
     title: 'Tally',
-    icon: drawIcon(64, 65, '#FF8A5B'),
+    icon: drawIcon(64, 65, '#F4F4F5'),
     alwaysOnTop: !!s.alwaysOnTop,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -197,7 +197,7 @@ function updateTray(accounts) {
 }
 
 function createTray() {
-  tray = new Tray(drawIcon(32, null, '#8B7CFF'));
+  tray = new Tray(drawIcon(32, null, '#E4E4E7'));
   tray.setToolTip('Tally');
   tray.on('click', () => (win.isVisible() && win.isFocused() ? win.hide() : showWindow()));
   tray.setContextMenu(Menu.buildFromTemplate([

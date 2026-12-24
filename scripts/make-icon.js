@@ -1,5 +1,5 @@
 'use strict';
-// Draws build/icon.png (512x512): the Tally ring logo on a dark rounded tile.
+// Draws build/icon.png (512x512): the Tally ring logo (onyx theme) on a dark rounded tile.
 // Run with `node scripts/make-icon.js`; electron-builder turns it into the .ico.
 const fs = require('fs');
 const path = require('path');
@@ -8,9 +8,9 @@ const zlib = require('zlib');
 const S = 512;
 const px = Buffer.alloc(S * S * 4);
 const lerp = (a, b, t) => a + (b - a) * t;
-const ORANGE = [255, 138, 91];
-const VIOLET = [139, 124, 255];
-const BG = [16, 16, 23];
+const LIGHT = [255, 255, 255];
+const SHADE = [118, 118, 126];
+const BG = [12, 12, 14];
 
 function cover(x, y, inside) {
   // 4x4 supersampling for smooth edges
@@ -37,12 +37,12 @@ for (let y = 0; y < S; y++) {
     if (ring) {
       let ang = Math.atan2(x - c, -(y - c)) / (2 * Math.PI);
       if (ang < 0) ang += 1;
-      const t = 0.5 - 0.5 * Math.cos(ang * 2 * Math.PI); // orange → violet → orange
-      const rc = [0, 1, 2].map((k) => lerp(ORANGE[k], VIOLET[k], t));
+      const t = 0.5 - 0.5 * Math.cos(ang * 2 * Math.PI); // white → steel → white
+      const rc = [0, 1, 2].map((k) => lerp(LIGHT[k], SHADE[k], t));
       col = col.map((v, k) => lerp(v, rc[k], ring));
     }
     const dot = cover(x, y, (a, b) => Math.hypot(a - c, b - c) <= 34);
-    if (dot) col = col.map((v, k) => lerp(v, ORANGE[k], dot));
+    if (dot) col = col.map((v, k) => lerp(v, LIGHT[k], dot));
     px[i] = Math.round(col[0]); px[i + 1] = Math.round(col[1]); px[i + 2] = Math.round(col[2]);
     px[i + 3] = Math.round(255 * tile);
   }

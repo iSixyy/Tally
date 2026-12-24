@@ -9,7 +9,11 @@ const crypto = require('crypto');
 const HOME = process.env.TALLY_HOME || os.homedir(); // TALLY_HOME: isolated test profiles only
 const DEFAULT_DIR = path.join(HOME, '.claude');
 const MANAGED_ROOT = path.join(HOME, '.claude-accounts');
-const PALETTE = ['#FF8A5B', '#8B7CFF', '#3DD6B5', '#FFC857', '#5BB8FF', '#FF6FA8', '#A3E06B', '#C08BFF'];
+// Onyx theme palette: shaded whites first, then muted tones.
+const PALETTE = ['#F4F4F5', '#BDBDC4', '#8A8A94', '#D8CBB5', '#A9B9CB', '#BBADC9', '#A3C2B5', '#C9ADAD'];
+// Defaults of the first theme, mapped once to the onyx palette by position.
+const OLD_PALETTE = ['#FF8A5B', '#8B7CFF', '#3DD6B5', '#FFC857', '#5BB8FF', '#FF6FA8', '#A3E06B', '#C08BFF'];
+const THEME_VERSION = 2;
 
 const DEFAULT_SETTINGS = {
   interval: 60, // seconds between usage polls per account
@@ -41,6 +45,7 @@ class Store {
       this.data.settings = Object.assign({ ...DEFAULT_SETTINGS }, raw.settings || {});
     } catch { /* first run */ }
     this.saveTimer = null;
+    this.migrateTheme();
   }
 
   save() {
@@ -58,6 +63,17 @@ class Store {
     } catch (e) {
       console.error('store save failed', e);
     }
+  }
+
+  // Moves accounts still on a first-theme default color to the matching onyx tone.
+  migrateTheme() {
+    if ((this.data.themeVersion || 1) >= THEME_VERSION) return;
+    for (const a of this.data.accounts) {
+      const i = OLD_PALETTE.indexOf(String(a.color).toUpperCase());
+      if (i >= 0) a.color = PALETTE[i];
+    }
+    this.data.themeVersion = THEME_VERSION;
+    if (this.data.accounts.length) this.save();
   }
 
   get settings() { return this.data.settings; }

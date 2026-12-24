@@ -51,3 +51,20 @@ test('an isolated profile ignores the CLAUDE_CONFIG_DIR of the running session',
     delete process.env.CLAUDE_CONFIG_DIR;
   }
 });
+
+test('moves first-theme default colors to the onyx palette once, keeping custom ones', () => {
+  const fs = require('fs');
+  const ud = tmpDir('theme');
+  fs.writeFileSync(path.join(ud, 'tally.json'), JSON.stringify({
+    accounts: [
+      { id: 'a', configDir: 'x', label: 'A', color: '#FF8A5B' },
+      { id: 'b', configDir: 'y', label: 'B', color: '#8b7cff' },
+      { id: 'c', configDir: 'z', label: 'C', color: '#123456' },
+    ],
+  }));
+  const s = new Store(ud);
+  assert.deepEqual(s.accounts.map((a) => a.color), ['#F4F4F5', '#BDBDC4', '#123456']);
+  s.accounts[0].color = '#FF8A5B'; // picked again after the migration
+  s.flush();
+  assert.equal(new Store(ud).accounts[0].color, '#FF8A5B', 'runs only once');
+});

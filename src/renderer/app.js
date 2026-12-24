@@ -1,7 +1,9 @@
 'use strict';
 
-const PALETTE = ['#FF8A5B', '#8B7CFF', '#3DD6B5', '#FFC857', '#5BB8FF', '#FF6FA8', '#A3E06B', '#C08BFF'];
-const MODEL_COLORS = { Opus: '#8B7CFF', Sonnet: '#FF8A5B', Haiku: '#3DD6B5', Fable: '#FFC857', Other: '#6c6c7e' };
+// Onyx theme: shaded whites first, then muted tones that still tell accounts apart.
+const PALETTE = ['#F4F4F5', '#BDBDC4', '#8A8A94', '#D8CBB5', '#A9B9CB', '#BBADC9', '#A3C2B5', '#C9ADAD'];
+const MODEL_COLORS = { Opus: '#F4F4F5', Sonnet: '#B4B4BB', Haiku: '#7C7C85', Fable: '#D8CBB5', Other: '#4A4A52' };
+const SHADES = { output: '#FAFAFA', input: '#B4B4BB', cacheWrite: '#7C7C85', cacheRead: '#3A3A41' };
 
 const state = { accounts: [], settings: {}, view: 'overview', detailId: null };
 const shownEmails = new Set(); // account ids whose email the user clicked to see
@@ -78,10 +80,10 @@ function hourStarts(n) {
 
 function breakdownRows(d, color) {
   return [
-    ['#3DD6B5', 'Output', Fmt.tokens(d.output)],
-    ['#8B7CFF', 'Input', Fmt.tokens(d.input)],
-    [color, 'Cache write', Fmt.tokens(d.cacheWrite)],
-    ['#5c5c70', 'Cache read', Fmt.tokens(d.cacheRead)],
+    [SHADES.output, 'Output', Fmt.tokens(d.output)],
+    [SHADES.input, 'Input', Fmt.tokens(d.input)],
+    [SHADES.cacheWrite, 'Cache write', Fmt.tokens(d.cacheWrite)],
+    [SHADES.cacheRead, 'Cache read', Fmt.tokens(d.cacheRead)],
   ];
 }
 
@@ -124,7 +126,7 @@ function historyGroups(list) {
     shared: g.accounts.length > 1,
     label: g.accounts.length > 1 ? 'Shared history' : g.accounts[0].label,
     labelHtml: g.accounts.length > 1 ? `Shared · ${g.accounts.map((a) => E(a.label)).join(', ')}` : E(g.accounts[0].label),
-    color: g.accounts.length > 1 ? '#8B7CFF' : g.accounts[0].color,
+    color: g.accounts.length > 1 ? '#E4E4E7' : g.accounts[0].color,
   }));
 }
 const sharedTag = (a) => (a.sharedWith > 1 ? ` <span class="stag" ${tipAttr(tipHtml('Shared chat history', [], `Tokens of all ${a.sharedWith} accounts that share history — transcripts don't record which account sent each message.`))}>shared</span>` : '');

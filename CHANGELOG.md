@@ -15,6 +15,11 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 - Removing an account or changing shared history while its usage was being fetched no longer leaves a hidden monitor polling in the background.
 - Weekly limits for a single model or surface now show its name instead of `[object Object]`.
 
+## [Unreleased]
+
+### Changed
+- New onyx look: near-black surfaces with shaded-white accents, a monochrome logo and icon, and charts in white-to-gray shades. Accounts that still use a default color of the old theme move to the matching onyx tone once. Green, amber and red still mark usage levels.
+
 ## [1.0.0] - 2026-12-23
 
 First public release.
