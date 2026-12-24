@@ -34,4 +34,9 @@ contextBridge.exposeInMainWorld('tally', {
   close: () => ipcRenderer.send('window:close'),
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
   onWindowState: (fn) => ipcRenderer.on('window:state', (_e, s) => fn(s)),
+  // v1.2 features: channels are prefixed with "x:" in the main process (src/v12.js).
+  x: {
+    invoke: (ch, payload) => (/^[a-z-]+$/.test(ch) ? ipcRenderer.invoke('x:' + ch, payload) : Promise.reject(new Error('bad channel'))),
+    on: (ch, fn) => { if (/^[a-z-]+$/.test(ch)) ipcRenderer.on('x:' + ch, (_e, d) => fn(d)); },
+  },
 });
