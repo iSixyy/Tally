@@ -2,6 +2,17 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Pace forecast: from the last readings, Tally estimates when the session and weekly limits reach your alert level at the current pace ("Session 80% by 6:40 PM") and can warn you before it happens.
+- API-equivalent cost: what each account's local tokens would cost on the Anthropic API, per session, day and week, by model. Plans are not billed per token; this shows the value you get.
+- Limits history: every limit check is kept for 60 days and charted on the account page (highest reading every 2 hours, last 7 days).
+- Auto-updates: Tally checks GitHub for a new release at start and every 6 hours (can be turned off). Updating downloads the installer, or the new `Tally.exe` next to the portable one, verifies it against the release's SHA-256 checksums and only then runs it, after your click.
+- Model switch (per account, opt-in): when an account's weekly limit for Opus, or for all models if there is no Opus limit, passes a threshold, new sessions of that account default to Sonnet until the weekly reset. Only that account's `settings.json` is changed, backed up first, and restored after the reset unless you changed it yourself.
+- Project accounts and quick switch: assign a folder to an account so "Open Claude Code" and Sessions pre-select it, open projects from the tray ("Open Claude Code with…", "Projects") or from an optional global shortcut. You always pick the account; Tally never switches accounts by itself.
+- Phone alerts: optional Telegram bot or Discord webhook for limit alerts and pace warnings, with a "Send test" button. Tokens are stored encrypted with Windows (DPAPI).
+
 ## [1.1.0] - 2026-12-24
 
 ### Added

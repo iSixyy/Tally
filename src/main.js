@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification, dialog, shell, clipboard, globalShortcut, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -15,6 +15,7 @@ const { watchAlerts } = require('./core/alerts');
 const api = require('./core/api');
 const projects = require('./core/projects');
 const { loginItem, needsRegistering } = require('./core/loginItem');
+const { createV12 } = require('./v12');
 
 const captureArg = process.argv.find((a) => a.startsWith('--capture='));
 const CAPTURE = captureArg ? captureArg.slice('--capture='.length) : null;
@@ -31,6 +32,7 @@ let win = null;
 let tray = null;
 let store = null;
 let quitting = false;
+let v12 = null; // v1.2 features (src/v12.js)
 const monitors = new Map();
 const notified = new Map(); // limitKey -> highest level notified
 
@@ -205,23 +207,30 @@ function updateTray(accounts) {
   if (tip !== trayState.tip) { trayState.tip = tip; tray.setToolTip(tip); }
   const icon = max + '|' + levelColor(max);
   if (icon !== trayState.icon) { trayState.icon = icon; tray.setImage(drawIcon(32, max, levelColor(max))); }
+  if (v12 && v12.trayKey() !== trayState.menu) { trayState.menu = v12.trayKey(); tray.setContextMenu(buildTrayMenu()); }
 }
-const trayState = { tip: '', icon: '' }; // only touch the shell when the tray really changes
+const trayState = { tip: '', icon: '', menu: '' }; // only touch the shell when the tray really changes
 
 function createTray() {
   tray = new Tray(drawIcon(32, null, '#E4E4E7'));
   tray.setToolTip('Tally');
   tray.on('click', () => (win.isVisible() && win.isFocused() ? win.hide() : showWindow()));
-  tray.setContextMenu(Menu.buildFromTemplate([
+  tray.setContextMenu(buildTrayMenu());
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
     { label: 'Open Tally', click: showWindow },
+    ...(v12 ? v12.trayItems() : []),
     { label: 'Refresh all', click: () => refreshAll() },
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } },
-  ]));
+  ]);
 }
 
 // ---------- notifications ----------
 function notifyLimit(acc, l, level) {
+  if (v12) v12.onLimitAlert(acc, l, level); // phone alerts have their own switch
   if (!store.settings.notify || !Notification.isSupported()) return;
   const title = `${acc.label} · ${l.label}`;
   const body = level >= 100
@@ -292,6 +301,7 @@ function startMonitor(acc) {
     notify: (limit, level) => notifyLimit(acc, limit, level),
   });
   monitors.set(acc.id, mon);
+  if (v12) v12.onMonitor(acc, mon);
   recountShared();
   // stagger first polls so several accounts don't hit the API at once
   setTimeout(() => { if (monitors.get(acc.id) === mon) mon.start(); }, monitors.size * 400);
@@ -432,6 +442,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('account:remove', (_e, id) => {
+    if (v12) v12.onAccountRemoved(id);
     stopMonitor(id);
     store.remove(id);
     broadcast();
@@ -549,6 +560,16 @@ app.whenReady().then(() => {
     app.setLoginItemSettings(loginItem(true));
   }
   registerIpc();
+  v12 = createV12({
+    app, ipcMain, dialog, shell, globalShortcut, safeStorage, store, monitors, send, showWindow, openTerminal,
+    notify: (title, body) => {
+      if (!store.settings.notify || !Notification.isSupported()) return;
+      const n = new Notification({ title, body, icon: drawIcon(64, null, '#F4F4F5') });
+      n.on('click', showWindow);
+      n.show();
+    },
+  });
+  v12.start();
   createWindow();
   if (!CAPTURE) createTray();
   for (const acc of store.accounts) startMonitor(acc);
@@ -556,6 +577,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  if (v12) v12.stop();
   for (const m of monitors.values()) m.stop();
   if (store) store.flush();
 });
