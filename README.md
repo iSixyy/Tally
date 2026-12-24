@@ -33,6 +33,17 @@ The builds are not code-signed yet, so SmartScreen may warn on first launch. Cho
 - **Opens Claude Code in the folder you choose:** "Open Claude Code" asks which folder to work in. It lists the folders this account has already used, with their chat count and last use, and you can also browse for one. Claude Code saves chats per folder, so the same folder keeps its history. You can start a **New chat**, **Continue last** (`claude --continue`) or **Pick a chat** (`claude --resume`).
 - **Lists your saved chats:** the Sessions page shows them with their name, folder, size and last use, and which ones are open now and in which account. **Continue** opens the chat in its folder with the account you choose (`claude --resume`). With shared history, any account can continue any chat. A chat belongs to the account that started it: with another one, Claude Code continues in a copy, which Tally lists under the original. If you remove the account of the original, the copy takes its place and the original stays one click away. You can also copy the command and folder of a chat, or export the list to a `.txt`.
 
+## Pace, cost and alerts
+
+- **Pace forecast:** cards and the account page show when a limit would reach your alert level at the current pace. With *Pace warnings* on, you get a notification before it happens (45 minutes ahead for the session, a day ahead for the week).
+- **API-equivalent cost:** what the local tokens of each account would cost on the Anthropic API (prices in `src/core/pricing.js`, with their date). Subscriptions are not billed per token.
+- **Limits history:** each limit check is saved for 60 days in `%APPDATA%Tallylimits-history.json` and charted on the account page.
+- **Model switch:** per account and off by default. Past the threshold you choose, new sessions of that account use Sonnet until the weekly reset. Tally edits only the `model` key of that account's `settings.json`, keeps a `settings.json.tally-backup`, and puts the previous value back after the reset.
+- **Phone alerts:** Settings → Phone alerts, with a Telegram bot (token and chat id) or a Discord webhook. Secrets are encrypted with Windows before they are saved.
+- **Updates:** Tally checks GitHub releases and offers the update in a banner. Every download is checked against `SHA256SUMS.txt` before it runs.
+
+Tally never switches accounts on its own. Project accounts, the tray menu and the quick switch shortcut only open Claude Code with the account you pick.
+
 ## How accounts work
 
 Each account is its own Claude Code config folder:
