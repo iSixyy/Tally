@@ -5,10 +5,11 @@
 const path = require('path');
 const integration = require('../core/integration');
 const configSync = require('../core/configSync');
+const { Library, preview, applyTemplate } = require('../core/library');
 
-// deps: { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions }
+// deps: { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions, clipboard, dialog, getWin }
 function registerV13(deps) {
-  const { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions } = deps;
+  const { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions, clipboard, dialog, getWin } = deps;
   const userData = app.getPath('userData');
   const snapshotFile = path.join(userData, integration.SNAPSHOT_FILE);
   const paths = () => integration.scriptPaths({
@@ -185,6 +186,37 @@ function registerV13(deps) {
 
   ipcMain.handle('v13:sync:undo', (_e, { id, stamp }) => {
     try { return { ok: true, ...configSync.undo(syncAcc(id), stamp) }; } catch (e) { return fail(e); }
+  });
+
+  // ---------- prompt library & CLAUDE.md templates ----------
+  const lib = new Library(path.join(userData, 'library.json'));
+
+  ipcMain.handle('v13:library:list', () => {
+    try { return { ok: true, items: lib.list() }; } catch (e) { return fail(e); }
+  });
+  ipcMain.handle('v13:library:save', (_e, item) => {
+    try { return { ok: true, item: lib.save(item || {}) }; } catch (e) { return fail(e); }
+  });
+  ipcMain.handle('v13:library:remove', (_e, id) => {
+    try { return { ok: lib.remove(id) }; } catch (e) { return fail(e); }
+  });
+  ipcMain.handle('v13:library:copy', (_e, id) => {
+    const item = lib.get(id);
+    if (!item) return { ok: false, error: 'Not found' };
+    clipboard.writeText(item.body);
+    return { ok: true };
+  });
+  ipcMain.handle('v13:library:pick-folder', async () => {
+    const r = await dialog.showOpenDialog(getWin(), { title: 'Project folder for CLAUDE.md', properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('v13:library:preview', (_e, folder) => {
+    try { return { ok: true, ...preview(String(folder)) }; } catch (e) { return fail(e); }
+  });
+  ipcMain.handle('v13:library:apply', (_e, { id, folder, mode }) => {
+    const item = lib.get(id);
+    if (!item || item.kind !== 'claudemd') return { ok: false, error: 'Template not found' };
+    try { return { ok: true, ...applyTemplate(String(folder), item.body, mode) }; } catch (e) { return fail(e); }
   });
 
   return { onState, writeSnapshot, snapshotFile, paths, data, primeSnapshot };

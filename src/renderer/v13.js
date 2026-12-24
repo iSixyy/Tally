@@ -220,3 +220,125 @@ V13.handlers['sync-undo'] = async (btn) => {
   toast(r.ok ? `Undone: ${r.restored} change${r.restored === 1 ? '' : 's'} restored.` : r.error, 5000);
   fillSyncHistory();
 };
+
+// ---------- Library: prompts and CLAUDE.md templates ----------
+const lib = { items: null, tab: 'prompt', q: '', tag: '' };
+
+async function loadLibrary() {
+  const r = await V13.call('v13:library:list');
+  lib.items = r.ok ? r.items : [];
+  if (!r.ok) toast(r.error, 5000);
+  drawLibraryList();
+}
+
+TallyExt.views.library = (full) => {
+  if (!full && $('#libList')) return; // nothing here depends on account updates
+  main._html = null;
+  main.dataset.ids = '';
+  main.innerHTML = `<div class="page-head"><div><h1>Library</h1><p>Prompts and CLAUDE.md templates you reuse across projects and accounts.</p></div>
+      <button class="btn primary" data-v13="lib-new">${ICONS.plus}New</button></div>
+    <div class="row-inline lib-bar ${ANIM}">
+      <div class="seg" id="libTabs"></div>
+      <input class="input" id="libSearch" placeholder="Search…" value="${E(lib.q)}"/>
+    </div>
+    <div class="lib-tags" id="libTags"></div>
+    <div class="lib-list ${ANIM}" id="libList"><div class="hint">Loading…</div></div>`;
+  $('#libSearch').oninput = (e) => { lib.q = e.target.value; drawLibraryList(); };
+  loadLibrary();
+};
+
+function drawLibraryList() {
+  const listBox = $('#libList');
+  if (!listBox || !lib.items) return;
+  const ofTab = lib.items.filter((i) => i.kind === lib.tab);
+  $('#libTabs').innerHTML = [['prompt', 'Prompts'], ['claudemd', 'CLAUDE.md templates']].map(([k, l]) =>
+    `<button class="${lib.tab === k ? 'on' : ''}" data-libtab="${k}">${l} <span class="hint" style="margin:0">${lib.items.filter((i) => i.kind === k).length}</span></button>`).join('');
+  const tags = [...new Set(ofTab.flatMap((i) => i.tags))].sort();
+  if (lib.tag && !tags.includes(lib.tag)) lib.tag = '';
+  $('#libTags').innerHTML = tags.map((t) => `<button class="lib-tag ${lib.tag === t ? 'on' : ''}" data-libtag="${E(t)}">#${E(t)}</button>`).join('');
+  const q = lib.q.trim().toLowerCase();
+  const shown = ofTab.filter((i) => (!lib.tag || i.tags.includes(lib.tag)) && (!q || [i.title, i.body, ...i.tags].some((t) => t.toLowerCase().includes(q))));
+  listBox.innerHTML = shown.map((i) => `<div class="lib-card">
+      <div class="lib-head"><b>${E(i.title)}</b><span class="lib-card-tags">${i.tags.map((t) => `<em>#${E(t)}</em>`).join('')}</span></div>
+      <pre class="lib-body">${E(i.body.slice(0, 400))}${i.body.length > 400 ? '…' : ''}</pre>
+      <div class="lib-actions">
+        <span class="hint" style="margin:0">Updated ${Fmt.ago(i.updatedAt)}</span>
+        <button class="btn" data-v13="lib-copy" data-id="${i.id}">Copy</button>
+        ${i.kind === 'claudemd' ? `<button class="btn" data-v13="lib-apply" data-id="${i.id}">Apply to folder…</button>` : ''}
+        <button class="btn" data-v13="lib-edit" data-id="${i.id}">Edit</button>
+        <button class="btn danger" data-v13="lib-delete" data-id="${i.id}">Delete</button>
+      </div></div>`).join('') || `<div class="empty"><h2>${lib.items.length ? 'Nothing matches' : 'Your library is empty'}</h2><p>${lib.tab === 'prompt' ? 'Save prompts you use often to copy them in one click.' : 'Save CLAUDE.md templates and apply them to any project folder.'}</p></div>`;
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-libtab]');
+  if (tab) { lib.tab = tab.dataset.libtab; lib.tag = ''; drawLibraryList(); return; }
+  const tag = e.target.closest('[data-libtag]');
+  if (tag) { lib.tag = lib.tag === tag.dataset.libtag ? '' : tag.dataset.libtag; drawLibraryList(); }
+});
+
+function editLibraryItem(item) {
+  const m = $('#modal');
+  const it = item || { kind: lib.tab, title: '', tags: [], body: '' };
+  const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
+  m.innerHTML = `<div class="modal lib-edit"><h2>${item ? 'Edit' : 'New'} ${it.kind === 'claudemd' ? 'CLAUDE.md template' : 'prompt'}</h2>
+    <div class="field"><label>Title</label><input class="input" id="libTitle" maxlength="120" value="${E(it.title)}"/></div>
+    <div class="field"><label>Tags (comma separated)</label><input class="input" id="libTagsIn" value="${E(it.tags.join(', '))}" placeholder="review, backend"/></div>
+    <div class="field"><label>${it.kind === 'claudemd' ? 'CLAUDE.md content' : 'Prompt'}</label><textarea class="input lib-text" id="libText">${E(it.body)}</textarea></div>
+    <div class="modal-actions"><button class="btn" data-libedit="cancel">Cancel</button><button class="btn primary" data-libedit="save">Save</button></div></div>`;
+  m.hidden = false;
+  $('#libTitle').focus();
+  m.onclick = async (e) => {
+    if (e.target === m) return close();
+    const b = e.target.closest('[data-libedit]');
+    if (!b) return;
+    if (b.dataset.libedit === 'cancel') return close();
+    const r = await V13.call('v13:library:save', { id: item && item.id, kind: it.kind, title: $('#libTitle').value, tags: $('#libTagsIn').value, body: $('#libText').value });
+    if (!r.ok) { toast(r.error, 5000); return; }
+    close();
+    toast('Saved');
+    loadLibrary();
+  };
+}
+
+async function applyTemplateFlow(item) {
+  const folder = await V13.call('v13:library:pick-folder');
+  if (!folder) return;
+  const p = await V13.call('v13:library:preview', folder);
+  if (!p.ok) { toast(p.error, 5000); return; }
+  const m = $('#modal');
+  const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
+  m.innerHTML = `<div class="modal lib-apply"><h2>Apply “${E(item.title)}”</h2>
+    <p>${p.exists ? 'This folder already has a CLAUDE.md. It will be backed up before it changes.' : 'This folder has no CLAUDE.md yet. One will be created.'}<br/><span class="path">${E(p.file)}</span></p>
+    <div class="lib-compare">
+      ${p.exists ? `<div><div class="side-label">Current</div><pre class="lib-body">${E(p.current.slice(0, 3000))}</pre></div>` : ''}
+      <div><div class="side-label">Template</div><pre class="lib-body">${E(item.body.slice(0, 3000))}</pre></div>
+    </div>
+    <div class="modal-actions"><button class="btn" data-libapply="">Cancel</button>
+      ${p.exists ? '<button class="btn" data-libapply="append">Add to the end</button><button class="btn primary" data-libapply="replace">Replace</button>' : '<button class="btn primary" data-libapply="create">Create CLAUDE.md</button>'}</div></div>`;
+  m.hidden = false;
+  m.onclick = async (e) => {
+    if (e.target === m) return close();
+    const b = e.target.closest('[data-libapply]');
+    if (!b) return;
+    if (!b.dataset.libapply) return close();
+    const r = await V13.call('v13:library:apply', { id: item.id, folder, mode: b.dataset.libapply });
+    close();
+    toast(r.ok ? (r.backup ? 'CLAUDE.md updated. The previous version was backed up next to it.' : 'CLAUDE.md created.') : r.error, 5000);
+  };
+}
+
+const libItem = (id) => (lib.items || []).find((i) => i.id === id);
+V13.handlers['lib-new'] = () => editLibraryItem(null);
+V13.handlers['lib-edit'] = (btn) => editLibraryItem(libItem(btn.dataset.id));
+V13.handlers['lib-copy'] = async (btn) => {
+  const r = await V13.call('v13:library:copy', btn.dataset.id);
+  toast(r.ok ? 'Copied to the clipboard' : r.error);
+};
+V13.handlers['lib-apply'] = (btn) => applyTemplateFlow(libItem(btn.dataset.id));
+V13.handlers['lib-delete'] = async (btn) => {
+  const it = libItem(btn.dataset.id);
+  if (!it || !confirm(`Delete “${it.title}”?`)) return;
+  await V13.call('v13:library:remove', it.id);
+  loadLibrary();
+};
