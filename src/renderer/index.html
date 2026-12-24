@@ -5,6 +5,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
   <title>Tally</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="v12.css" />
+  <link rel="stylesheet" href="v13.css" />
   <link rel="stylesheet" href="hub.css" />
 </head>
 <body>
@@ -42,6 +44,10 @@
           <svg viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>
           <span>Sessions</span>
         </button>
+        <button class="nav-item" data-view="library">
+          <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7M8 11h5"/></svg>
+          <span>Library</span>
+        </button>
         <button class="nav-item" data-view="tools">
           <svg viewBox="0 0 24 24"><path d="M12 3l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L4.8 8.3l5-.7z"/></svg>
           <span>AI Hub</span>
@@ -73,6 +79,8 @@
 
   <script src="format.js"></script>
   <script src="app.js"></script>
+  <script src="v12.js"></script>
+  <script src="v13.js"></script>
   <script src="hub.js"></script>
 </body>
 </html>

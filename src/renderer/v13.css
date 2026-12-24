@@ -1,0 +1,52 @@
+/* ---------- v1.3: Claude Code integration ---------- */
+.int-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.int-row {
+  display: grid; grid-template-columns: minmax(140px, 1fr) repeat(var(--int-cols, 1), minmax(170px, auto)); align-items: center; gap: 12px;
+  padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.18); border: 1px solid var(--border);
+}
+.int-row.int-head { background: none; border-color: transparent; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-3); }
+.int-acc { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.int-acc b { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.int-cell { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.int-chip { font-style: normal; font-size: 11px; font-weight: 650; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.int-chip.on { background: rgba(61,214,181,0.12); color: var(--ok); }
+.int-chip.warn { background: rgba(255,184,77,0.12); color: var(--warn); }
+.int-chip.err { background: rgba(255,93,108,0.12); color: #ff8f99; }
+.int-cell .btn { padding: 6px 12px; }
+
+/* ---------- v1.3: config sync ---------- */
+.modal.v13-sync { width: min(760px, 94vw); }
+.v13-sync-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 6px 0 10px; }
+.v13-sync-cols .side-label { padding: 0 0 6px; }
+.v13-check { padding: 3px 0; }
+.v13-check code, .v13-preview code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--text-2); }
+.v13-preview { max-height: 220px; overflow-y: auto; border-radius: 12px; border: 1px solid var(--border); background: rgba(0,0,0,0.22); padding: 10px 12px; margin-bottom: 8px; }
+.v13-preview-acc + .v13-preview-acc { margin-top: 10px; }
+.v13-preview ul { list-style: none; margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.v13-preview li { font-size: 12px; display: flex; align-items: center; gap: 8px; }
+
+/* ---------- v1.3: library ---------- */
+.lib-bar { margin-bottom: 10px; align-items: center; }
+.lib-bar .input { max-width: 340px; margin-left: auto; }
+.lib-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.lib-tag { padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); }
+.lib-tag.on { color: var(--on-accent, #0a0a0b); background: var(--accent); border-color: transparent; }
+.lib-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.lib-card { border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lib-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lib-head b { font-size: 14px; }
+.lib-card-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.lib-card-tags em { font-style: normal; font-size: 11px; color: var(--text-3); }
+.lib-body { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--text-2); white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: hidden; background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin: 0; user-select: text; }
+.lib-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lib-actions .hint { margin-right: auto !important; }
+.lib-actions .btn { padding: 6px 11px; }
+.modal.lib-edit, .modal.lib-apply { width: min(760px, 94vw); }
+.lib-text { min-height: 260px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.lib-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.lib-compare .lib-body { max-height: 260px; overflow-y: auto; }
+
+/* ---------- v1.3: hand-off ---------- */
+.sess-go .sess-handoff { width: 32px; height: 30px; margin-right: 4px; }
+.handoff-preview { max-height: 340px; overflow-y: auto; }
+.sess-row .sess-go { width: 190px; align-items: center; gap: 4px; }

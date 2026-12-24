@@ -27,11 +27,18 @@ contextBridge.exposeInMainWorld('tally', {
   openFolder: invoke('account:folder'),
   pickWorkDir: invoke('account:pick-workdir'),
   openUrl: invoke('open:url'),
+  // v1.3 features talk to their own handlers; only "v13:" channels are reachable.
+  v13: (channel, ...args) => (/^v13:[a-z:-]+$/.test(channel) ? ipcRenderer.invoke(channel, ...args) : Promise.reject(new Error('Unknown channel'))),
   minimize: () => ipcRenderer.send('window:minimize'),
   maximize: () => ipcRenderer.send('window:maximize'),
   close: () => ipcRenderer.send('window:close'),
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
   onWindowState: (fn) => ipcRenderer.on('window:state', (_e, s) => fn(s)),
+  // v1.2 features: channels are prefixed with "x:" in the main process (src/v12.js).
+  x: {
+    invoke: (ch, payload) => (/^[a-z-]+$/.test(ch) ? ipcRenderer.invoke('x:' + ch, payload) : Promise.reject(new Error('bad channel'))),
+    on: (ch, fn) => { if (/^[a-z-]+$/.test(ch)) ipcRenderer.on('x:' + ch, (_e, d) => fn(d)); },
+  },
   // AI Hub page (src/hub.js)
   hub: {
     tools: invoke('hub:tools'),

@@ -2,6 +2,10 @@
 const js = require('@eslint/js');
 const globals = require('globals');
 
+// Page-global helpers from app.js that feature scripts loaded after it may use.
+const APP_GLOBALS = ['Fmt', 'tally', 'TallyExt', 'ANIM', 'state', 'main', '$', 'E', 'acc', 'avatar', 'toast', 'ICONS',
+  'go', 'render', 'setHTML', 'tipHtml', 'tipAttr', 'sessionTitle', 'folderName'];
+
 module.exports = [
   { ignores: ['node_modules/**', 'dist/**'] },
   js.configs.recommended,
@@ -31,5 +35,10 @@ module.exports = [
         fillTimes: 'readonly', $: 'readonly', go: 'readonly', sess: 'readonly', renderSessionList: 'readonly',
       },
     },
+  },
+  {
+    // Feature scripts share app.js's page-global helpers.
+    files: ['src/renderer/v13.js'],
+    languageOptions: { globals: Object.fromEntries(APP_GLOBALS.map((g) => [g, 'readonly'])) },
   },
 ];
