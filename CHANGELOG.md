@@ -6,6 +6,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ### Added
 - AI Hub page with your other AI coding tools: Codex CLI and Gemini CLI show tokens per day, models and (for Codex) the plan limit, read from their local session logs. Cursor and Windsurf show whether they are installed and when they were last used; their usage lives on their servers, so the card links to their dashboard instead.
+- API spend on the AI Hub page: add an Anthropic Admin API key, an OpenAI admin key or an OpenRouter key to see what you spent today and this month. Keys are encrypted with the system's secure storage, never shown again, and only sent to their own provider.
 
 ## [1.1.0] - 2026-12-24
 

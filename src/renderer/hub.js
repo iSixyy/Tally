@@ -1,12 +1,19 @@
 'use strict';
-// The AI Hub page: other AI coding tools on this computer. Uses the helpers that app.js
-// defines (E, Fmt, setHTML, main, toast, tipHtml, tipAttr, ICONS).
+// The AI Hub page: other AI coding tools on this computer and API spend. Uses the
+// helpers that app.js defines (E, Fmt, setHTML, main, toast, tipHtml, tipAttr, ICONS).
 
 /* exported Hub */
 const Hub = (() => {
-  const st = { tools: null, loading: false };
+  const st = { tools: null, loading: false, spend: null, keys: null, spendLoading: false };
   const TOOL_COLORS = { codex: '#F4F4F5', gemini: '#A9B9CB', cursor: '#BDBDC4', windsurf: '#A3C2B5' };
+  const KEY_FOR = { anthropic: 'anthropic-admin', openai: 'openai-admin', openrouter: 'openrouter' };
+  const KEY_HELP = {
+    anthropic: 'An Admin API key (sk-ant-admin…) from the Claude Console. It can read usage and cost; Tally only reads.',
+    openai: 'An admin key from the OpenAI platform (Organization → Admin keys).',
+    openrouter: 'Any OpenRouter API key. Tally reads the usage of that key.',
+  };
 
+  // ---------- coding tools ----------
   async function loadTools() {
     if (st.loading) return;
     st.loading = true;
@@ -21,23 +28,26 @@ const Hub = (() => {
     const span = w.windowMinutes >= 1440 ? `${Math.round(w.windowMinutes / 1440)}-day` : w.windowMinutes ? `${Math.round(w.windowMinutes / 60)}-hour` : '';
     const reset = w.resetsAt ? ` · resets ${E(Fmt.resetDay(new Date(w.resetsAt).toISOString()))}` : '';
     const color = Fmt.level(w.usedPercent) || '#E4E4E7';
-    return `<div class="bar-row" style="margin-top:12px"><div class="top"><span>${E(l.plan ? l.plan.charAt(0).toUpperCase() + l.plan.slice(1) + ' plan' : 'Plan')}${span ? ' · ' + span + ' window' : ''}</span><b class="num">${Fmt.pct(w.usedPercent)}%</b></div>
+    const plan = l.plan ? l.plan.charAt(0).toUpperCase() + l.plan.slice(1) + ' plan' : 'Plan';
+    return `<div class="bar-row" style="margin-top:12px"><div class="top"><span>${E(plan)}${span ? ' · ' + span + ' window' : ''}</span><b class="num">${Fmt.pct(w.usedPercent)}%</b></div>
       ${bar(w.usedPercent, color, tipHtml('Plan limit (from Codex logs)', [[color, 'Used', Fmt.pct(w.usedPercent) + '%']], `As of <span data-ago="${l.at}"></span>${reset}`))}</div>`;
   }
 
   function toolCard(t) {
     const color = TOOL_COLORS[t.id] || '#E4E4E7';
+    const status = t.installed ? (t.lastActivity ? `Last active <span data-ago="${t.lastActivity}"></span>` : 'Installed') : 'Not found on this computer';
     const head = `<div class="card-head"><div class="avatar" style="background:${color}">${E(t.name.charAt(0))}</div>
-      <div class="card-title"><div class="name">${E(t.name)}</div><div class="email">${t.installed ? (t.lastActivity ? `Last active <span data-ago="${t.lastActivity}"></span>` : 'Installed') : 'Not found on this computer'}</div></div>
+      <div class="card-title"><div class="name">${E(t.name)}</div><div class="email">${status}</div></div>
       <button class="btn hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">Dashboard</button></div>`;
     if (!t.installed) return `<div class="card hub-tool off" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
     if (t.kind === 'presence') return `<div class="card hub-tool" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
     const top = Object.entries(t.models || {}).sort((a, b) => b[1].total - a[1].total).slice(0, 3);
-    const dayMax = Math.max(1, ...(t.days || []).map((d) => d.total));
-    const chart = (t.days || []).map((d, i) => {
+    const days = t.days || [];
+    const dayMax = Math.max(1, ...days.map((d) => d.total));
+    const chart = days.map((d, i) => {
       const tip = tipHtml(new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }),
         [[color, 'Tokens', Fmt.tokens(d.total)], ['', 'Output', Fmt.tokens(d.output)], ['', 'Turns', String(d.turns)]]);
-      return `<div class="col ${i === t.days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="height:${Math.max(2, (d.total / dayMax) * 100)}%;background:linear-gradient(180deg,${color},${color}55)"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
+      return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="height:${Math.max(2, (d.total / dayMax) * 100)}%;background:linear-gradient(180deg,${color},${color}55)"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
     }).join('');
     return `<div class="card hub-tool" style="--c:${color}">${head}
       <div class="hub-stats">
@@ -61,24 +71,97 @@ const Hub = (() => {
     fillTimes(el);
   }
 
+  // ---------- API spend ----------
+  async function loadSpend(force) {
+    if (st.spendLoading) return;
+    st.spendLoading = true;
+    try { [st.spend, st.keys] = await Promise.all([tally.hub.spend(!!force), tally.hub.keys()]); } catch { st.spend = st.spend || []; }
+    st.spendLoading = false;
+    if (state.view === 'tools') drawSpend();
+  }
+
+  const money = (v) => (v == null ? '–' : '$' + Number(v).toFixed(2));
+
+  function spendCard(p) {
+    const status = p.connected ? (p.at ? `Updated <span data-ago="${p.at}"></span>` : 'Connected') : 'Not connected';
+    const head = `<div class="card-head"><div class="avatar" style="background:#BDBDC4">$</div>
+      <div class="card-title"><div class="name">${E(p.name)}</div><div class="email">${status}</div></div>
+      <button class="btn hub-dash" data-act="hubopen" data-url="${E(p.dashboard)}">Dashboard</button></div>`;
+    if (!p.connected) {
+      return `<div class="card hub-tool off">${head}<div class="hint" style="margin:14px 0 0">${E(KEY_HELP[p.id])}</div>
+        <div class="hub-actions"><button class="btn primary" data-act="hubkey" data-id="${p.id}">Connect</button></div></div>`;
+    }
+    const until = p.dataUntil ? new Date(p.dataUntil).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    const body = p.error
+      ? `<div class="hint" style="margin:14px 0 0;color:#ff8f99">${E(p.error)}</div>`
+      : `<div class="hub-stats" style="grid-template-columns:repeat(2,1fr)">
+          <div><span>Today (UTC)</span><b class="num">${money(p.today)}</b></div>
+          <div><span>This month</span><b class="num">${money(p.month)}</b></div></div>
+        ${p.limitRemaining != null ? `<div class="hub-kv"><span>Key limit left</span><b>${money(p.limitRemaining)}</b></div>` : ''}
+        ${until ? `<div class="hub-kv"><span>Complete data until</span><b>${E(until)}</b></div>` : ''}
+        <div class="hint" style="margin:10px 0 0">${E(p.note || '')}</div>`;
+    return `<div class="card hub-tool">${head}${body}
+      <div class="hub-actions"><button class="btn" data-act="hubkey" data-id="${p.id}">Change key</button><button class="btn danger" data-act="hubkeydel" data-id="${p.id}">Disconnect</button></div></div>`;
+  }
+
+  function drawSpend() {
+    const el = $('#hubSpend');
+    if (!el) return;
+    if (!st.spend) { setHTML(el, '<div class="hint">Loading…</div>'); return; }
+    const warn = st.keys && !st.keys.secure ? '<div class="hint" style="color:#ff8f99">Secure storage is not available on this computer, so keys cannot be saved.</div>' : '';
+    setHTML(el, warn + `<div class="grid">${st.spend.map(spendCard).join('')}</div>`);
+    fillTimes(el);
+  }
+
+  function keyModal(id) {
+    const p = (st.spend || []).find((x) => x.id === id);
+    if (!p) return;
+    const m = $('#modal');
+    const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
+    m.innerHTML = `<div class="modal"><h2>Connect ${E(p.name)}</h2><p>${E(KEY_HELP[id])}</p>
+      <div class="field"><label>API key</label><input class="input" id="hubKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key"/></div>
+      <div class="hint">The key is encrypted with the secure storage of your system and only sent to ${E(p.name)}. Tally never shows it again.</div>
+      <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo">Save</button></div></div>`;
+    m.hidden = false;
+    $('#hubKey').focus();
+    m.onclick = async (e) => {
+      if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(); return; }
+      if (!e.target.closest('#fgo')) return;
+      const r = await tally.hub.setKey(KEY_FOR[id], $('#hubKey').value);
+      if (!r.ok) { toast(r.error, 5000); return; }
+      close();
+      toast('Key saved');
+      loadSpend(true);
+    };
+  }
+
+  // ---------- page ----------
   function render(full) {
     if (full || !$('#hubTools')) {
       main._html = null;
       main.dataset.ids = '';
-      main.innerHTML = `<div class="page-head"><div><h1>AI Hub</h1><p>Your other AI tools, side by side with your Claude Code accounts. Everything here is read on this computer.</p></div>
+      main.innerHTML = `<div class="page-head"><div><h1>AI Hub</h1><p>Your other AI tools, side by side with your Claude Code accounts. Usage is read on this computer; API spend only with keys you add.</p></div>
           <button class="btn" data-act="hubrefresh">${ICONS.refresh}Refresh</button></div>
-        <div class="hub-section ${ANIM}"><h2>Coding tools</h2><div id="hubTools"></div></div>`;
+        <div class="hub-section ${ANIM}"><h2>Coding tools</h2><div id="hubTools"></div></div>
+        <div class="hub-section ${ANIM}"><h2>API spend <span class="hint">with your own keys, today and this month</span></h2><div id="hubSpend"></div></div>`;
       loadTools();
+      loadSpend(false);
     }
     drawTools();
+    drawSpend();
   }
 
   // Clicks on hub controls (called from app.js' click handler). Returns true when handled.
   async function onClick(act, el) {
     if (act === 'hubopen') { if (!await tally.hub.open(el.dataset.url)) toast('That link is not allowed.'); return true; }
-    if (act === 'hubrefresh') { loadTools(); return true; }
+    if (act === 'hubrefresh') { loadTools(); loadSpend(true); return true; }
+    if (act === 'hubkey') { keyModal(el.dataset.id); return true; }
+    if (act === 'hubkeydel') {
+      if (confirm('Disconnect this provider? The saved key is deleted.')) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }
+      return true;
+    }
     return false;
   }
 
-  return { render, onClick, refresh: () => state.view === 'tools' && loadTools() };
+  return { render, onClick };
 })();

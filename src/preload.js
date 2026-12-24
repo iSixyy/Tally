@@ -36,5 +36,9 @@ contextBridge.exposeInMainWorld('tally', {
   hub: {
     tools: invoke('hub:tools'),
     open: invoke('hub:open'),
+    keys: invoke('hub:keys'),
+    setKey: (name, value) => ipcRenderer.invoke('hub:key-set', { name, value }),
+    deleteKey: invoke('hub:key-delete'),
+    spend: invoke('hub:spend'),
   },
 });
