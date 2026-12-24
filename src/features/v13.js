@@ -101,6 +101,43 @@ function registerV13(deps) {
     } catch (e) { return fail(e); }
   });
 
+  // mode: undefined (only when the account has no status line of its own), "replace" or
+  // "chain" (its own status line keeps running and Tally's info is added after it).
+  ipcMain.handle('v13:statusline:enable', async (_e, { id, mode } = {}) => {
+    const a = account(id);
+    if (!a) return { ok: false, error: 'Account not found' };
+    try {
+      const st = integration.statusLineStatus(a.configDir);
+      if (st.state === 'error') throw new Error(st.error);
+      if (st.state === 'other' && mode !== 'replace' && mode !== 'chain') {
+        return { ok: false, code: 'HAS_STATUS_LINE', current: String(st.current.command || '') };
+      }
+      const chain = mode === 'chain' && st.state === 'other' ? st.current : null;
+      const command = integration.writeStatusLineLauncher(path.join(userData, 'statusline', id), paths(), snapshotFile, { chain });
+      const r = integration.enableStatusLine(a.configDir, command, { mode });
+      const before = data().statusLine[id];
+      data().statusLine[id] = {
+        previous: r.previous || (before && before.previous) || null, // restored when turned off
+        mode: chain ? 'chain' : r.previous ? 'replace' : (before && before.mode) || 'new',
+      };
+      store.save();
+      await primeSnapshot();
+      return { ok: true, backup: r.backup };
+    } catch (e) { return fail(e); }
+  });
+
+  ipcMain.handle('v13:statusline:disable', (_e, id) => {
+    const a = account(id);
+    if (!a) return { ok: false, error: 'Account not found' };
+    try {
+      const saved = data().statusLine[id];
+      const r = integration.disableStatusLine(a.configDir, saved && saved.previous);
+      delete data().statusLine[id];
+      store.save();
+      return { ok: true, backup: r.backup, restored: !!(saved && saved.previous) };
+    } catch (e) { return fail(e); }
+  });
+
   return { onState, writeSnapshot, snapshotFile, paths, data, primeSnapshot };
 }
 
