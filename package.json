@@ -1,8 +1,8 @@
 {
   "name": "tally",
   "productName": "Tally",
-  "version": "1.6.0",
-  "description": "Desktop monitor for multiple Claude Code subscription accounts: plan detection, live session and weekly usage, shared chat history.",
+  "version": "1.7.0",
+  "description": "Windows desktop app for Claude Code: live usage of all your accounts, and chats with the model and effort you pick that re-read as little as possible.",
   "main": "src/main.js",
   "private": true,
   "license": "MIT",
