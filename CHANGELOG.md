@@ -2,19 +2,13 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-25
+
+The v1.2, v1.3 and v1.4 milestones, released together.
 
 ### Added
-- AI Hub page with your other AI coding tools: Codex CLI and Gemini CLI show tokens per day, models and (for Codex) the plan limit, read from their local session logs. Cursor and Windsurf show whether they are installed and when they were last used; their usage lives on their servers, so the card links to their dashboard instead.
-- API spend on the AI Hub page: add an Anthropic Admin API key, an OpenAI admin key or an OpenRouter key to see what you spent today and this month. Keys are encrypted with the system's secure storage, never shown again, and only sent to their own provider.
-- Local models on the AI Hub page: when Ollama runs on this computer, see its version, installed models (size, parameters, quantization) and which ones are loaded with how much VRAM. Only addresses on this computer are accepted.
-- Smart search on the Sessions page (off by default): turn on **Smart** to find chats by meaning, not only by name. It builds an index of your chats (names, folder and first prompts) with a local Ollama embedding model, updates only what changed, and can be stopped. Nothing leaves your computer; without Ollama the normal text search is used.
-- Weekly summary on the AI Hub page: press **Write this week's summary** to get what you worked on (per project), the main tasks and the long or unfinished chats, written from a short digest of the week's Claude Code chats. It runs locally with Ollama by default, or with the Anthropic API (claude-opus-5-5) if you add an API key; the page says which one is used and what is sent.
-- Tally MCP server: add Tally to Claude Code from Settings, per account, and Claude can ask for your plan limits, saved chats and token activity. Read-only, with no tokens or emails. The Claude Code config is backed up before every change.
-- Claude Code status line: turn it on per account in Settings and every terminal shows that account's plan and session and weekly use. If the account already has a status line, Tally asks whether to show both or replace it, and puts yours back when you turn it off.
-- Sync configuration between accounts: copy chosen `settings.json` keys, MCP servers, agents, commands and skills from one account to others. You see a preview first, everything is backed up, and each sync can be undone from Settings. Sign-ins and chats are never copied.
-- Library page: save, tag and search prompts and CLAUDE.md templates. Copy a prompt in one click, or apply a template to a project folder with a preview. An existing CLAUDE.md is never overwritten without asking and is backed up first.
-- Hand off a chat to another AI: from Sessions, turn any chat into a clean Markdown summary (what was asked, files changed, commands run, where it ended and the last messages) to copy or save, ready for Cursor, Codex or any other assistant. Huge chats are summarized without loading them whole.
+
+#### v1.2 · Pace and control
 - Pace forecast: from the last readings, Tally estimates when the session and weekly limits reach your alert level at the current pace ("Session 80% by 6:40 PM") and can warn you before it happens.
 - API-equivalent cost: what each account's local tokens would cost on the Anthropic API, per session, day and week, by model. Plans are not billed per token; this shows the value you get.
 - Limits history: every limit check is kept for 60 days and charted on the account page (highest reading every 2 hours, last 7 days).
@@ -22,6 +16,20 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 - Model switch (per account, opt-in): when an account's weekly limit for Opus, or for all models if there is no Opus limit, passes a threshold, new sessions of that account default to Sonnet until the weekly reset. Only that account's `settings.json` is changed, backed up first, and restored after the reset unless you changed it yourself.
 - Project accounts and quick switch: assign a folder to an account so "Open Claude Code" and Sessions pre-select it, open projects from the tray ("Open Claude Code with…", "Projects") or from an optional global shortcut. You always pick the account; Tally never switches accounts by itself.
 - Phone alerts: optional Telegram bot or Discord webhook for limit alerts and pace warnings, with a "Send test" button. Tokens are stored encrypted with Windows (DPAPI).
+
+#### v1.3 · Claude Code in depth
+- Tally MCP server: add Tally to Claude Code from Settings, per account, and Claude can ask for your plan limits, saved chats and token activity. Read-only, with no tokens or emails. The Claude Code config is backed up before every change.
+- Claude Code status line: turn it on per account in Settings and every terminal shows that account's plan and session and weekly use. If the account already has a status line, Tally asks whether to show both or replace it, and puts yours back when you turn it off.
+- Sync configuration between accounts: copy chosen `settings.json` keys, MCP servers, agents, commands and skills from one account to others. You see a preview first, everything is backed up, and each sync can be undone from Settings. Sign-ins and chats are never copied.
+- Library page: save, tag and search prompts and CLAUDE.md templates. Copy a prompt in one click, or apply a template to a project folder with a preview. An existing CLAUDE.md is never overwritten without asking and is backed up first.
+- Hand off a chat to another AI: from Sessions, turn any chat into a clean Markdown summary (what was asked, files changed, commands run, where it ended and the last messages) to copy or save, ready for Cursor, Codex or any other assistant. Huge chats are summarized without loading them whole.
+
+#### v1.4 · AI Hub
+- AI Hub page with your other AI coding tools: Codex CLI and Gemini CLI show tokens per day, models and (for Codex) the plan limit, read from their local session logs. Cursor and Windsurf show whether they are installed and when they were last used; their usage lives on their servers, so the card links to their dashboard instead.
+- API spend on the AI Hub page: add an Anthropic Admin API key, an OpenAI admin key or an OpenRouter key to see what you spent today and this month. Keys are encrypted with the system's secure storage, never shown again, and only sent to their own provider.
+- Local models on the AI Hub page: when Ollama runs on this computer, see its version, installed models (size, parameters, quantization) and which ones are loaded with how much VRAM. Only addresses on this computer are accepted.
+- Smart search on the Sessions page (off by default): turn on **Smart** to find chats by meaning, not only by name. It builds an index of your chats (names, folder and first prompts) with a local Ollama embedding model, updates only what changed, and can be stopped. Nothing leaves your computer; without Ollama the normal text search is used.
+- Weekly summary on the AI Hub page: press **Write this week's summary** to get what you worked on (per project), the main tasks and the long or unfinished chats, written from a short digest of the week's Claude Code chats. It runs locally with Ollama by default, or with the Anthropic API (claude-opus-5-5) if you add an API key; the page says which one is used and what is sent.
 
 ## [1.1.0] - 2026-12-24
 
