@@ -599,3 +599,74 @@ test('an edited message keeps all its files, not only the pictures', async (t) =
   assert.deepEqual([again.message.text, again.message.attachments.map((a) => a.name)], ['read them again', ['a.txt', 'b.pdf']]);
   await until((e) => e.type === 'done');
 });
+
+// Two accounts; `shared` says whether they read the same history.
+function twoAccounts(t, shared) {
+  const x = setup(t);
+  const work = x.m.deps.store.accounts[0];
+  const cfg = shared ? work.configDir : path.join(x.root, 'cfg2');
+  fs.mkdirSync(path.join(cfg, 'projects', 'p'), { recursive: true });
+  const other = { id: 'a2', label: 'Home', color: '#fff', configDir: path.join(x.root, 'home2') };
+  x.m.deps.store.accounts.push(other);
+  x.m.deps.store.find = (id) => x.m.deps.store.accounts.find((a) => a.id === id) || null;
+  x.m.deps.realProjects = (a) => path.join(a.id === 'a2' ? cfg : a.configDir, 'projects');
+  x.m.deps.findTranscript = (roots, id) => roots.map((r) => path.join(r, 'p', `${id}.jsonl`)).find((f) => fs.existsSync(f)) || null;
+  const envs = [];
+  const real = x.m.deps.spawnImpl;
+  x.m.deps.spawnImpl = (cmd, args, opts) => { if (args.includes('--permission-prompt-tool')) envs.push(path.basename(opts.env.CLAUDE_CONFIG_DIR)); return real(cmd, args, opts); };
+  return { ...x, envs };
+}
+
+test('a chat continues with whichever account is picked, with the same history', async (t) => {
+  const { m, events, folder, saveSessions, ask, texts, envs, lastArgs } = twoAccounts(t, true);
+  saveSessions();
+  m.useAccount({ accountId: 'a1' });
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', effort: 'high' });
+  await ask(c.id, 'one');
+  const [sid] = m.chats.get(c.id).sessions;
+  const shown = async (id) => (await m.projects(id)).flatMap((p) => p.chats).map((x) => x.id);
+  assert.deepEqual([await shown('a1'), await shown('a2')], [[c.id], [c.id]], 'listed once in both');
+  m.useAccount({ accountId: 'a2' });
+  await ask(c.id, 'two');
+  assert.deepEqual(envs, ['cfg', 'home2'], 'the second message runs on the picked account');
+  const a = lastArgs();
+  assert.equal(a[a.indexOf('--resume') + 1], sid);
+  assert.deepEqual((await texts(c.id)).filter((x) => /^(one|two)$/.test(x)), ['one', 'two']);
+  assert.deepEqual([m.chats.get(c.id).accountId, m.chats.get(c.id).effort], ['a2', 'high']);
+  assert.equal(events.filter((e) => e.type === 'account').length, 1);
+  assert.ok(!events.some((e) => e.type === 'error'));
+  await assert.rejects(async () => m.useAccount({ accountId: 'nope' }), /Account not found/);
+});
+
+test('switching while Claude answers does not cut the answer', async (t) => {
+  const { m, folder, until, envs } = twoAccounts(t, true);
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  await m.send({ chatId: c.id, text: 'SLOW' });
+  m.useAccount({ accountId: 'a2' });
+  await assert.rejects(m.send({ chatId: c.id, text: 'x' }), /still answering/);
+  assert.equal(m.chats.get(c.id).accountId, 'a1');
+  m.stop(c.id);
+  await until((e) => e.type === 'done');
+  await m.send({ chatId: c.id, text: 'y' });
+  assert.deepEqual(envs, ['cfg', 'home2']);
+});
+
+test('an account with its own history does not take over the chats of another', async (t) => {
+  const { m, folder, saveSessions, ask } = twoAccounts(t, false);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  await ask(c.id, 'one');
+  m.useAccount({ accountId: 'a2' });
+  assert.deepEqual(await m.projects('a2'), []);
+  await assert.rejects(m.send({ chatId: c.id, text: 'two' }), /does not share its history/);
+  assert.equal((await m.rename({ chatId: c.id, title: 'T' })).accountId, 'a1');
+});
+
+test('a Claude Code chat is adopted by the picked account', async (t) => {
+  const { m, list, folder, transcript, ask, envs } = twoAccounts(t, true);
+  transcript(SID);
+  list.push({ id: SID, title: 'Old', folder, accountIds: ['a1', 'a2'], ownerId: 'a1', open: null });
+  m.useAccount({ accountId: 'a2' });
+  const r = await ask(`cc:${SID}`, 'go on');
+  assert.deepEqual([m.chats.get(r.chatId).accountId, envs], ['a2', ['home2']]);
+});

@@ -1,7 +1,7 @@
 {
   "name": "tally",
   "productName": "Tally",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Windows desktop app for Claude Code: live usage of all your accounts, and chats with the model and effort you pick that re-read as little as possible.",
   "main": "src/main.js",
   "private": true,

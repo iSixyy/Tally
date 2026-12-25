@@ -56,6 +56,7 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   handle('chat:branch', (a) => manager.branch(a));
   handle('chat:set-model', (a) => manager.setModel(a));
   handle('chat:set-effort', (a) => manager.setEffort(a));
+  handle('chat:use-account', (a) => manager.useAccount(a));
   handle('chat:set-mode', (a) => manager.setMode(a));
   handle('chat:edit', (a) => manager.edit(a));
   ipcMain.handle('chat:image', (_e, id) => manager.image(id));

@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('tally', {
     setModel: invoke('chat:set-model'),
     setEffort: invoke('chat:set-effort'),
     setMode: invoke('chat:set-mode'),
+    useAccount: invoke('chat:use-account'),
     edit: invoke('chat:edit'),
     image: invoke('chat:image'),
     fileImage: invoke('chat:file-image'),

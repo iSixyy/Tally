@@ -47,6 +47,7 @@ class ChatManager {
     this.working = new Set(); // chats with a message on its way to the engine
     this.apiBusy = new Set(); // API chats that are answering
     this.deltas = new Map(); // chatId -> { text, timer }: streamed text not sent to the page yet
+    this.active = null; // the account picked on the page: it runs every chat
     this.images = new ImageStore();
     this.media = new Map(); // token -> video file the page may play
     this.mediaKey = crypto.randomBytes(16).toString('hex');
@@ -208,7 +209,7 @@ class ChatManager {
       if (!groups.has(key)) groups.set(key, { folder: path.resolve(folder), name: path.basename(folder) || folder, chats: [] });
       groups.get(key).chats.push(chat);
     };
-    for (const c of this.chats.list().filter((x) => x.accountId === accountId)) {
+    for (const c of this.chats.list().filter((x) => this.reaches(accountId, x))) {
       add(c.folder, { id: c.id, title: c.title, updatedAt: c.updatedAt, source: 'tally', engine: c.engine, model: c.model, effort: c.effort || null, contextTokens: c.contextTokens || 0 });
     }
     let sessions;
@@ -280,7 +281,7 @@ class ChatManager {
       const roots = s.accountIds.map((id) => this.deps.store.find(id)).filter(Boolean).map((a) => this.deps.realProjects(a)).filter(Boolean);
       const file = this.deps.findTranscript(roots, sid);
       const messages = file ? await readMessages([file], { images: this.images }) : [];
-      const chat = { id: chatId, mode: this.chats.settings().permissionMode, title: s.name || s.title || 'Untitled chat', accountId: s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
+      const chat = { id: chatId, mode: this.chats.settings().permissionMode, title: s.name || s.title || 'Untitled chat', accountId: s.accountIds.includes(this.active) ? this.active : s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
       return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget }, busy: false, pending: [] };
     }
     const chat = this.chats.get(chatId);
@@ -305,13 +306,54 @@ class ChatManager {
     return m ? m.model : null;
   }
 
+  // ---------- the account that runs a chat ----------
+  useAccount({ accountId }) {
+    this.active = this.account(accountId).id;
+    return true;
+  }
+
+  // True when this account can continue the chat: it reads the same Claude Code history.
+  reaches(accountId, chat) {
+    if (accountId === chat.accountId || chat.engine === 'api') return true;
+    const root = (id) => { const a = this.deps.store.find(id); return a ? this.deps.realProjects(a) : null; };
+    const to = root(accountId);
+    const from = root(chat.accountId);
+    if (from && to) return path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase();
+    // The account it was using is no longer in Tally: what counts is where its history is.
+    const last = (chat.sessions || [])[chat.sessions.length - 1];
+    return !last || !!(to && this.deps.findTranscript([to], last));
+  }
+
+  // Hands the chat to the account picked on the page. The history is shared, so the next
+  // message continues the same conversation; an answer in progress ends where it started.
+  async toActive(chat) {
+    const id = this.active;
+    if (!id || id === chat.accountId || !this.deps.store.find(id)) return chat;
+    if (this.isBusy(chat.id) || this.working.has(chat.id) || this.compacting.has(chat.id)) return chat;
+    if (!this.reaches(id, chat)) throw new Error('This chat is saved in an account that does not share its history with the one you picked. Turn on Settings → Chat history to use it from any account.');
+    const patch = { accountId: id };
+    let lost = null;
+    if (chat.engine !== 'api' && chat.model) {
+      const m = catalog.findModel(await this.cliModels(this.account(id)), chat.model, 'cli');
+      if (!m) { lost = catalog.prettyModel(chat.model); Object.assign(patch, { model: null, effort: null }); }
+      if (chat.mode === 'auto' && m && !m.auto) patch.mode = 'default';
+    }
+    // The list may have taken a moment: another call can have moved it or started an answer.
+    if (chat.accountId === id || this.isBusy(chat.id) || this.working.has(chat.id) || !this.chats.get(chat.id)) return chat;
+    this.closeLive(chat.id);
+    this.chats.update(chat.id, patch);
+    this.emit(chat.id, 'account', { accountId: id });
+    if (lost) this.emit(chat.id, 'notice', { text: `${lost} is not available for this account, so the chat continues with its default model.` });
+    return this.chats.get(chat.id);
+  }
+
   // The Tally record of a chat, adopting a Claude Code one first. The window is told the
   // new id before anything else uses it.
-  async own(chatId) {
+  async own(chatId, { move = true } = {}) {
     if (!String(chatId).startsWith('cc:')) {
       const chat = this.chats.get(chatId);
       if (!chat) throw new Error('Unknown chat');
-      return chat;
+      return move ? this.toActive(chat) : chat;
     }
     const chat = await this.adopt(chatId);
     this.emit(chatId, 'adopted', { newChatId: chat.id });
@@ -331,7 +373,8 @@ class ChatManager {
     if (linked) return linked;
     const s = await this.findSession(sid);
     if (!s) throw new Error('That chat no longer exists.');
-    const accountId = (s.ownerId && this.deps.store.find(s.ownerId)) ? s.ownerId : s.accountIds.find((id) => this.deps.store.find(id));
+    const known = (id) => !!id && !!this.deps.store.find(id);
+    const accountId = [s.accountIds.includes(this.active) ? this.active : null, s.ownerId, ...s.accountIds].find(known);
     if (!accountId) throw new Error('No account in Tally shares this chat.');
     // Keep the model the chat was using if the account still has it, else Claude Code's default.
     const file = this.deps.findTranscript([this.deps.realProjects(this.account(accountId))].filter(Boolean), sid);
@@ -402,7 +445,8 @@ class ChatManager {
       if (!c) return;
       if (!(c.sessions || []).includes(sessionId)) {
         // A copy holds the history of the session it came from, so it takes its place.
-        const from = fork ? resumeId : null;
+        // Claude Code can also make one by itself, for a chat another account started.
+        const from = resumeId;
         const compactions = (c.compactions || []).map((x) => (x.toSession === from ? { ...x, toSession: sessionId } : x));
         const cuts = Object.fromEntries(Object.entries(c.cuts || {}).filter(([id]) => id !== from));
         this.chats.update(chat.id, { sessions: [...(c.sessions || []).filter((id) => id !== from), sessionId], compactions, cuts, resumeAt: null, pendingFresh: false }, { later: true });
@@ -641,7 +685,7 @@ class ChatManager {
   afterTurn(chatId) {
     const chat = this.chats.get(chatId);
     if (!chat || !this.needsCompact(chat) || this.working.has(chatId)) return;
-    this.compactNow(chat).catch((e) => this.emit(chatId, 'error', { message: `Compaction failed: ${e.message}` }));
+    this.toActive(chat).then((c) => this.compactNow(c)).catch((e) => this.emit(chatId, 'error', { message: `Compaction failed: ${e.message}` }));
   }
 
   stop(chatId) {
@@ -941,7 +985,7 @@ class ChatManager {
   async rename({ chatId, title }) {
     const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!t) throw new Error('Empty title');
-    const chat = await this.own(chatId);
+    const chat = await this.own(chatId, { move: false });
     return this.chats.update(chat.id, { title: t });
   }
 

@@ -29,6 +29,7 @@
     },
   };
   window.__chatMock = {
+    useAccount: async () => true,
     accounts: async () => [
       { id: 'a1', label: 'Personal', plan: 'Pro', color: '#F4F4F5', status: 'ok' },
       { id: 'a2', label: 'Work', plan: 'Pro', color: '#A9B9CB', status: 'ok' },

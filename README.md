@@ -30,7 +30,7 @@ The builds are not code-signed yet, so SmartScreen may warn on first launch. Cho
 
 ## Chat
 
-Pick an account and a folder, and write. Chats are grouped by project folder, and the chats you already have in Claude Code are listed too: write in one to continue it. Claude Code runs hidden in the background, so no terminal opens. If the chat is open in a terminal at that moment, Tally continues in a copy with the whole history and leaves that window alone.
+Pick an account and a folder, and write. Every account that shares its [chat history](#shared-chat-history) sees the same chats: switch the account at the top and the open chat continues with it, with all its context. Tally never switches by itself. Chats are grouped by project folder, and the chats you already have in Claude Code are listed too: write in one to continue it. Claude Code runs hidden in the background, so no terminal opens. If the chat is open in a terminal at that moment, Tally continues in a copy with the whole history and leaves that window alone.
 
 ### Model and effort
 
@@ -128,7 +128,7 @@ This is on by default (Settings → Chat history). Every account's chat folders 
 
 - `projects` (the chats)
 - `file-history` (rewind checkpoints)
-- `todos`
+- `todos` and `tasks` (task lists)
 - `plans`
 
 After switching accounts, **Continue last** and **Pick a chat** show the same conversations.
