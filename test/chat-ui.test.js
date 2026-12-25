@@ -82,3 +82,31 @@ test('chat ids are read from any of the shapes the engine may return', () => {
   assert.equal(ChatUI.tokens(152340), '152K');
   assert.equal(ChatUI.tokens(1500000), '1.5M');
 });
+
+test('the header meter copes with no usage, no budget and an over-budget context', () => {
+  const none = ChatUI.meterView(null, null);
+  assert.deepEqual(plain([none.ctx, none.budget, none.pct, none.warn, none.over, none.hasUsage, none.label]), [0, 0, 0, false, false, false, '0']);
+  const fresh = ChatUI.meterView(null, { tokens: 4000, budget: 200000 });
+  assert.equal(fresh.label, '4.0K / 200K');
+  assert.equal(fresh.segments.length, 0, 'no split until a reply reports usage');
+  const warm = ChatUI.meterView({ input: 1800, cacheRead: 148000, cacheWrite: 9000, output: 900, contextTokens: 158800 }, { budget: 200000 });
+  assert.equal(warm.label, '159K / 200K');
+  assert.equal(warm.warn, false);
+  assert.equal(warm.segments.length, 4);
+  const over = ChatUI.meterView({ contextTokens: 250000, budget: 200000 }, null);
+  assert.equal(over.pct, 100, 'the bar stops at 100%');
+  assert.equal(over.over, true);
+  assert.equal(over.warn, true);
+  assert.equal(over.label, '250K / 200K', 'the numbers stay true');
+});
+
+test('draft token estimate and typed titles', () => {
+  assert.equal(ChatUI.estimateTokens(''), 0);
+  assert.equal(ChatUI.estimateTokens('   '), 0);
+  assert.equal(ChatUI.estimateTokens('abcd'), 1);
+  assert.equal(ChatUI.estimateTokens('a'.repeat(4001)), 1001);
+  assert.equal(ChatUI.cleanTitle('  Fix   the\nlogin  '), 'Fix the login');
+  assert.equal(ChatUI.cleanTitle('   '), null, 'an empty title restores the old one');
+  assert.equal(ChatUI.cleanTitle(null), null);
+  assert.equal(ChatUI.cleanTitle('x'.repeat(200)).length, 120);
+});

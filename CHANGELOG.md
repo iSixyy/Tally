@@ -2,6 +2,18 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- The Chat page is one glass section with two panes that keep their place: chat history on the left, the conversation on the right. Choosing an account, a model or a folder happens in place (an account switcher, a model menu, a folder menu and a welcome card inside the conversation pane) instead of replacing the screen.
+- The context meter is a compact ring in the conversation header that stays visible while you scroll, with the new / re-read / cache write / output split in its tooltip, a warning from 80% and an over-budget state.
+- One model everywhere: the open chat's model, or the default for new chats, shown in the header and in the composer.
+- The composer grows with your text (up to 8 lines), shows a rough token estimate and turns its send button into Stop while a reply is coming.
+- The history list has folder icons, counts, remembered collapse, search over chats and folders, and rename/delete on hover; a "Jump to latest" button appears when you scroll up during a reply.
+
+### Added
+- Chat titles can be edited in place: double-click the title in the header or a chat in the list, use the pencil, or press F2. Enter saves, Esc cancels, an empty title keeps the old one.
+
 ## [1.5.0] - 2026-12-26
 
 Chats inside Tally that save tokens: Tally keeps every chat lean so each message re-reads as little as possible.
