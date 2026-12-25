@@ -11,6 +11,8 @@ const sessions = require('./core/sessions');
 const { real } = require('./core/sharing');
 const { SemanticIndex, sessionFiles } = require('./core/semantic');
 const { Weekly } = require('./core/weekly');
+const { spawn } = require('child_process');
+const guides = require('./core/setupGuides');
 
 const HUB_DEFAULTS = {
   ollamaUrl: ollama.DEFAULT_URL,
@@ -34,11 +36,23 @@ function saveHubSettings(store, patch) {
   return next;
 }
 
-// Links the hub may open in the browser: the dashboards it points to.
+// Links the hub may open in the browser: the dashboards it points to and the setup guides' links.
 const OPENABLE = [
   ...Object.values(DASHBOARDS),
   ...Object.values(PROVIDERS).map((p) => p.dashboard),
+  ...guides.guideLinks(),
 ];
+
+// Opens a new terminal window running one fixed command from a setup guide.
+function runInTerminal(cmd) {
+  if (process.platform !== 'win32') return false;
+  const child = spawn('cmd.exe', ['/d', '/s', '/c', `"start "Tally setup" cmd.exe /k ${cmd}"`], {
+    detached: true, stdio: 'ignore', windowsVerbatimArguments: true, windowsHide: true,
+  });
+  child.on('error', () => {});
+  child.unref();
+  return true;
+}
 
 // ctx: { ipcMain, shell, app, getStore }
 function register({ ipcMain, shell, app, getStore }) {
@@ -65,6 +79,14 @@ function register({ ipcMain, shell, app, getStore }) {
   }
 
   ipcMain.handle('hub:tools', () => tools.list());
+
+  // Setup guides; only a guide's own fixed commands can be run, looked up here by position.
+  ipcMain.handle('hub:guides', () => guides.GUIDES);
+  ipcMain.handle('hub:guide-run', (_e, { id, index }) => {
+    const cmd = guides.runnableCommand(String(id), Number(index));
+    if (!cmd) return { ok: false, error: 'That step cannot be run from Tally.' };
+    return runInTerminal(cmd) ? { ok: true, cmd } : { ok: false, error: 'Running commands is only supported on Windows.' };
+  });
 
   ipcMain.handle('hub:open', (_e, url) => {
     if (OPENABLE.includes(url)) shell.openExternal(url);
