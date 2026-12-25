@@ -41,4 +41,9 @@ module.exports = [
     files: ['src/renderer/v13.js'],
     languageOptions: { globals: Object.fromEntries(APP_GLOBALS.map((g) => [g, 'readonly'])) },
   },
+  {
+    // Token-saving brain UI (src/renderer/brain.js) also uses app.js helpers.
+    files: ['src/renderer/brain.js'],
+    languageOptions: { globals: Object.fromEntries([...APP_GLOBALS, 'fillTimes'].map((g) => [g, 'readonly'])) },
+  },
 ];

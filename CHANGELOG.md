@@ -2,6 +2,14 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Project memory: a short note per project folder (overview, stack, structure, conventions, commands, decisions) that is sent at the start of each chat so the model doesn't re-read the repository. Seeded from the project's own files (CLAUDE.md, README, package scripts, layout), editable, and refreshable with a cheap model: local Ollama or your own Claude Code CLI on Haiku. Stored in Tally's data folder; export it to the project only if you want.
+- Code index: Tally indexes a project folder on this computer (respecting .gitignore and skipping binary, large and private files such as .env and keys) and serves it to Claude Code through the Tally MCP server with two new read-only tools, `search_code` and `read_snippet`, so Claude fetches a few relevant snippets instead of reading whole files.
+- Model router: suggests Haiku, Sonnet or Opus for each message from transparent rules (task type, length, code, chat length), with thresholds in Settings → Token saving and an optional local-model second opinion. It only suggests; it never changes your choice or your account.
+- Waste report on the Activity page: how much of what your recent chats sent was old context re-read, the biggest contexts, what a context budget would have avoided, and the tool outputs that bloated a chat, with concrete suggestions per chat.
+
 ## [1.4.1] - 2026-12-25
 
 ### Added
