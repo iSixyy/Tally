@@ -10,16 +10,24 @@ const { ChatStore } = require('./store');
 const { ClaudeCodeSession, runOneShot } = require('./claudeCodeEngine');
 const { ApiChat, API_MODELS } = require('./apiEngine');
 const catalog = require('./models');
-const { readMessages, lastContext, digest } = require('./transcript');
+const { readMessages, lastContext, digest, findParent, usageOf, shownFiles } = require('./transcript');
+const { ImageStore, resolveMedia } = require('./images');
 const budgetLib = require('./budget');
 const cli = require('./cli');
 const intel = require('./intel');
+const { Tray, toContent, CLAUDE_ACCEPTS } = require('./attachments');
+const { Savings, startSaving } = require('./savings');
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
 const MODELS_TTL_MS = 60 * 60 * 1000;
 const LIMIT_NAMES = { five_hour: 'session limit', seven_day: 'weekly limit', seven_day_opus: 'weekly Opus limit', seven_day_sonnet: 'weekly Sonnet limit' };
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const ccId = (sessionId) => 'cc:' + sessionId;
+// Sent with every chat, so it stays short.
+const PICTURES_NOTE = 'This chat shows pictures. To show the user an image file, write ![what it is](path/to/file.png) in your answer.';
+const DELTA_MS = 16; // streamed text goes to the page at most once per frame
+// What an edit changes in a chat record, to put back when it cannot be sent.
+const EDIT_FIELDS = ['sessions', 'cuts', 'resumeAt', 'compactions', 'seed', 'replaced', 'contextTokens', 'pendingFresh', 'base', 'saving'];
 const estimateTokens = (text) => Math.ceil(String(text || '').length / 4);
 
 // Claude Code treats short 8.3 paths (C:\Users\ADMINI~1) as suspicious; use the real one.
@@ -36,12 +44,52 @@ class ChatManager {
     this.chats = deps.chatStore || new ChatStore(deps.userData);
     this.live = new Map(); // chatId -> { kind: 'cli'|'api', session, timer, permissions: Map }
     this.compacting = new Set();
+    this.working = new Set(); // chats with a message on its way to the engine
+    this.apiBusy = new Set(); // API chats that are answering
+    this.deltas = new Map(); // chatId -> { text, timer }: streamed text not sent to the page yet
+    this.images = new ImageStore();
+    this.media = new Map(); // token -> video file the page may play
+    this.mediaKey = crypto.randomBytes(16).toString('hex');
     this.closing = new Map(); // chatId -> promise, while an old Claude Code process exits
     this.modelLists = new Map(); // 'cli:<account>' | 'api' -> { at, list: Promise }
+    this.tray = new Tray(); // attached files that are not sent yet, or whose answer is pending
+    this.savings = new Savings(deps.userData);
     this.promptDir = path.join(deps.userData, 'chat-prompts');
   }
 
-  emit(chatId, type, payload = {}) { this.deps.emit({ chatId, type, ...payload }); }
+  // Streamed text is joined for a moment; any other event of that chat sends it first, so the
+  // page always gets things in order.
+  emit(chatId, type, payload = {}) {
+    if (type === 'delta') {
+      const d = this.deltas.get(chatId);
+      if (d) d.text += payload.text;
+      else this.deltas.set(chatId, { text: payload.text, timer: setTimeout(() => this.flushDelta(chatId), DELTA_MS) });
+      return;
+    }
+    this.flushDelta(chatId);
+    this.deps.emit({ chatId, type, ...payload });
+  }
+
+  flushDelta(chatId) {
+    const d = this.deltas.get(chatId);
+    if (!d) return;
+    clearTimeout(d.timer);
+    this.deltas.delete(chatId);
+    this.deps.emit({ chatId, type: 'delta', text: d.text });
+  }
+
+  isBusy(chatId) {
+    const entry = this.live.get(chatId);
+    return this.apiBusy.has(chatId) || !!(entry && entry.kind === 'cli' && entry.session.busy);
+  }
+
+  // One message at a time per chat: a second one while the process starts would start two.
+  async exclusive(chatId, fn) {
+    if (this.compacting.has(chatId)) throw new Error('This chat is being compacted; try again in a moment.');
+    if (this.working.has(chatId)) throw new Error('The last message is still being sent. Try again in a moment.');
+    this.working.add(chatId);
+    try { return await fn(); } finally { this.working.delete(chatId); }
+  }
 
   account(id) {
     const a = this.deps.store.find(id);
@@ -133,6 +181,19 @@ class ChatManager {
     return m;
   }
 
+  // Auto mode depends on the model; every other mode works everywhere.
+  checkMode(m, mode) {
+    if (!['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) throw new Error('Unknown permission mode');
+    if (mode === 'auto' && m && !m.auto) throw new Error(`${m.label} does not support auto mode.`);
+    return mode;
+  }
+
+  // The user's default mode, or "ask" when the model cannot do it.
+  defaultMode(m) {
+    const mode = this.chats.settings().permissionMode;
+    return mode === 'auto' && m && !m.auto ? 'default' : mode;
+  }
+
   checkEffort(m, effort) {
     if (!effort) return null;
     if (!m.efforts.includes(effort)) throw new Error(m.efforts.length ? `${m.label} supports these effort levels: ${m.efforts.join(', ')}.` : `${m.label} has no effort setting.`);
@@ -152,7 +213,11 @@ class ChatManager {
     }
     let sessions;
     try { sessions = await this.deps.listSessions(this.deps.store.accounts); } catch { sessions = []; }
+    // The version of a chat before a message was edited is hidden, unless it is the user's own
+    // Claude Code chat or is open there right now.
+    const replaced = new Set(this.chats.list().flatMap((c) => (c.replaced || []).filter((id) => id !== c.adopted)));
     for (const s of sessions) {
+      if (replaced.has(s.id) && !s.open) continue;
       if (!s.accountIds || !s.accountIds.includes(acc.id) || !s.folder) continue;
       if (this.chats.bySession(s.id)) continue;
       add(s.folder, { id: ccId(s.id), title: s.name || s.title || 'Untitled chat', updatedAt: s.lastUsed, source: 'claude-code', engine: 'cli', model: null, contextTokens: null });
@@ -163,17 +228,17 @@ class ChatManager {
   }
 
   // ---------- chats ----------
-  async create({ accountId, folder, model, effort, engine }) {
+  async create({ accountId, folder, model, effort, mode, engine }) {
     this.account(accountId);
     if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new Error('That folder does not exist.');
     const eng = engine === 'api' ? 'api' : 'cli';
     if (eng === 'api' && !this.apiKey()) throw new Error('Add an Anthropic API key on the AI Hub to use the API engine.');
     if (!model) {
       if (eng === 'api') throw new Error('Pick a model first.');
-      return this.chats.create({ accountId, folder, engine: eng });
+      return this.chats.create({ accountId, folder, mode: mode ? this.checkMode(null, mode) : undefined, engine: eng });
     }
     const m = await this.pickModel(accountId, model, eng);
-    return this.chats.create({ accountId, folder, model: m.id, effort: this.checkEffort(m, effort), engine: eng });
+    return this.chats.create({ accountId, folder, model: m.id, effort: this.checkEffort(m, effort), mode: eng === 'cli' ? (mode ? this.checkMode(m, mode) : this.defaultMode(m)) : undefined, engine: eng });
   }
 
   transcriptFiles(chat) {
@@ -189,13 +254,18 @@ class ChatManager {
     }
     const files = this.transcriptFiles(chat);
     const msgs = [];
-    if (chat.seed) msgs.push({ id: `seed-${chat.id}`, role: 'summary', text: chat.seed, tools: [], usage: null, at: null });
     const compactions = chat.compactions || [];
+    // What the first session was seeded with (a branch). Later seeds are the compactions below.
+    const first = compactions.length ? compactions[0].fromSeed : chat.seed;
+    if (first) msgs.push({ id: `seed-${chat.id}`, role: 'summary', text: first, tools: [], usage: null, at: null });
+    const addSummary = (c, id) => msgs.push({ id: `summary-${id}`, role: 'summary', text: c.summary, tools: [], usage: null, at: c.at ? new Date(c.at).toISOString() : null });
     for (let i = 0; i < files.length; i++) {
       const c = compactions.find((x) => x.toSession === chat.sessions[i]);
-      if (c) msgs.push({ id: `summary-${chat.sessions[i]}`, role: 'summary', text: c.summary, tools: [], usage: null, at: c.at ? new Date(c.at).toISOString() : null });
-      if (files[i]) msgs.push(...await readMessages([files[i]]));
+      if (c) addSummary(c, chat.sessions[i]);
+      if (files[i]) msgs.push(...await readMessages([files[i]], { images: this.images, until: (chat.cuts && chat.cuts[chat.sessions[i]]) || null }));
     }
+    const pending = compactions.find((x) => !x.toSession);
+    if (pending) addSummary(pending, 'pending'); // the next message starts from it
     return msgs;
   }
 
@@ -209,8 +279,8 @@ class ChatManager {
       if (!s) throw new Error('That chat no longer exists.');
       const roots = s.accountIds.map((id) => this.deps.store.find(id)).filter(Boolean).map((a) => this.deps.realProjects(a)).filter(Boolean);
       const file = this.deps.findTranscript(roots, sid);
-      const messages = file ? await readMessages([file]) : [];
-      const chat = { id: chatId, title: s.name || s.title || 'Untitled chat', accountId: s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
+      const messages = file ? await readMessages([file], { images: this.images }) : [];
+      const chat = { id: chatId, mode: this.chats.settings().permissionMode, title: s.name || s.title || 'Untitled chat', accountId: s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
       return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget }, busy: false, pending: [] };
     }
     const chat = this.chats.get(chatId);
@@ -219,7 +289,7 @@ class ChatManager {
     const tokens = chat.contextTokens || lastContext(messages);
     // What is still going on, for a page that left this chat and came back.
     const live = this.live.get(chatId);
-    const busy = !!live && (live.kind === 'cli' ? live.session.busy : !!live.busy);
+    const busy = this.isBusy(chatId);
     return {
       chat: { ...chat, source: 'tally', applied: (live && live.applied) || null },
       messages,
@@ -266,25 +336,25 @@ class ChatManager {
     // Keep the model the chat was using if the account still has it, else Claude Code's default.
     const file = this.deps.findTranscript([this.deps.realProjects(this.account(accountId))].filter(Boolean), sid);
     const used = file ? this.lastModel(await readMessages([file])) : null;
-    const model = used ? await this.pickModel(accountId, used, 'cli').then((m) => m.id, () => null) : null;
-    const chat = this.chats.create({ accountId, folder: s.folder, model, engine: 'cli', title: s.name || s.title || 'Untitled chat', sessions: [sid] });
-    return chat;
+    const m = used ? await this.pickModel(accountId, used, 'cli').catch(() => null) : null;
+    // Another call may have adopted it during the waits above.
+    return this.chats.bySession(sid) || this.chats.create({ accountId, folder: s.folder, model: m && m.id, mode: this.defaultMode(m), engine: 'cli', title: s.name || s.title || 'Untitled chat', sessions: [sid], adopted: sid });
   }
 
   // ---------- engine B ----------
   async promptFile(chat) {
     const memory = await intel.memoryFor(chat.folder, { maxTokens: 1500 });
-    const parts = [];
+    const parts = [PICTURES_NOTE];
     if (memory.trim()) parts.push(`Project memory kept by Tally:\n${memory.trim()}`);
     if (chat.seed) parts.push(chat.seed);
-    if (!parts.length) return null;
     fs.mkdirSync(this.promptDir, { recursive: true });
     const file = path.join(this.promptDir, `${chat.id}.md`);
     fs.writeFileSync(file, parts.join('\n\n'), 'utf8');
     return file;
   }
 
-  async startCli(chat) {
+  // undo: the chat before the edit this start is for, put back if the process ends too early.
+  async startCli(chat, undo = null) {
     if (this.closing.has(chat.id)) await this.closing.get(chat.id);
     const acc = this.account(chat.accountId);
     const settings = this.chats.settings();
@@ -293,7 +363,10 @@ class ChatManager {
       // Chats saved with a short alias, or with a model that was retired since.
       const m = await this.pickModel(chat.accountId, chat.model, 'cli');
       const effort = m.efforts.includes(chat.effort) ? chat.effort : null;
-      if (m.id !== chat.model || effort !== (chat.effort || null)) this.chats.update(chat.id, { model: m.id, effort });
+      const mode = chat.mode === 'auto' && !m.auto ? 'default' : chat.mode;
+      const moved = mode !== chat.mode;
+      if (m.id !== chat.model || effort !== (chat.effort || null) || moved) this.chats.update(chat.id, { model: m.id, effort, mode });
+      if (moved) this.emit(chat.id, 'mode', { mode });
     }
     let resumeId = chat.pendingFresh ? null : (chat.sessions || [])[chat.sessions.length - 1] || null;
     // A session stopped before it saved anything cannot be resumed.
@@ -301,33 +374,44 @@ class ChatManager {
     // Two processes writing to one session would corrupt it, so a chat that is open in a
     // terminal continues here in a copy with the whole history.
     const other = resumeId ? await this.findSession(resumeId) : null;
-    const fork = !!(other && other.open);
+    const resumeAt = resumeId && chat.resumeAt && chat.resumeAt.session === resumeId ? chat.resumeAt.at : null;
+    const elsewhere = !!(other && other.open);
+    const fork = elsewhere || !!resumeAt;
+    // Everything slow comes first: the model or mode may change until the process starts.
+    const claudePath = await this.claudePath();
+    const appendPromptFile = await this.promptFile(chat);
+    if (this.quit || !this.chats.get(chat.id)) throw new Error('This chat was closed.');
     const session = new ClaudeCodeSession({
-      claudePath: await this.claudePath(),
+      claudePath,
       cwd: longPath(chat.folder),
       env: cli.cliEnv({ configDir: acc.configDir, isDefault: this.deps.isDefaultDir(acc.configDir), extra: cli.outputLimitEnv(settings.outputLimits) }),
       model: chat.model,
       effort: chat.effort,
       resumeId,
+      resumeAt,
       fork,
-      appendPromptFile: await this.promptFile(chat),
-      permissionMode: settings.permissionMode,
+      images: this.images,
+      appendPromptFile,
+      permissionMode: chat.mode || settings.permissionMode,
       spawnImpl: this.deps.spawnImpl,
     });
-    const entry = { kind: 'cli', session, permissions: new Map(), timer: null, applied: null, failed: false };
-    this.live.set(chat.id, entry);
+    const entry = { kind: 'cli', session, permissions: new Map(), timer: null, applied: null, failed: false, undo: undo || (fork ? this.snapshot(chat) : null) };
+    let measured = !!resumeId; // the first answer of a fresh session shows its starting size
     session.on('session', ({ sessionId }) => {
       const c = this.chats.get(chat.id);
-      if (c && !(c.sessions || []).includes(sessionId)) {
+      if (!c) return;
+      if (!(c.sessions || []).includes(sessionId)) {
         // A copy holds the history of the session it came from, so it takes its place.
         const from = fork ? resumeId : null;
         const compactions = (c.compactions || []).map((x) => (x.toSession === from ? { ...x, toSession: sessionId } : x));
-        this.chats.update(chat.id, { sessions: [...(c.sessions || []).filter((id) => id !== from), sessionId], compactions });
-        if (fork) this.emit(chat.id, 'notice', { text: 'This chat is also open in Claude Code, so it continues here in its own copy. The other window is not affected.' });
-        if (c.pendingFresh) { delete c.pendingFresh; this.chats.save(); }
+        const cuts = Object.fromEntries(Object.entries(c.cuts || {}).filter(([id]) => id !== from));
+        this.chats.update(chat.id, { sessions: [...(c.sessions || []).filter((id) => id !== from), sessionId], compactions, cuts, resumeAt: null, pendingFresh: false }, { later: true });
+        this.chats.flush();
+        if (elsewhere) this.emit(chat.id, 'notice', { text: 'This chat is also open in Claude Code, so it continues here in its own copy. The other window is not affected.' });
       }
       this.reportApplied(chat.id, entry);
     });
+    session.on('mode', (mode) => { this.chats.update(chat.id, { mode }, { later: true }); this.emit(chat.id, 'mode', { mode }); });
     session.on('status', (s) => this.emit(chat.id, 'status', s));
     session.on('notice', (n) => this.emit(chat.id, 'notice', n));
     session.on('limit', ({ window: w, resetsAt }) => {
@@ -341,9 +425,13 @@ class ChatManager {
     session.on('message', (m) => this.emit(chat.id, 'message', { message: m }));
     session.on('usage', (u) => {
       const c = this.chats.get(chat.id);
-      this.chats.update(chat.id, { contextTokens: u.contextTokens });
+      this.chats.update(chat.id, { contextTokens: u.contextTokens, ...(measured ? {} : { base: u.contextTokens }) }, { later: true });
+      measured = true;
       this.emit(chat.id, 'usage', { ...u, budget: c ? c.budget : null });
     });
+    session.on('request', (u) => this.countRequest(chat.id, u, entry.applied && entry.applied.model));
+    // Its own compaction would have shrunk the uncompacted chat too, so counting starts over.
+    session.on('own-compact', () => { if ((this.chats.get(chat.id) || {}).saving) this.chats.update(chat.id, { saving: null }); });
     session.on('permission', (p) => {
       entry.permissions.set(p.requestId, p);
       this.emit(chat.id, 'permission', p);
@@ -353,8 +441,11 @@ class ChatManager {
     });
     session.on('done', (d) => {
       this.touch(chat.id);
+      this.chats.flush();
+      if (entry.undo && this.sessionSaved(chat.id)) entry.undo = null;
       entry.permissions.clear();
       entry.failed = !d.ok;
+      this.releaseFiles(entry, d.ok);
       if (d.ok) this.emit(chat.id, 'done', { stopped: !!d.stopped });
       else this.emit(chat.id, 'error', { message: d.error });
       if (d.ok && !d.stopped) this.afterTurn(chat.id);
@@ -363,12 +454,26 @@ class ChatManager {
       const current = this.live.get(chat.id) === entry;
       if (current) this.live.delete(chat.id);
       clearTimeout(entry.timer);
+      this.chats.flush();
+      // It ended by itself before the copy it was writing existed. Without this the chat
+      // would point at nothing and its history would be gone.
+      if (current && entry.undo && this.chats.get(chat.id) && !this.sessionSaved(chat.id)) {
+        this.restore(chat.id, entry.undo);
+        if (undo) this.emit(chat.id, 'restored');
+      }
       // A failed turn already said why; a process Tally closed on purpose has nothing to say.
       if (current && message && !entry.failed) this.emit(chat.id, 'error', { message });
     });
-    session.start();
+    session.start(); // may throw; the chat then has no process
+    this.live.set(chat.id, entry);
     this.touch(chat.id);
     return entry;
+  }
+
+  // Whether the session a chat is on now has its file.
+  sessionSaved(chatId) {
+    const c = this.chats.get(chatId);
+    return !!c && !c.resumeAt && !c.pendingFresh && !!this.transcriptFiles(c).pop();
   }
 
   // Tells the page the model and effort Claude Code is really using.
@@ -422,69 +527,121 @@ class ChatManager {
 
   saveApi(chat, entry, extraDisplay = []) {
     const st = entry.state;
+    // A failed message that was sent again is only in the history once.
+    if (entry.session.resent && extraDisplay.length && st.display && st.display.length && st.display[st.display.length - 1].role === 'user') st.display = st.display.slice(0, -1);
+    entry.session.resent = false;
     st.display = [...(st.display || []), ...extraDisplay].slice(-400);
-    this.chats.writeState(chat.id, { ...entry.session.toJSON(), prefix: st.prefix, display: st.display });
+    if (this.chats.get(chat.id)) this.chats.writeState(chat.id, { ...entry.session.toJSON(), prefix: st.prefix, display: st.display });
+  }
+
+  // ---------- attached files ----------
+  // What the model of a chat (or the one picked for a new chat) can read.
+  async reader({ accountId, model, engine }) {
+    const eng = engine === 'api' ? 'api' : 'cli';
+    const m = model ? await this.pickModel(accountId, model, eng) : null;
+    return { engine: eng, label: m ? m.label : 'Claude', accepts: (m && m.accepts) || CLAUDE_ACCEPTS };
+  }
+
+  async attach({ accountId, model, engine, file }) {
+    return this.tray.add(file || {}, await this.reader({ accountId, model, engine }));
+  }
+
+  detach(ids) { this.tray.drop(ids); return true; }
+
+  // Files stay until their answer arrives, so a failed message can be sent again.
+  releaseFiles(entry, ok) {
+    if (ok && entry.files) this.tray.drop(entry.files);
+    entry.files = null;
+  }
+
+  // One request to the model: adds what it did not have to read again.
+  countRequest(chatId, usage, applied) {
+    const c = this.chats.get(chatId);
+    if (!c || !c.saving) return;
+    this.chats.update(chatId, { saving: this.savings.request(c.saving, usage, c.model || applied) }, { later: true });
   }
 
   // ---------- sending ----------
-  async send({ chatId, text }) {
+  async send({ chatId, text, files }) {
     const body = String(text || '').trim();
-    if (!body) throw new Error('Empty message');
-    let chat = await this.own(chatId);
-    if (this.compacting.has(chat.id)) throw new Error('This chat is being compacted; try again in a moment.');
-    if (budgetLib.shouldCompact(chat.contextTokens, chat.budget)) {
-      await this.compact(chat.id);
-      chat = this.chats.get(chat.id);
+    const ids = Array.isArray(files) ? files : [];
+    if (!body && !ids.length) throw new Error('Empty message');
+    const chat = await this.own(chatId);
+    return this.exclusive(chat.id, () => this.deliver(chat, body, { ids }));
+  }
+
+  // edit: { messageId, files, attachments, undo } when the message replaces an earlier one;
+  // its files are sent again with it.
+  async deliver(chat, body, { ids = [], edit = null } = {}) {
+    if (this.isBusy(chat.id)) throw new Error('Claude is still answering. Stop it or wait.');
+    const attached = ids.length ? this.tray.take(ids, await this.reader(chat)) : [];
+    let content = toContent(attached, body);
+    if (edit && edit.files.length) content = [...edit.files, { type: 'text', text: body }];
+    if (this.needsCompact(chat)) {
+      await this.compactNow(chat);
+      if (!this.chats.get(chat.id)) throw new Error('This chat was closed.');
     }
-    if (chat.title === 'New chat') this.chats.update(chat.id, { title: body.replace(/\s+/g, ' ').slice(0, 60) });
-    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString() };
+    if (chat.title === 'New chat') this.chats.update(chat.id, { title: (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60) });
+    // The API engine's history is saved with the chat, so its pictures travel as thumbnails.
+    const files = chat.engine === 'api' ? { attachments: edit ? edit.attachments : attached.map(Tray.meta) } : shownFiles(content, this.images);
+    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString(), images: [], attachments: [], ...files, ...(attached.length ? { sent: attached.map(Tray.meta) } : {}) }; // sent: for Retry
     if (chat.engine === 'api') {
-      const live = this.live.get(chat.id);
-      if (live && live.busy) throw new Error('Still answering. Stop it or wait.');
-      this.emit(chat.id, 'message', { message: userMsg });
-      this.runApi(chat, body, userMsg);
+      this.apiBusy.add(chat.id);
+      this.runApi(chat, content, userMsg, ids);
     } else {
-      let entry = this.live.get(chat.id);
-      if (!entry) entry = await this.startCli(chat);
-      if (entry.session.busy) throw new Error('Claude is still answering. Stop it or wait.');
-      this.emit(chat.id, 'message', { message: userMsg });
+      const entry = this.live.get(chat.id) || await this.startCli(chat, edit && edit.undo);
       entry.failed = false;
-      if (!entry.session.send(body)) throw new Error('Claude Code closed. Send the message again.');
+      entry.files = ids;
+      if (!entry.session.send(content, userMsg.id)) throw new Error('Claude Code closed. Send the message again.');
       this.touch(chat.id);
     }
+    // Only now is it certain that the message went out; answers always arrive later.
+    if (edit) this.emit(chat.id, 'rewound', { messageId: edit.messageId });
+    this.emit(chat.id, 'message', { message: userMsg });
     return { ok: true, chatId: chat.id };
   }
 
-  async runApi(chat, body, userMsg) {
+  async runApi(chat, content, userMsg, ids = []) {
     let entry;
+    let ok = false;
+    const shown = [userMsg];
     try {
       entry = await this.apiChat(chat);
-      entry.busy = true;
-      const shown = [userMsg];
-      const last = await entry.session.send(body, (type, payload) => {
+      const last = await entry.session.send(content, (type, payload) => {
         if (type === 'message') shown.push(payload.message);
         if (type === 'usage') {
-          this.chats.update(chat.id, { contextTokens: payload.contextTokens });
+          this.chats.update(chat.id, { contextTokens: payload.contextTokens }, { later: true });
+          this.countRequest(chat.id, payload);
           this.emit(chat.id, 'usage', { ...payload, budget: chat.budget });
         } else this.emit(chat.id, type, payload);
       });
       this.saveApi(chat, entry, shown);
-      if (last) this.chats.update(chat.id, { contextTokens: last.contextTokens });
+      if (last) this.chats.update(chat.id, { contextTokens: last.contextTokens }, { later: true });
+      ok = true;
+      this.apiBusy.delete(chat.id);
+      this.tray.drop(ids);
       this.emit(chat.id, 'done', {});
-      this.afterTurn(chat.id);
     } catch (e) {
-      if (entry) this.saveApi(chat, entry, [userMsg]);
+      this.apiBusy.delete(chat.id);
+      if (entry && !ok) { try { this.saveApi(chat, entry, shown); } catch { /* the error below matters more */ } }
       this.emit(chat.id, 'error', { message: e && e.name === 'APIUserAbortError' ? 'Stopped.' : (e && e.message) || 'The API request failed' });
-    } finally {
-      if (entry) entry.busy = false;
     }
+    this.chats.flush();
+    if (ok) this.afterTurn(chat.id);
+  }
+
+  // Over the budget, and a summary would really make it smaller: Claude Code's own prompt and
+  // tools are always there, so with a small budget every answer would be compacted for nothing.
+  needsCompact(chat) {
+    if (!budgetLib.shouldCompact(chat.contextTokens, chat.budget)) return false;
+    return !chat.base || chat.contextTokens - chat.base > budgetLib.clampBudget(chat.budget) / 4;
   }
 
   // After each answer: compact in the background once the chat is over its budget.
   afterTurn(chatId) {
     const chat = this.chats.get(chatId);
-    if (!chat || !budgetLib.shouldCompact(chat.contextTokens, chat.budget) || this.compacting.has(chatId)) return;
-    this.compact(chatId).catch((e) => this.emit(chatId, 'error', { message: `Compaction failed: ${e.message}` }));
+    if (!chat || !this.needsCompact(chat) || this.working.has(chatId)) return;
+    this.compactNow(chat).catch((e) => this.emit(chatId, 'error', { message: `Compaction failed: ${e.message}` }));
   }
 
   stop(chatId) {
@@ -521,6 +678,7 @@ class ChatManager {
     if (chat.engine === 'api') {
       const client = this.createApiClient();
       const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] });
+      this.savings.spent(usageOf(res.usage), API_MODELS.haiku);
       return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     }
     const acc = this.account(chat.accountId);
@@ -532,20 +690,27 @@ class ChatManager {
       prompt,
       spawnImpl: this.deps.spawnImpl,
     });
+    this.savings.spent(r.usage, 'haiku');
     return r.text;
   }
 
   async compact(anyId) {
     const chat = await this.own(anyId);
+    if (this.compacting.has(chat.id)) return null;
+    return this.exclusive(chat.id, () => this.compactNow(chat));
+  }
+
+  async compactNow(chat) {
     const chatId = chat.id;
     if (this.compacting.has(chatId)) return null;
     this.compacting.add(chatId);
     try {
-      const live = this.live.get(chatId);
-      if (live && live.kind === 'cli' && live.session.busy) throw new Error('Wait until Claude finishes answering.');
+      if (this.isBusy(chatId)) throw new Error('Wait until Claude finishes answering.');
       const messages = await this.loadMessages(chat);
       if (!messages.length) return null;
       const summary = await this.summarize(chat, digest(messages));
+      if (!this.chats.get(chatId)) return null; // removed meanwhile
+      const saving = startSaving(chat.saving, 'compact', chat.contextTokens || lastContext(messages));
       const previous = (chat.sessions || [])[chat.sessions.length - 1] || null;
       const seed = budgetLib.seedText(summary, { previousSessionId: previous });
       this.closeLive(chatId);
@@ -555,16 +720,16 @@ class ChatManager {
         entry.state.prefix = await this.apiPrefix(chat);
         entry.session.prefix = entry.state.prefix;
         this.saveApi(chat, entry, [{ id: `summary-${Date.now()}`, role: 'summary', text: summary, tools: [], usage: null, at: new Date().toISOString() }]);
-        this.chats.update(chatId, { contextTokens: estimateTokens(seed) });
+        this.chats.update(chatId, { contextTokens: estimateTokens(seed), saving });
         this.emit(chatId, 'compacted', { summary, newSessionId: null });
         return summary;
       }
       // Engine B: the next start is a fresh session seeded with the summary.
-      const compactions = [...(chat.compactions || []), { at: Date.now(), summary, fromSession: previous, toSession: null }];
-      this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed) });
-      const c = this.chats.get(chatId);
-      c.pendingFresh = true;
-      this.chats.save();
+      // One that no session started from yet is replaced; its notes are part of this summary.
+      // fromSeed: what the session before was seeded with, for editing a message in it.
+      const unused = (chat.compactions || []).find((c) => !c.toSession);
+      const compactions = [...(chat.compactions || []).filter((c) => c.toSession), { at: Date.now(), summary, fromSession: previous, fromSeed: (unused ? unused.fromSeed : chat.seed) || null, toSession: null }];
+      this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed), pendingFresh: true, resumeAt: null, base: null, saving });
       this.emit(chatId, 'compacted', { summary, newSessionId: null });
       return summary;
     } finally {
@@ -597,7 +762,8 @@ class ChatManager {
       title: `Branch: ${String(text || (picked && picked.text) || src.title).replace(/\s+/g, ' ').slice(0, 50)}`,
       parent: { chatId: src.id, messageId: messageId || null },
     });
-    this.chats.update(chat.id, { seed });
+    // Asking in the main chat would have sent everything up to that message.
+    this.chats.update(chat.id, { seed, saving: startSaving(null, 'branch', (picked && picked.usage && picked.usage.contextTokens) || lastContext(upTo)) });
     if (chat.engine === 'api') {
       const entry = await this.apiChat(this.chats.get(chat.id));
       entry.session.compactTo(seed);
@@ -613,13 +779,22 @@ class ChatManager {
     const m = await this.pickModel(chat.accountId, model, chat.engine);
     // An effort the new model does not have goes back to that model's default.
     const effort = m.efforts.includes(chat.effort) ? chat.effort : null;
+    const mode = chat.mode === 'auto' && !m.auto ? 'default' : chat.mode;
     const entry = this.live.get(chat.id);
     if (entry && entry.kind === 'cli') {
+      // Each change is recorded once Claude Code took it, so a refused one never leaves the
+      // chat saying something else than what runs. Auto goes first: the new model lacks it.
+      if (mode !== chat.mode) {
+        await entry.session.setMode(mode);
+        this.chats.update(chat.id, { mode });
+        this.emit(chat.id, 'mode', { mode });
+      }
       await entry.session.setModel(m.id);
+      this.chats.update(chat.id, { model: m.id });
       if (effort !== (chat.effort || null)) await entry.session.setEffort(effort);
     }
     if (entry && entry.kind === 'api') Object.assign(entry.session, { model: m.id, effort, maxOutput: m.maxOutput });
-    this.chats.update(chat.id, { model: m.id, effort });
+    this.chats.update(chat.id, { model: m.id, effort, mode });
     if (entry && entry.kind === 'cli') await this.reportApplied(chat.id, entry);
     return this.chats.get(chat.id);
   }
@@ -627,19 +802,140 @@ class ChatManager {
   // effort null goes back to the model's own default.
   async setEffort({ chatId, effort }) {
     const chat = await this.own(chatId);
-    const entry = this.live.get(chat.id);
-    const model = chat.model || (entry && entry.applied && entry.applied.model);
+    const model = this.modelOf(chat);
     let level = null;
     if (effort) {
       const list = model ? null : await this.cliModels(this.account(chat.accountId));
       const m = model ? await this.pickModel(chat.accountId, model, chat.engine) : list.find((x) => x.isDefault) || list[0];
       level = this.checkEffort(m, effort);
     }
+    const entry = this.live.get(chat.id); // after the waits above: it may have started meanwhile
     if (entry && entry.kind === 'cli') await entry.session.setEffort(level);
     if (entry && entry.kind === 'api') entry.session.effort = level;
     this.chats.update(chat.id, { effort: level });
     if (entry && entry.kind === 'cli') await this.reportApplied(chat.id, entry);
     return this.chats.get(chat.id);
+  }
+
+  modelOf(chat) {
+    const entry = this.live.get(chat.id);
+    return chat.model || (entry && entry.applied && entry.applied.model) || null;
+  }
+
+  // Who approves what: ask every time, accept edits, auto (Claude Code decides) or plan only.
+  async setMode({ chatId, mode }) {
+    const chat = await this.own(chatId);
+    if (chat.engine === 'api') throw new Error('The API engine only reads files, so it has no permission modes.');
+    const model = this.modelOf(chat);
+    this.checkMode(mode === 'auto' && model ? await this.pickModel(chat.accountId, model, 'cli') : null, mode);
+    const entry = this.live.get(chat.id); // after the waits above: it may have started meanwhile
+    if (entry) {
+      try { await entry.session.setMode(mode); } catch (e) {
+        if (this.live.get(chat.id) === entry) throw e; // else it closed: the next start uses the mode
+      }
+    }
+    return this.chats.update(chat.id, { mode });
+  }
+
+  // ---------- editing a sent message ----------
+  // The chat goes back to just before that message and continues with the new text. The old
+  // version stays in Claude Code's own history; files Claude changed meanwhile stay changed.
+  async edit({ chatId, messageId, text }) {
+    const body = String(text || '').trim();
+    if (!body) throw new Error('Empty message');
+    if (!messageId) throw new Error('That message can no longer be edited.');
+    const chat = await this.own(chatId);
+    return this.exclusive(chat.id, async () => {
+      if (this.isBusy(chat.id)) throw new Error('Stop the answer before editing a message.');
+      const old = (await this.loadMessages(chat)).find((m) => m.id === messageId);
+      const undo = this.snapshot(chat);
+      // A rewind that fails changes nothing.
+      const files = chat.engine === 'api' ? await this.rewindApi(chat, messageId) : await this.rewindCli(chat, messageId);
+      try {
+        return await this.deliver(chat, body, { edit: { messageId, files, attachments: (old && old.attachments) || [], undo } });
+      } catch (e) {
+        // Nothing was sent, so the chat goes back to how it was.
+        this.closeLive(chat.id);
+        this.restore(chat.id, undo);
+        throw e;
+      }
+    });
+  }
+
+  snapshot(chat) {
+    return structuredClone({
+      fields: Object.fromEntries(EDIT_FIELDS.map((k) => [k, chat[k]])),
+      state: chat.engine === 'api' ? this.chats.readState(chat.id) : null,
+    });
+  }
+
+  restore(chatId, { fields, state }) {
+    this.chats.update(chatId, structuredClone(fields), { later: true });
+    this.chats.flush();
+    if (state && this.chats.get(chatId)) this.chats.writeState(chatId, state);
+  }
+
+  async rewindCli(chat, messageId) {
+    const files = this.transcriptFiles(chat);
+    let i = -1;
+    let found = null;
+    for (let k = files.length - 1; k >= 0 && !found; k--) if (files[k]) { found = await findParent(files[k], messageId); i = k; }
+    if (!found) throw new Error('That message can no longer be edited.');
+    const sid = chat.sessions[i];
+    const before = (await readMessages([files[i]], { until: messageId })).length > 0;
+    if (before && !found.parent) throw new Error('That message can no longer be edited.');
+    const kept = chat.sessions.slice(0, i);
+    const all = chat.compactions || [];
+    const compactions = all.filter((c) => c.toSession === sid || kept.includes(c.toSession));
+    const into = compactions.find((c) => c.toSession === sid);
+    // What this session was seeded with: the first compaction after it remembers that.
+    const next = all.find((c) => !compactions.includes(c));
+    let seed = chat.seed || null;
+    if (next) seed = 'fromSeed' in next ? next.fromSeed : (into ? budgetLib.seedText(into.summary, { previousSessionId: into.fromSession }) : null);
+    const cuts = Object.fromEntries(Object.entries(chat.cuts || {}).filter(([id]) => kept.includes(id)));
+    const patch = before
+      ? { sessions: [...kept, sid], cuts: { ...cuts, [sid]: messageId }, resumeAt: { session: sid, at: found.parent }, compactions, pendingFresh: false }
+      // Nothing came before it: a fresh session, with the summary it started from if any.
+      : { sessions: kept, cuts, resumeAt: null, compactions: compactions.map((c) => (c === into ? { ...c, toSession: null } : c)), pendingFresh: true };
+    // Over the budget the next message compacts what is left first, as in any chat.
+    const contextTokens = before ? lastContext(await this.loadMessages({ ...chat, ...patch, seed })) : estimateTokens(seed);
+    this.closeLive(chat.id);
+    this.chats.update(chat.id, { ...patch, seed, contextTokens, base: null, replaced: [...new Set([...(chat.replaced || []), ...chat.sessions.slice(i)])],
+      // Going back past a compaction brings the old context back: nothing is avoided any more.
+      ...(compactions.length < all.length ? { saving: null } : {}) });
+    return found.files;
+  }
+
+  async rewindApi(chat, messageId) {
+    const entry = await this.apiChat(chat);
+    const shown = entry.state.display || [];
+    const at = shown.findIndex((m) => m.id === messageId && m.role === 'user');
+    const after = at >= 0 ? shown.slice(at + 1) : [];
+    const files = at < 0 || after.some((m) => m.role === 'summary') ? null : entry.session.rewind(after.filter((m) => m.role === 'user').length);
+    if (!files) throw new Error('That message can no longer be edited.');
+    entry.state.display = shown.slice(0, at);
+    this.saveApi(chat, entry);
+    this.chats.update(chat.id, { contextTokens: lastContext(entry.state.display) });
+    return files;
+  }
+
+  // ---------- pictures ----------
+  image(id) { return this.images.url(String(id)); }
+
+  // A picture or video Claude wrote a path to: { url, path, name, kind } or null when there is
+  // none. A video is played from its file, through an address that only works for it.
+  async fileImage({ chatId, file }) {
+    const chat = this.chats.get(chatId);
+    const folder = chat ? chat.folder : (await this.findSession(String(chatId).slice(3)) || {}).folder;
+    const f = folder && resolveMedia(folder, file);
+    if (!f) return null;
+    if (f.kind === 'video') {
+      const token = crypto.createHash('sha256').update(this.mediaKey + f.path).digest('hex').slice(0, 32);
+      this.media.set(token, f);
+      return { url: `tally-media://file/${token}`, kind: 'video', path: f.path, name: path.basename(f.path) };
+    }
+    const data = await fs.promises.readFile(f.path);
+    return { url: `data:${f.mime};base64,${data.toString('base64')}`, kind: 'image', path: f.path, name: path.basename(f.path) };
   }
 
   async rename({ chatId, title }) {
@@ -650,6 +946,7 @@ class ChatManager {
   }
 
   remove(chatId) {
+    this.flushDelta(chatId);
     this.closeLive(chatId);
     try { fs.unlinkSync(path.join(this.promptDir, `${chatId}.md`)); } catch { /* none */ }
     return this.chats.remove(chatId);
@@ -665,7 +962,10 @@ class ChatManager {
   }
 
   closeAll() {
+    this.quit = true;
+    for (const id of [...this.deltas.keys()]) this.flushDelta(id);
     for (const id of [...this.live.keys()]) this.closeLive(id);
+    this.chats.flush();
   }
 }
 

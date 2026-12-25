@@ -15,11 +15,37 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const main = $('#main');
 const E = Fmt.esc;
 
+// Bars, rings and chart columns move from their old value to the new one instead of jumping,
+// and grow from zero the first time they are drawn. Only transform and opacity move, so the
+// page is not laid out or painted again on every frame.
+const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const METERS = '.bar > span, .mini-bars span, .ring .val, .chart .stack';
+function meterValue(n) { // 0 to 1
+  if (n.classList.contains('val')) return 1 - n.getAttribute('stroke-dashoffset') / n.getAttribute('stroke-dasharray');
+  return parseFloat(n.classList.contains('stack') ? n.style.height : n.style.width) / 100 || 0;
+}
+function glideMeters(el, before) {
+  const now = el.querySelectorAll(METERS);
+  if (before && before.length !== now.length) return;
+  now.forEach((n, i) => {
+    const to = meterValue(n);
+    const from = before ? before[i] : 0;
+    if (to < 0.005 || Math.abs(to - from) < 0.001) return;
+    const start = n.classList.contains('val') ? { transform: `rotate(${(from - to) * 360}deg)` }
+      : { transform: n.classList.contains('stack') ? `scaleY(${from / to})` : `scaleX(${from / to})` };
+    if (!before) start.opacity = 0;
+    n.animate([start, {}], { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+  });
+}
+
 // Replace markup only when it changed, so hover and scroll survive live updates.
 function setHTML(el, html) {
   if (!el || el._html === html) return false;
+  const animate = !calmMotion.matches && !document.hidden;
+  const before = animate && el._html != null ? [...el.querySelectorAll(METERS)].map(meterValue) : null;
   el._html = html;
   el.innerHTML = html;
+  if (animate) glideMeters(el, before);
   return true;
 }
 
@@ -387,7 +413,7 @@ function accountForm(a) {
 }
 
 // ---------- activity ----------
-function renderActivity() {
+function renderActivity(full) {
   const list = state.accounts;
   const rows = list.map((a) => {
     const L = a.local;
@@ -423,10 +449,16 @@ function renderActivity() {
     return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${totals[i] ? Fmt.tokens(totals[i]) : ''}</div><div class="stack" style="height:${Math.max(2, (totals[i] / max) * 100)}%">${segs}</div><div class="lbl">${Fmt.dayLabel(date)}</div></div>`;
   }).join('');
 
-  setHTML(main, `<div class="page-head"><div><h1>Activity</h1><p>Token activity recorded by Claude Code on this machine, per account.</p></div></div>
-    <div class="panel ${ANIM}"><h3>Last 7 days · all accounts</h3><div class="chart">${chart || '<div class="hint">No activity yet.</div>'}</div>
-      <div class="legend">${groups.map((g) => `<span><i style="background:${g.color}"></i>${g.labelHtml}</span>`).join('')}</div></div>
-    <div class="panel ${ANIM}"><table class="table"><thead><tr><th>Account</th><th>Plan</th><th class="r">Session</th><th class="r">Weekly</th><th class="r">Today</th><th class="r">This week</th><th class="r">Replies</th><th class="r">Last active</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+  // Each panel has its own slot, so a live update only touches the one that changed.
+  if (full || !$('#actChart')) {
+    main._html = null;
+    main.innerHTML = `<div class="page-head"><div><h1>Activity</h1><p>Token activity recorded by Claude Code on this machine, per account.</p></div></div>
+      <div class="panel ${ANIM}" id="actChart"></div><div class="panel ${ANIM}" id="actSavings"></div><div class="panel ${ANIM}" id="actTable"></div>`;
+  }
+  setHTML($('#actChart'), `<h3>Last 7 days · all accounts</h3><div class="chart">${chart || '<div class="hint">No activity yet.</div>'}</div>
+      <div class="legend">${groups.map((g) => `<span><i style="background:${g.color}"></i>${g.labelHtml}</span>`).join('')}</div>`);
+  SavingsUI.draw($('#actSavings'), groups.map((g) => g.local));
+  setHTML($('#actTable'), `<table class="table"><thead><tr><th>Account</th><th>Plan</th><th class="r">Session</th><th class="r">Weekly</th><th class="r">Today</th><th class="r">This week</th><th class="r">Replies</th><th class="r">Last active</th></tr></thead><tbody>${rows}</tbody></table>`);
 }
 
 // ---------- sessions ----------
@@ -457,7 +489,7 @@ function renderSessions(full) {
       <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="Search by name or folder…" value="${E(sess.filter)}"/>
           <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.clear}</button></div>
         ${Hub.sessionsToolbar()}<button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
-      <div id="hubSmartInfo"></div><div id="sessList"></div>`;
+      <div id="hubSmartInfo"></div><div id="sessList" class="${ANIM}"></div>`;
     Hub.drawSmartInfo();
     $('#sessFilter').oninput = (e) => setSessionFilter(e.target.value);
     loadSessions();
@@ -612,6 +644,7 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>Keep running in tray</b><span>Closing the window keeps Tally monitoring in the system tray.</span></div>${toggle('closeToTray')}</div>
       <div class="set-row"><div class="l"><b>Launch at sign-in</b><span>Start Tally minimized when Windows starts.</span></div>${toggle('launchAtLogin')}</div>
       <div class="set-row"><div class="l"><b>Always on top</b><span>Keep the window above other apps.</span></div>${toggle('alwaysOnTop')}</div>
+      <div class="set-row"><div class="l"><b>Animations</b><span>Windows can turn animations off for every app. Choose On to keep them in Tally anyway. Applies the next time Tally starts.</span></div>${seg('animations', [['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']])}</div>
     </div>
     <div class="panel settings ${ANIM}"><h3>AI Hub</h3>
       <div class="set-row"><div class="l"><b>API keys, Ollama and summaries</b><span>API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.</span></div><button class="btn" data-act="hubgo">Open AI Hub</button></div>
@@ -824,8 +857,7 @@ function updateTip(target) {
   let y = mouse.y + pad;
   if (x + r.width > window.innerWidth - 8) x = mouse.x - r.width - pad;
   if (y + r.height > window.innerHeight - 8) y = mouse.y - r.height - pad;
-  tipEl.style.left = Math.max(8, x) + 'px';
-  tipEl.style.top = Math.max(8, y) + 'px';
+  tipEl.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(Math.max(8, y))}px)`;
   tipEl.classList.add('show');
 }
 
@@ -849,7 +881,7 @@ function render(full) {
   renderSidebar();
   if (state.view === 'overview') renderOverview();
   else if (state.view === 'sessions') renderSessions(full);
-  else if (state.view === 'activity') renderActivity();
+  else if (state.view === 'activity') renderActivity(full);
   else if (state.view === 'tools') Hub.render(full);
   else if (state.view === 'settings') { if (full) renderSettings(); }
   else if (state.view === 'detail') renderDetail(full);
@@ -897,6 +929,22 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
+
+// Dialogs are emptied at once when they close; what was removed fades out in a copy that
+// nothing can click or find.
+new MutationObserver((list) => {
+  const m = $('#modal');
+  const box = list.flatMap((r) => [...r.removedNodes]).filter((n) => n.nodeType === 1 && n.classList.contains('modal')).pop();
+  if (!m.hidden || !box || calmMotion.matches || document.hidden) return;
+  const ghost = document.createElement('div');
+  ghost.className = 'modal-ghost';
+  ghost.inert = true;
+  box.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+  ghost.append(box);
+  document.body.append(ghost);
+  box.animate([{}, { transform: 'scale(0.98)' }], { duration: 140, easing: 'ease-in' });
+  ghost.animate([{}, { opacity: 0 }], { duration: 140, easing: 'ease-in' }).finished.finally(() => ghost.remove());
+}).observe($('#modal'), { childList: true, attributes: true, attributeFilter: ['hidden'] });
 
 // ---------- events ----------
 document.addEventListener('click', async (e) => {

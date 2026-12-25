@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 
@@ -76,10 +76,20 @@ contextBridge.exposeInMainWorld('tally', {
     branch: invoke('chat:branch'),
     setModel: invoke('chat:set-model'),
     setEffort: invoke('chat:set-effort'),
+    setMode: invoke('chat:set-mode'),
+    edit: invoke('chat:edit'),
+    image: invoke('chat:image'),
+    fileImage: invoke('chat:file-image'),
+    showImage: invoke('chat:show-image'),
     rename: invoke('chat:rename'),
     remove: invoke('chat:remove'),
     routeSuggest: invoke('chat:route-suggest'),
     permission: invoke('chat:permission'),
+    // Files attached to a message; the path lets Claude Code read a long file in parts.
+    attach: invoke('chat:attach'),
+    detach: invoke('chat:detach'),
+    pathOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
+    savings: invoke('chat:savings'),
     settings: invoke('chat:settings'),
     setSettings: invoke('chat:settings-set'),
     onEvent: (fn) => ipcRenderer.on('chat:event', (_e, ev) => fn(ev)),

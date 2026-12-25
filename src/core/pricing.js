@@ -46,7 +46,13 @@ const FAMILY_DEFAULT = {
   haiku: 'claude-haiku-5-5',
 };
 
+const known = new Map(); // model -> price: this runs for every request of the week
 function priceFor(model) {
+  if (!known.has(model)) known.set(model, lookUp(model));
+  return known.get(model);
+}
+
+function lookUp(model) {
   const id = String(model || '').toLowerCase();
   const exact = BY_PREFIX.find((p) => id === p.prefix || id.startsWith(p.prefix + '-') || id.startsWith(p.prefix + '['));
   if (exact) return exact;
@@ -54,12 +60,23 @@ function priceFor(model) {
   return family ? TABLE.find((p) => p.prefix === FAMILY_DEFAULT[family]) : null;
 }
 
-// Cost in USD of one usage record { model, input, output, cacheWrite, cacheRead }.
+// Writing to the cache for an hour costs twice the input price instead of 1.25 times.
+const longWrite = (r, p) => (r.cacheWrite1h || 0) * (p.input * 2 - p.cacheWrite);
+
+// Cost in USD of one usage record { model, input, output, cacheWrite, cacheRead, cacheWrite1h? }.
 function recordCost(r) {
   const p = priceFor(r.model);
   if (!p) return 0;
   return ((r.input || 0) * p.input + (r.output || 0) * p.output
-    + (r.cacheWrite || 0) * p.cacheWrite + (r.cacheRead || 0) * p.cacheRead) / 1e6;
+    + (r.cacheWrite || 0) * p.cacheWrite + (r.cacheRead || 0) * p.cacheRead + longWrite(r, p)) / 1e6;
+}
+
+// What the prompt cache saved on one record: cached tokens cost less than new input, minus
+// what writing them to the cache cost on top. Can be negative for a short chat.
+function cacheSaving(r) {
+  const p = priceFor(r.model);
+  if (!p) return 0;
+  return ((r.cacheRead || 0) * (p.input - p.cacheRead) - (r.cacheWrite || 0) * (p.cacheWrite - p.input) - longWrite(r, p)) / 1e6;
 }
 
 // Sums cost of records (an iterable) per window start: { key: startMs } -> { key: usd }.
@@ -74,4 +91,4 @@ function costsSince(records, starts) {
   return out;
 }
 
-module.exports = { PRICES_AS_OF, TABLE, priceFor, recordCost, costsSince };
+module.exports = { PRICES_AS_OF, TABLE, priceFor, recordCost, cacheSaving, costsSince };

@@ -7,13 +7,15 @@ const { spawn } = require('child_process');
 const { tmpDir } = require('./helpers');
 const { ClaudeCodeSession, runOneShot } = require('../src/core/chat/claudeCodeEngine');
 
+const { ImageStore } = require('../src/core/chat/images');
+
 const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.js');
 // Runs the fake CLI with node, whatever "claude" path the engine was given.
 const spawnFake = (_cmd, args, opts) => spawn(process.execPath, [FAKE, ...args], { ...opts, shell: false });
 
 function collect(session) {
   const events = [];
-  for (const type of ['session', 'delta', 'tool', 'message', 'usage', 'permission', 'done', 'exit', 'status', 'permission-cancel']) session.on(type, (p) => events.push({ type, p }));
+  for (const type of ['session', 'delta', 'tool', 'message', 'usage', 'permission', 'done', 'exit', 'status', 'permission-cancel', 'mode']) session.on(type, (p) => events.push({ type, p }));
   return events;
 }
 const until = (events, pred, ms = 8000) => new Promise((resolve, reject) => {
@@ -65,6 +67,43 @@ test('resumes a session and reports tool calls with their results', async (t) =>
   assert.ok(!events.some((e) => e.type === 'usage' && e.p.contextTokens > 99999));
   const args = JSON.parse(fs.readFileSync(log, 'utf8').trim());
   assert.equal(args[args.indexOf('--resume') + 1], sid);
+});
+
+test('a picture a tool returns comes with it, and is kept out of the text', async (t) => {
+  const images = new ImageStore();
+  const { s, events } = start({ opts: { images } });
+  t.after(() => s.close());
+  s.send('TOOL PICTURE');
+  await until(events, (e) => e.type === 'done');
+  const tool = events.find((e) => e.type === 'tool').p;
+  assert.equal(tool.output, 'file body');
+  assert.equal(images.url(tool.images[0].id), 'data:image/png;base64,iVBORw0KGgo=');
+});
+
+test('permission modes: set, refused, changed by Claude Code itself', async (t) => {
+  const { s, events, log } = start({ opts: { permissionMode: 'auto', resumeId: 'x', fork: true, resumeAt: 'rec-9' }, env: { FAKE_REFUSE: 'plan' } });
+  t.after(() => s.close());
+  s.send('hello');
+  await until(events, (e) => e.type === 'done');
+  assert.equal(events.filter((e) => e.type === 'mode').length, 0, 'nothing to report when it is the mode it was started with');
+  await assert.rejects(s.setMode('plan'), /Cannot set/);
+  assert.equal(s.mode, 'auto');
+  s.send('PLANOK');
+  await until(events, (e) => e.type === 'mode' && e.p === 'acceptEdits');
+  const args = JSON.parse(fs.readFileSync(log, 'utf8').trim());
+  assert.deepEqual(['--permission-mode', '--resume-session-at', '--resume'].map((f) => args[args.indexOf(f) + 1]), ['auto', 'rec-9', 'x']);
+  assert.ok(args.includes('--fork-session'));
+});
+
+test('a mode picked before the first message is not set back by it', async (t) => {
+  const { s, events } = start();
+  t.after(() => s.close());
+  const set = s.setMode('acceptEdits');
+  s.send('hello');
+  await set;
+  await until(events, (e) => e.type === 'done');
+  assert.equal(s.mode, 'acceptEdits');
+  assert.ok(!events.some((e) => e.type === 'mode' && e.p === 'default'));
 });
 
 test('permission requests go to the host and the answer reaches the CLI', async (t) => {

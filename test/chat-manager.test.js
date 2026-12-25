@@ -22,6 +22,7 @@ function setup(t, { sessions = [] } = {}) {
   process.env.FAKE_LOG = log;
   delete process.env.FAKE_CONTEXT;
   delete process.env.FAKE_NEW_SESSION;
+  delete process.env.FAKE_PROJECTS;
   const account = { id: 'a1', label: 'Work', color: '#fff', configDir: cfg };
   const store = { accounts: [account], find: (id) => (id === 'a1' ? account : null) };
   const events = [];
@@ -39,7 +40,7 @@ function setup(t, { sessions = [] } = {}) {
     claudePath: 'claude.exe',
     spawnImpl: spawnFake,
   });
-  t.after(() => { m.closeAll(); delete process.env.FAKE_LOG; delete process.env.FAKE_CONTEXT; delete process.env.FAKE_NEW_SESSION; });
+  t.after(() => { m.closeAll(); delete process.env.FAKE_PROJECTS; delete process.env.FAKE_LOG; delete process.env.FAKE_CONTEXT; delete process.env.FAKE_NEW_SESSION; });
   const transcript = (id, n = 2) => {
     let body = '';
     for (let i = 0; i < n; i++) {
@@ -54,7 +55,20 @@ function setup(t, { sessions = [] } = {}) {
     const tick = () => { const e = events.find(pred); if (e) resolve(e); else if (Date.now() - t0 > ms) reject(new Error('timed out')); else setTimeout(tick, 20); };
     tick();
   });
-  return { m, events, folder, cfg, transcript, args, until, root };
+  // The fake saves its sessions like the real one from here on.
+  const saveSessions = () => { process.env.FAKE_PROJECTS = path.join(cfg, 'projects', 'p'); };
+  // Sends (or edits) and waits for the end of that answer.
+  const ask = async (chatId, text, messageId) => {
+    const n = events.length;
+    const r = messageId ? await m.edit({ chatId, messageId, text }) : await m.send({ chatId, text });
+    await until((e) => events.indexOf(e) >= n && (e.type === 'done' || e.type === 'error'));
+    return r;
+  };
+  const texts = async (chatId) => (await m.open(chatId)).messages.map((x) => (x.role === 'summary' ? 'SUMMARY' : x.text));
+  const idOf = async (chatId, text) => (await m.open(chatId)).messages.find((x) => x.role === 'user' && x.text === text).id;
+  const lastArgs = () => args().filter((a) => a.includes('--permission-prompt-tool')).pop();
+  const promptOf = (a) => fs.readFileSync(a[a.indexOf('--append-system-prompt-file') + 1], 'utf8');
+  return { m, events, folder, cfg, transcript, args, until, root, list, saveSessions, ask, texts, idOf, lastArgs, promptOf };
 }
 
 test('lists accounts, models and folders with Tally chats and Claude Code chats', async (t) => {
@@ -246,4 +260,342 @@ test('a turn that fails is reported once, and stopping is not an error', async (
   const done = await until((e) => e.type === 'done');
   assert.equal(done.stopped, true);
   assert.equal(events.filter((e) => e.type === 'error').length, 1);
+});
+
+// ---------- editing a sent message ----------
+test('editing goes back to before that message, twice in a row and down to the first one', async (t) => {
+  const { m, events, folder, list, saveSessions, ask, texts, idOf, lastArgs } = setup(t);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  for (const q of ['one', 'two', 'three']) await ask(c.id, q);
+  const first = m.chats.get(c.id).sessions[0];
+  const two = await idOf(c.id, 'two');
+  await ask(c.id, 'two b', two);
+  assert.deepEqual(await texts(c.id), ['one', 'Echo: one', 'two b', 'Echo: two b']);
+  assert.ok(lastArgs().includes('--fork-session') && lastArgs().includes('--resume-session-at'));
+  assert.ok(events.findIndex((e) => e.type === 'rewound' && e.messageId === two) < events.findIndex((e) => e.type === 'message' && e.message.text === 'two b'));
+  let chat = m.chats.get(c.id);
+  assert.equal(chat.resumeAt, null, 'nothing is left over for the next start');
+  assert.deepEqual([chat.sessions.length, chat.cuts, chat.replaced], [1, {}, [first]]);
+
+  await ask(c.id, 'two c', await idOf(c.id, 'two b'));
+  assert.deepEqual(await texts(c.id), ['one', 'Echo: one', 'two c', 'Echo: two c']);
+  m.closeLive(c.id);
+  await ask(c.id, 'four');
+  assert.ok(!lastArgs().includes('--resume-session-at'));
+  assert.deepEqual(await texts(c.id), ['one', 'Echo: one', 'two c', 'Echo: two c', 'four', 'Echo: four']);
+
+  process.env.FAKE_NEW_SESSION = '77777777-0000-4000-8000-000000000001';
+  await ask(c.id, 'uno', await idOf(c.id, 'one'));
+  assert.ok(!lastArgs().includes('--resume'), 'nothing came before it: a fresh session');
+  assert.deepEqual(await texts(c.id), ['uno', 'Echo: uno']);
+  chat = m.chats.get(c.id);
+  assert.deepEqual(chat.sessions, [process.env.FAKE_NEW_SESSION]);
+  for (const id of chat.replaced) list.push({ id, accountIds: ['a1'], folder, title: 'old version', open: null });
+  assert.equal((await m.projects('a1'))[0].chats.length, 1, 'old versions are not listed');
+});
+
+test('editing in an adopted chat keeps the original Claude Code chat in the list', async (t) => {
+  const { m, transcript, saveSessions, ask, texts } = setup(t, { sessions: [{ id: SID, title: 'Mine', lastUsed: 5 }] });
+  saveSessions();
+  transcript(SID, 3);
+  const r = await ask(`cc:${SID}`, 'new here');
+  await ask(r.chatId, 'changed', (await m.open(r.chatId)).messages.find((x) => x.text === 'new here').id);
+  assert.deepEqual((await texts(r.chatId)).slice(-3), ['answer 2', 'changed', 'Echo: changed']);
+  assert.deepEqual(m.chats.get(r.chatId).replaced, [SID]);
+  assert.deepEqual((await m.projects('a1'))[0].chats.map((x) => x.id).sort(), [r.chatId, `cc:${SID}`].sort());
+});
+
+test('editing while the chat is open in a terminal works in a copy', async (t) => {
+  const { m, folder, list, saveSessions, ask, texts, idOf } = setup(t);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  await ask(c.id, 'one');
+  await ask(c.id, 'two');
+  const sid = m.chats.get(c.id).sessions[0];
+  list.push({ id: sid, accountIds: ['a1'], ownerId: 'a1', folder, title: 'T', open: { accountId: 'a1' } });
+  await ask(c.id, 'two b', await idOf(c.id, 'two'));
+  assert.deepEqual(await texts(c.id), ['one', 'Echo: one', 'two b', 'Echo: two b']);
+  assert.ok((await m.projects('a1'))[0].chats.some((x) => x.id === `cc:${sid}`), 'it is still in use there');
+});
+
+test('an edit that cannot be sent leaves the chat as it was', async (t) => {
+  const { m, events, folder, saveSessions, ask, texts, idOf, until } = setup(t);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  await ask(c.id, 'one');
+  await ask(c.id, 'two');
+  const all = ['one', 'Echo: one', 'two', 'Echo: two'];
+  const saved = JSON.stringify(m.chats.get(c.id).sessions);
+  const two = await idOf(c.id, 'two');
+  await assert.rejects(m.edit({ chatId: c.id, messageId: 'no-such-id', text: 'x' }), /no longer be edited/);
+  await assert.rejects(m.edit({ chatId: c.id, messageId: two, text: '  ' }), /Empty/);
+
+  // The process cannot be started.
+  const real = m.deps.spawnImpl;
+  m.deps.spawnImpl = () => { throw new Error('no spawn'); };
+  const n = events.length;
+  await assert.rejects(m.edit({ chatId: c.id, messageId: two, text: 'x' }), /no spawn/);
+  assert.ok(!events.slice(n).some((e) => e.type === 'rewound' || e.type === 'message'));
+  m.deps.spawnImpl = real;
+  assert.deepEqual(await texts(c.id), all);
+
+  process.env.FAKE_NEW_SESSION = '77777777-0000-4000-8000-000000000002';
+  // It starts and ends before the copy is written, for the second message and the first.
+  for (const id of [two, await idOf(c.id, 'one')]) {
+    const from = events.length;
+    await ask(c.id, 'EARLYEND', id);
+    assert.ok(await until((e) => events.indexOf(e) >= from && e.type === 'restored'));
+    assert.match(events.slice(from).find((e) => e.type === 'error').message, /died early/);
+    assert.deepEqual(await texts(c.id), all);
+    assert.equal(JSON.stringify(m.chats.get(c.id).sessions), saved);
+  }
+  await ask(c.id, 'three');
+  assert.deepEqual(await texts(c.id), [...all, 'three', 'Echo: three'], 'and it goes on with its whole history');
+});
+
+test('editing before a compaction drops the summaries made after it', async (t) => {
+  const { m, folder, saveSessions, ask, texts, idOf, lastArgs, promptOf } = setup(t);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  m.chats.update(c.id, { seed: 'BRANCH NOTES' }); // as a branch has
+  await ask(c.id, 'one');
+  await ask(c.id, 'two');
+  // Right after a compaction, before the next session exists.
+  await m.compact(c.id);
+  await m.compact(c.id);
+  assert.equal(m.chats.get(c.id).compactions.length, 1, 'an unused summary is replaced');
+  assert.deepEqual(await texts(c.id), ['SUMMARY', 'one', 'Echo: one', 'two', 'Echo: two', 'SUMMARY']);
+  await ask(c.id, 'two b', await idOf(c.id, 'two'));
+  assert.deepEqual(await texts(c.id), ['SUMMARY', 'one', 'Echo: one', 'two b', 'Echo: two b']);
+  assert.ok(promptOf(lastArgs()).includes('BRANCH NOTES') && !promptOf(lastArgs()).includes('Goal: summary'), 'seeded as that session was');
+
+  // Two compactions, then back to the middle session and to its first message.
+  for (const [n, q] of [[1, 'three'], [2, 'five']]) {
+    await m.compact(c.id);
+    process.env.FAKE_NEW_SESSION = `88888888-0000-4000-8000-00000000000${n}`;
+    await ask(c.id, q);
+    if (n === 1) await ask(c.id, 'four');
+  }
+  const [s1, s2] = m.chats.get(c.id).compactions.map((x) => x.summary);
+  assert.equal(m.chats.get(c.id).sessions.length, 3);
+  await ask(c.id, 'four b', await idOf(c.id, 'four'));
+  assert.deepEqual((await texts(c.id)).slice(-5), ['SUMMARY', 'three', 'Echo: three', 'four b', 'Echo: four b']);
+  assert.ok(promptOf(lastArgs()).includes(s1) && !promptOf(lastArgs()).includes(s2));
+  process.env.FAKE_NEW_SESSION = '88888888-0000-4000-8000-000000000003';
+  await ask(c.id, 'three b', await idOf(c.id, 'three'));
+  assert.ok(!lastArgs().includes('--resume') && promptOf(lastArgs()).includes(s1));
+  assert.deepEqual(await texts(c.id), ['SUMMARY', 'one', 'Echo: one', 'two b', 'Echo: two b', 'SUMMARY', 'three b', 'Echo: three b']);
+});
+
+test('over the budget an edit compacts what is left first, once', async (t) => {
+  const { m, events, folder, saveSessions, ask, texts, idOf, lastArgs, args } = setup(t);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  await ask(c.id, 'one');
+  process.env.FAKE_CONTEXT = '50000';
+  m.closeLive(c.id);
+  await ask(c.id, 'two');
+  await ask(c.id, 'three');
+  m.closeLive(c.id);
+  m.chats.update(c.id, { budget: 20000 });
+  const three = await idOf(c.id, 'three');
+  await m.setMode({ chatId: c.id, mode: 'plan' });
+  process.env.FAKE_NEW_SESSION = '88888888-0000-4000-8000-000000000009';
+  await ask(c.id, 'three b', three);
+  assert.ok(!lastArgs().includes('--resume'), 'a fresh session');
+  assert.equal(lastArgs()[lastArgs().indexOf('--permission-mode') + 1], 'plan');
+  assert.deepEqual(await texts(c.id), ['one', 'Echo: one', 'two', 'Echo: two', 'SUMMARY', 'three b', 'Echo: three b']);
+  // The fresh session is over this small budget by itself: a summary cannot help.
+  await ask(c.id, 'four');
+  assert.equal(events.filter((e) => e.type === 'compacted').length, 1);
+  assert.equal(args().filter((a) => a.includes('json')).length, 1, 'one summary was paid for');
+  // It does compact again when the chat itself has grown.
+  process.env.FAKE_CONTEXT = '90000';
+  m.closeLive(c.id);
+  await m.send({ chatId: c.id, text: 'five' });
+  for (let i = 0; i < 200 && events.filter((e) => e.type === 'compacted').length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(events.filter((e) => e.type === 'compacted').length, 2);
+});
+
+test('a failed compaction does not lose the edited message', async (t) => {
+  const { m, folder, saveSessions, ask, texts, idOf } = setup(t);
+  saveSessions();
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  process.env.FAKE_CONTEXT = '50000';
+  await ask(c.id, 'FAIL_SUMMARY');
+  await ask(c.id, 'two');
+  m.chats.update(c.id, { budget: 20000 });
+  await assert.rejects(ask(c.id, 'x', await idOf(c.id, 'two')), /summary failed/);
+  assert.deepEqual(await texts(c.id), ['FAIL_SUMMARY', 'Echo: FAIL_SUMMARY', 'two', 'Echo: two']);
+});
+
+test('the pictures of an edited message are sent again with it', async (t) => {
+  const { m, events, folder, cfg, saveSessions, ask } = setup(t);
+  saveSessions();
+  const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }, { type: 'text', text: 'look' }];
+  write(path.join(cfg, 'projects', 'p', `${SID}.jsonl`), rec({ type: 'user', uuid: 'pic-1', parentUuid: null, message: { role: 'user', content } }));
+  const c = m.chats.create({ accountId: 'a1', folder, sessions: [SID] });
+  await ask(c.id, 'look again', 'pic-1');
+  assert.ok(events.some((e) => e.type === 'message' && e.message.text === 'Echo: look again +1 picture'));
+  const [msg] = (await m.open(c.id)).messages;
+  assert.deepEqual([msg.text, m.image(msg.images[0].id)], ['look again', 'data:image/png;base64,AAAA']);
+});
+
+// ---------- permission modes ----------
+test('permission modes follow the model, before, during and after the start', async (t) => {
+  const { m, events, folder, ask, lastArgs } = setup(t);
+  const haiku = 'claude-haiku-4-5-20251001';
+  await assert.rejects(m.create({ accountId: 'a1', folder, model: haiku, mode: 'auto' }), /does not support auto/);
+  await assert.rejects(m.create({ accountId: 'a1', folder, model: 'opus', mode: 'bypassPermissions' }), /Unknown/);
+  m.chats.updateSettings({ permissionMode: 'auto' });
+  assert.equal((await m.create({ accountId: 'a1', folder, model: haiku })).mode, 'default', 'the default mode is only used where it works');
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', mode: 'default' });
+
+  // Changed while the process is starting.
+  const sending = ask(c.id, 'hi');
+  await m.setMode({ chatId: c.id, mode: 'auto' });
+  await sending;
+  assert.equal(m.chats.get(c.id).mode, 'auto');
+  assert.equal(m.live.get(c.id).session.mode, 'auto');
+
+  process.env.FAKE_REFUSE = 'plan';
+  t.after(() => { delete process.env.FAKE_REFUSE; });
+  m.closeLive(c.id);
+  await ask(c.id, 'again');
+  assert.equal(lastArgs()[lastArgs().indexOf('--permission-mode') + 1], 'auto');
+  await assert.rejects(m.setMode({ chatId: c.id, mode: 'plan' }), /Cannot set/);
+  assert.equal(m.chats.get(c.id).mode, 'auto');
+
+  const moved = await m.setModel({ chatId: c.id, model: haiku });
+  assert.deepEqual([moved.model, moved.mode], [haiku, 'default']);
+  assert.ok(events.some((e) => e.type === 'mode' && e.mode === 'default'));
+  await assert.rejects(m.setMode({ chatId: c.id, mode: 'auto' }), /does not support auto/);
+  await ask(c.id, 'PLANOK');
+  assert.equal(m.chats.get(c.id).mode, 'acceptEdits', 'a change Claude Code makes is recorded');
+});
+
+test('two messages at once never start two processes', async (t) => {
+  const { m, folder, args, until } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
+  const r = await Promise.allSettled([m.send({ chatId: c.id, text: 'a' }), m.send({ chatId: c.id, text: 'b' })]);
+  assert.deepEqual(r.map((x) => x.status), ['fulfilled', 'rejected']);
+  await until((e) => e.type === 'done');
+  assert.equal(args().filter((a) => a.includes('--permission-prompt-tool')).length, 1);
+});
+
+// ---------- page and disk traffic ----------
+test('streamed text is joined, in order, and token counts do not write the file each time', async (t) => {
+  const { m, events, folder } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder });
+  for (const x of ['a', 'b', 'c']) m.emit(c.id, 'delta', { text: x });
+  m.emit('other', 'status', {});
+  assert.deepEqual(events.map((e) => e.type), ['status'], 'another chat does not send it early');
+  m.emit(c.id, 'message', { message: {} });
+  assert.deepEqual(events.slice(1).map((e) => e.text || e.type), ['abc', 'message']);
+  m.emit(c.id, 'delta', { text: 'd' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(events.pop().text, 'd');
+
+  const onDisk = () => JSON.parse(fs.readFileSync(m.chats.file, 'utf8')).chats[c.id].contextTokens;
+  m.chats.update(c.id, { contextTokens: 5 }, { later: true });
+  assert.deepEqual([m.chats.get(c.id).contextTokens, onDisk()], [5, 0]);
+  // A write that fails outside a user action must not take the app down.
+  const save = m.chats.save;
+  m.chats.save = () => { throw new Error('locked'); };
+  m.chats.flush();
+  m.chats.save = save;
+  m.closeAll();
+  assert.equal(onDisk(), 5);
+});
+
+// ---------- the API engine ----------
+test('the API engine goes back too, also after a failed request, and restores on failure', async (t) => {
+  const { m, folder, ask, texts, idOf } = setup(t);
+  let fail = false;
+  const seen = [];
+  let n = 0;
+  m.deps.secrets = { get: () => 'key' };
+  m.deps.createApiClient = () => {
+    if (fail) throw new Error('offline');
+    return {
+      models: { async *list() { yield { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' }; } },
+      messages: { create: async () => { throw new Error('no summary'); } },
+      beta: { messages: { stream: (p) => {
+        seen.push(p.messages.filter((x) => x.role === 'user').map((x) => x.content[0].text));
+        return { on() { return this; }, abort() {}, finalMessage: async () => ({ id: `r${++n}`, content: [{ type: 'text', text: `answer ${n}` }], stop_reason: 'end_turn', usage: { input_tokens: 30000 } }) };
+      } } },
+    };
+  };
+  const c = await m.create({ accountId: 'a1', folder, model: 'claude-opus-5-5', engine: 'api' });
+  await assert.rejects(m.setMode({ chatId: c.id, mode: 'plan' }), /no permission modes/);
+  await ask(c.id, 'one');
+  fail = true;
+  await ask(c.id, 'two');
+  fail = false;
+  await ask(c.id, 'three');
+  await ask(c.id, 'two b', await idOf(c.id, 'two'));
+  assert.deepEqual(seen.pop(), ['one', 'two b']);
+  assert.deepEqual(await texts(c.id), ['one', 'answer 1', 'two b', 'answer 3']);
+  m.chats.update(c.id, { budget: 20000 });
+  await assert.rejects(ask(c.id, 'x', await idOf(c.id, 'two b')), /no summary/);
+  assert.deepEqual(await texts(c.id), ['one', 'answer 1', 'two b', 'answer 3']);
+  m.chats.update(c.id, { budget: 100000 });
+  await ask(c.id, 'uno', await idOf(c.id, 'one'));
+  assert.deepEqual([seen.pop(), await texts(c.id)], [['uno'], ['uno', 'answer 4']]);
+});
+
+test('attached files go with the message, and stay when it fails so it can be sent again', async (t) => {
+  const { m, events, folder, root, until } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  const at = { accountId: 'a1', model: 'claude-opus-5-5', engine: 'cli' };
+  await assert.rejects(m.attach({ ...at, file: { name: 'a.mp3', data: Buffer.from('ID3') } }), /Opus 5\.5 can't read audio/);
+  const f = await m.attach({ ...at, file: { name: 'a.txt', data: Buffer.from('file body') } });
+  const gone = await m.attach({ ...at, file: { name: 'b.txt', data: Buffer.from('b') } });
+  m.detach([gone.id]);
+  await assert.rejects(m.send({ chatId: c.id, text: 'x', files: [gone.id] }), /no longer available/);
+  await assert.rejects(m.send({ chatId: c.id, text: ' ', files: [] }), /Empty message/);
+
+  await m.send({ chatId: c.id, text: 'NOLOGIN', files: [f.id] });
+  await until((e) => e.type === 'error');
+  assert.ok(m.tray.files.has(f.id), 'kept after a failure');
+  events.length = 0;
+  await m.send({ chatId: c.id, text: '', files: [f.id] });
+  await until((e) => e.type === 'done');
+  assert.ok(!m.tray.files.has(f.id), 'forgotten once answered');
+  const user = events.find((e) => e.type === 'message' && e.message.role === 'user').message;
+  assert.deepEqual(user.attachments.map((a) => a.name), ['a.txt']);
+  const sent = fs.readFileSync(path.join(root, 'args.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.content).pop();
+  assert.deepEqual(sent.content, [{ type: 'text', text: '<attached-file name="a.txt">\nfile body\n</attached-file>' }]);
+});
+
+test('requests after a compaction are counted as savings', async (t) => {
+  const { m, folder, events, until } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  m.chats.update(c.id, { saving: { compact: 0, branch: 0, wait: { kind: 'compact', before: 51060 } } });
+  await m.send({ chatId: c.id, text: 'hi' });
+  await until((e) => e.type === 'done');
+  assert.equal(m.chats.get(c.id).saving.compact, 50000); // the fake context is 1060
+  assert.equal(m.savings.summary().days[6].compact, 50000, 'once per request');
+  assert.ok(events.length);
+});
+
+test('an edited message keeps all its files, not only the pictures', async (t) => {
+  const { m, events, folder, until, saveSessions } = setup(t);
+  saveSessions();
+  const at = { accountId: 'a1', model: 'claude-opus-5-5', engine: 'cli' };
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  const files = [];
+  for (const file of [{ name: 'a.txt', data: Buffer.from('file body') }, { name: 'b.pdf', data: Buffer.from('%PDF-1.4 x') }]) files.push((await m.attach({ ...at, file })).id);
+  await m.send({ chatId: c.id, text: 'read them', files });
+  await until((e) => e.type === 'done');
+  const sent = (await m.open(c.id)).messages.find((x) => x.role === 'user');
+  assert.deepEqual(sent.attachments.map((a) => a.name), ['a.txt', 'b.pdf']);
+  const event = events.find((e) => e.type === 'message' && e.message.role === 'user').message;
+  assert.deepEqual(event.sent.map((f) => f.id), files, 'Retry can name the files again');
+  events.length = 0;
+  await m.edit({ chatId: c.id, messageId: sent.id, text: 'read them again' });
+  const again = await until((e) => e.type === 'message' && e.message.role === 'user');
+  assert.deepEqual([again.message.text, again.message.attachments.map((a) => a.name)], ['read them again', ['a.txt', 'b.pdf']]);
+  await until((e) => e.type === 'done');
 });

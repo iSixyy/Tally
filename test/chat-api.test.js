@@ -117,3 +117,13 @@ test('a refusal ends the turn with an error', async () => {
   await assert.rejects(chat.send('x', () => {}), /declined/);
   assert.ok(fs.existsSync(chat.folder));
 });
+
+test('sending a failed message again does not send its files twice', async () => {
+  const { client, calls } = fakeClient([new Error('overloaded'), reply([{ type: 'text', text: 'ok' }], 'end_turn')]);
+  const chat = new ApiChat({ folder: tmpDir('api'), model: 'opus', prefix: '', createClient: () => client, codeSearch: async () => [] });
+  const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }, { type: 'text', text: 'see' }];
+  await assert.rejects(chat.send(content, () => {}), /overloaded/);
+  await chat.send(content, () => {});
+  assert.equal(calls[1].messages.length, 1);
+  assert.deepEqual(calls[1].messages[0].content, content);
+});

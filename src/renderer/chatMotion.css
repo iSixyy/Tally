@@ -1,0 +1,197 @@
+/* Chat: smoothness, motion, pictures and message editing.
+   Rules: only opacity and transform are animated on things that repeat; rows off screen are
+   neither laid out nor painted; nothing here runs with prefers-reduced-motion. */
+:root { interpolate-size: allow-keywords; --ch-ease: cubic-bezier(.2, .8, .2, 1); }
+
+/* ---------- cost: keep layout local ---------- */
+.chat-side, .chat-pane { contain: layout paint style; }
+.cp-msgs { display: block; contain: strict; will-change: scroll-position; }
+.cp-msgs > .cm-row { margin-bottom: 12px; content-visibility: auto; contain-intrinsic-size: auto 160px; }
+.cp-msgs > .cm-row:nth-last-child(-n + 3) { content-visibility: visible; }
+.cp-msgs > .cp-welcome, .cp-msgs > .cp-hello { margin: 0 auto; position: relative; }
+.cp-msgs:has(> .cp-welcome), .cp-msgs:has(> .cp-hello) { display: flex; flex-direction: column; }
+.cp-msgs:has(> .cp-welcome) > *, .cp-msgs:has(> .cp-hello) > * { margin: auto; }
+.cf-list .cr { content-visibility: auto; contain-intrinsic-size: auto 44px; }
+.cp-composer textarea { field-sizing: content; min-height: 21px; overflow-y: auto; }
+
+/* ---------- rows ---------- */
+/* Full width, so the bubble's 72% is of the row and not of its own text: "Hola." stays on one line. */
+.cm-row--user > .cr-msg { width: 100%; }
+.cm-row.enter { animation: rowIn 0.26s var(--ch-ease) backwards; }
+@keyframes rowIn { from { opacity: 0; transform: translateY(10px); } }
+.cm-row--user.enter { animation-name: rowInUser; transform-origin: 100% 100%; }
+@keyframes rowInUser { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
+.cm-row.streaming .cr-md > :not(.cr-tail) { animation: blockIn 0.22s ease-out backwards; }
+@keyframes blockIn { from { opacity: 0.45; } }
+.cr-tail:empty::after, .cr-tail > :last-child::after {
+  content: ""; display: inline-block; width: 7px; height: 1em; margin-left: 3px; vertical-align: -2px; border-radius: 2px;
+  background: var(--text); animation: caret 1.1s ease-in-out infinite;
+}
+.cr-tail > .cr-code:last-child::after { display: none; }
+@keyframes caret { 50% { opacity: 0.15; } }
+.cr-tool { transition: border-color 0.2s, background-color 0.2s; }
+.cr-chev svg, .cr-chev { transition: transform 0.22s var(--ch-ease); }
+.cr-tool .cr-tool-body { display: block; height: 0; opacity: 0; overflow: hidden; border-top-width: 0; visibility: hidden; transition: height 0.24s var(--ch-ease), opacity 0.2s, visibility 0.24s; }
+.cr-tool.cr-open .cr-tool-body { height: auto; opacity: 1; border-top-width: 1px; visibility: visible; }
+
+/* ---------- status, jump, composer ---------- */
+.cp-status > span {
+  background: linear-gradient(90deg, var(--text-3) 30%, var(--text) 50%, var(--text-3) 70%) 0 0 / 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 1.9s linear infinite;
+}
+@keyframes shine { from { background-position: 110% 0; } to { background-position: -110% 0; } }
+.cp-status { transition: opacity 0.2s, translate 0.24s var(--ch-ease), display 0.24s allow-discrete; }
+.cp-status[hidden] { opacity: 0; translate: 0 6px; }
+@starting-style { .cp-status:not([hidden]) { opacity: 0; translate: 0 6px; } }
+.cp-jump { opacity: 0; pointer-events: none; translate: 0 10px; backdrop-filter: none; background: rgba(28, 28, 32, 0.96) !important; transition: opacity 0.2s, translate 0.24s var(--ch-ease); }
+.cp-jump.is-on { opacity: 1; pointer-events: auto; translate: 0 0; }
+.cp-send { position: relative; transition: filter 0.15s, opacity 0.2s, transform 0.15s var(--ch-ease), background-color 0.2s; }
+.cp-send:active:not(:disabled) { transform: scale(0.92); }
+.cp-send > span { grid-area: 1 / 1; display: grid; place-items: center; transition: opacity 0.18s, transform 0.24s var(--ch-ease); }
+.cp-send .cp-stop-i, .cp-send.stop .cp-send-i { opacity: 0; transform: scale(0.4) rotate(-40deg); }
+.cp-send.stop .cp-stop-i { opacity: 1; transform: none; }
+.cp-composer { transition: border-color 0.2s, box-shadow 0.25s, opacity 0.2s; }
+.cp-mode.is-auto { color: var(--ok); border-color: rgba(61, 214, 181, 0.35); }
+.cp-mode.is-plan { color: #A9B9CB; }
+
+/* ---------- menus and folders ---------- */
+.cp-menu { animation: menuIn 0.18s var(--ch-ease); transform-origin: 24px 0; }
+.cp-menu.is-up { transform-origin: 24px 100%; }
+.cp-menu.is-out { animation: menuOut 0.13s ease-in forwards; pointer-events: none; }
+@keyframes menuIn { from { opacity: 0; transform: scale(0.95) translateY(-4px); } }
+.cp-menu.is-up { animation-name: menuUp; }
+@keyframes menuUp { from { opacity: 0; transform: scale(0.95) translateY(6px); } }
+@keyframes menuOut { to { opacity: 0; transform: scale(0.97); } }
+.cf .cf-list { overflow: hidden; height: auto; transition: height 0.26s var(--ch-ease), opacity 0.2s, visibility 0.26s; }
+.cf.shut .cf-list { display: flex; height: 0; padding-bottom: 0; opacity: 0; visibility: hidden; }
+.cf-toggle > svg { transition: transform 0.24s var(--ch-ease); }
+
+/* ---------- pictures and videos ---------- */
+.cr-gallery { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 4px; }
+.cr-msg--user .cr-gallery { justify-content: flex-end; }
+/* A small glass frame around each one, like the big one in the preview. */
+.cr-thumb {
+  display: inline-block; vertical-align: top; position: relative; overflow: hidden; padding: 5px; min-width: 120px; height: 160px; max-width: 100%;
+  border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.2); cursor: zoom-in;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.06) 45%, rgba(255, 255, 255, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 14px 30px -20px #000;
+  transition: transform 0.22s var(--ch-ease), border-color 0.2s;
+}
+.cr-thumb:not(.is-on) { cursor: default; animation: thumbWait 1.4s ease-in-out infinite; }
+@keyframes thumbWait { 50% { opacity: 0.5; } }
+.cr-thumb.is-on { min-width: 0; animation: picIn 0.42s var(--ch-ease); }
+@keyframes picIn { from { opacity: 0; transform: translateY(10px) scale(0.94); } }
+.cr-thumb img, .cr-thumb video { display: block; height: 100%; width: auto; max-width: min(340px, 28vw); object-fit: cover; border-radius: 14px; pointer-events: none; }
+.cr-thumb:hover { transform: translateY(-2px); border-color: rgba(255, 255, 255, 0.42); }
+.cr-thumb:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px; }
+.cr-md .cr-thumb { height: 230px; }
+.cr-md .cr-thumb img, .cr-md .cr-thumb video { max-width: min(640px, 36vw); }
+.cr-thumb[hidden], .cr-gallery:not(:has(> .cr-thumb:not([hidden]))) { display: none; }
+.cr-thumb-n { display: grid; place-items: end center; height: 100%; width: 200px; padding: 10px; font-size: 11.5px; color: var(--text-2); overflow: hidden; overflow-wrap: anywhere; }
+.pic-play {
+  position: absolute; z-index: 1; left: 50%; top: 50%; width: 46px !important; height: 46px !important; translate: -50% -50%; pointer-events: none;
+  fill: #fff !important; stroke: #fff !important; stroke-width: 3.4 !important; stroke-linejoin: round; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.35));
+  transition: opacity 0.2s, transform 0.24s var(--ch-ease);
+}
+.cr-thumb:not(.is-on) .pic-play { opacity: 0; }
+
+/* ---------- plan and editing ---------- */
+.cr-plan { width: 100%; }
+.cr-plan-body { max-height: 380px; overflow: auto; margin: 4px 0 10px; font-size: 13.5px; line-height: 1.6; user-select: text; }
+.cr-edit { width: min(640px, 100%); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 18px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.2); animation: rowIn 0.2s var(--ch-ease); }
+.cr-edit textarea { width: 100%; field-sizing: content; min-height: 44px; max-height: 300px; resize: none; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 14px; line-height: 1.55; user-select: text; }
+.cr-edit-bar { display: flex; align-items: center; gap: 6px; }
+.cr-edit-bar span { flex: 1; font-size: 11px; color: var(--text-3); }
+.is-editing .cr-bubble, .is-editing .cr-foot { display: none; }
+.cm-row.is-editing .cr-msg--user .cr-main { flex: 1 1 auto; max-width: 100%; }
+
+/* ---------- preview ---------- */
+.iv { position: fixed; inset: 48px 0 0; z-index: 60; outline: none; overflow: hidden; contain: strict; }
+.iv svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.iv-bg { position: absolute; inset: 0; background: #0b0b0e; opacity: 0; transition: opacity 0.26s; }
+.iv.is-in .iv-bg { opacity: 1; }
+.iv-bg canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.5s; }
+.iv-bg canvas.is-on { opacity: 1; }
+.iv-bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 45%, rgba(10, 10, 13, 0.22), rgba(10, 10, 13, 0.68)); }
+.iv-bar, .iv-strip { opacity: 0; transition: opacity 0.22s, transform 0.28s var(--ch-ease); }
+.iv.is-in .iv-bar, .iv.is-in .iv-strip { opacity: 1; transform: none; }
+.iv-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 20; display: flex; align-items: center; gap: 8px; padding: 12px 16px; transform: translateY(-8px); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); pointer-events: none; }
+.iv-bar button { pointer-events: auto; }
+.iv-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iv-count { flex: 1; font-size: 12px; color: rgba(255, 255, 255, 0.7); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.iv-bar button, .iv-go { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #fff; border: 1px solid rgba(255, 255, 255, 0.24); background: linear-gradient(145deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.1)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); transition: background-color 0.15s; }
+.iv-bar button:hover { background-color: rgba(255, 255, 255, 0.18); }
+.iv-bar button[hidden] { display: none; }
+
+/* The stage has the current item in the middle and its neighbours, small, at the sides. */
+.iv-stage { position: absolute; inset: 58px 0 24px; --room: calc(100vh - 176px); }
+.iv.has-strip .iv-stage { bottom: 88px; --room: calc(100vh - 240px); }
+.iv-slide {
+  --a: max(var(--d), calc(-1 * var(--d)));
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 2;
+  transform: translate(calc(var(--d) * 37vw), calc(var(--a) * 9vh)) scale(calc(1 - var(--a) * 0.68));
+  transition: transform 0.46s var(--ch-ease), opacity 0.3s;
+}
+.iv-slide.is-now { z-index: 1; }
+.iv-slide.is-far { opacity: 0; visibility: hidden; transform: translate(calc(var(--d) * 30vw), 9vh) scale(0.2); transition: transform 0.46s var(--ch-ease), opacity 0.3s, visibility 0.46s; }
+.iv-card {
+  position: relative; pointer-events: auto; cursor: pointer; padding: 16px; border-radius: 40px; border: 1px solid rgba(255, 255, 255, 0.5);
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.16) 38%, rgba(255, 255, 255, 0.12) 66%, rgba(255, 255, 255, 0.3));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), inset 0 0 26px rgba(255, 255, 255, 0.14), 0 40px 90px -34px rgba(0, 0, 0, 0.75);
+  transition: transform 0.2s var(--ch-ease);
+}
+/* Neighbours are dark glass; the shade fades in, so the frame itself never repaints. */
+.iv-card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(16, 16, 20, 0.82); opacity: 0; transition: opacity 0.35s; }
+.iv-slide:not(.is-now) .iv-card::before { opacity: 1; }
+.iv-media { position: relative; width: min(62vw, calc(var(--room) * var(--ar)), max(var(--nw), 340px)); aspect-ratio: var(--ar); border-radius: 26px; overflow: hidden; background: rgba(0, 0, 0, 0.18); }
+.iv-media img, .iv-media video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.iv-slide.is-now .iv-card:has(img) { cursor: zoom-in; }
+.iv.is-zoomed .iv-slide.is-now .iv-card { cursor: grab; }
+.iv.is-zoomed .iv-slide:not(.is-now), .iv.is-zoomed .iv-strip { opacity: 0; pointer-events: none; }
+.iv.is-zoomed .iv-slide:not(.is-now) .iv-card { pointer-events: none; }
+.iv.is-out .iv-slide { opacity: 0; transition: opacity 0.19s; }
+/* The card is drawn at a third of its size, so its button is three times bigger. */
+.iv-go { position: absolute; right: 34px; bottom: 34px; width: 112px; height: 112px; background: rgba(40, 40, 46, 0.78); border-width: 3px; opacity: 0; transition: opacity 0.25s; }
+.iv .iv-go svg { width: 50px; height: 50px; }
+.iv-slide:not(.is-now) .iv-go { opacity: 1; }
+.iv-slide.is-before .iv-go { right: auto; left: 34px; rotate: 180deg; }
+.iv-media .pic-play { width: 128px !important; height: 128px !important; stroke-width: 3 !important; }
+.iv-slide.is-playing .pic-play, .is-broken .pic-play { opacity: 0; transform: scale(0.7); }
+.iv-seek { position: absolute; left: 20px; right: 20px; bottom: 10px; height: 26px; cursor: pointer; }
+.iv-seek[hidden], .iv-slide:not(.is-now) .iv-seek { display: none; }
+.iv-seek::before, .iv-seek i { content: ""; position: absolute; left: 0; right: 0; bottom: 8px; height: 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.32); box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3); }
+.iv-seek i { background: #fff; transform: scaleX(0); transform-origin: 0 50%; }
+.iv-seek span { position: absolute; right: 0; bottom: 18px; font-size: 11.5px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7); }
+.iv-fail { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; font-size: 13px; color: #fff; }
+.iv-fail[hidden] { display: none; }
+.iv-strip { position: absolute; left: 0; right: 0; bottom: 12px; z-index: 12; display: flex; gap: 8px; padding: 8px calc(50% - 28px); overflow-x: auto; scrollbar-width: none; transform: translateY(12px); }
+.iv-strip button { position: relative; flex: none; width: 56px; height: 56px; padding: 3px; border-radius: 16px; overflow: hidden; opacity: 0.55; border: 1px solid rgba(255, 255, 255, 0.24); background: rgba(255, 255, 255, 0.14); transition: opacity 0.2s, transform 0.24s var(--ch-ease), border-color 0.2s; }
+.iv-strip button.is-now { opacity: 1; transform: scale(1.12); border-color: rgba(255, 255, 255, 0.85); }
+.iv-strip button:hover { opacity: 0.9; }
+.iv-strip img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 12px; }
+.iv-strip .pic-play { width: 22px !important; height: 22px !important; }
+
+/* ---------- narrow conversations ---------- */
+.chat-pane { container: chatpane / inline-size; }
+.cp-composer-bar { min-width: 0; }
+.cp-chips { min-width: 0; }
+.cp-est, .cp-kbd { white-space: nowrap; }
+.cp-kbd { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cp-send { margin-left: auto; }
+.cp-kbd + .cp-send { margin-left: 0; }
+.cp-title-box { flex: 1 1 0; }
+@container chatpane (max-width: 720px) { .cp-kbd { display: none; } .cp-kbd + .cp-send { margin-left: auto; } }
+@container chatpane (max-width: 560px) {
+  .cp-head .cp-model { display: none; } /* it is also in the composer */
+  .cp-head .cp-tools { gap: 4px; }
+  .cp-composer-bar { gap: 5px; }
+  .cp-chips { flex: 1 1 0; gap: 4px; }
+  .cp-chips .cp-model { flex: 0 1 auto; min-width: 0; padding: 4px 7px !important; }
+  .cp-chips .cp-model span { overflow: hidden; text-overflow: ellipsis; }
+  .cp-chips .cp-model > svg:last-child, .cp-est { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-root *, .chat-root *::after, .iv, .iv * { animation: none !important; transition: none !important; }
+  .cp-status > span { color: var(--text-2); }
+}

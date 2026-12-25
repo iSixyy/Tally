@@ -8,6 +8,7 @@ const { execFile } = require('child_process');
 const { encodeProjectPath, isDir, claudeJsonPath } = require('./projects');
 const { isDefaultDir } = require('./store');
 const { real } = require('./sharing');
+const { isLabel } = require('./chat/attachments');
 
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const CHUNK = 256 * 1024; // chats can be hundreds of MB, so only the two ends are read
@@ -47,8 +48,8 @@ function describe(file, size) {
     if (m.type === 'ai-title') auto = m.aiTitle || auto;
     if (!firstPrompt && m.type === 'user' && m.message) {
       const c = m.message.content;
-      const t = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((b) => b && b.type === 'text') || {}).text : null;
-      if (t && !t.startsWith('<')) firstPrompt = t.replace(/s+/g, ' ').trim().slice(0, 60) || null;
+      const t = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((b) => b && b.type === 'text' && !isLabel(String(b.text))) || {}).text : null;
+      if (t && !t.startsWith('<')) firstPrompt = t.replace(/\s+/g, ' ').trim().slice(0, 60) || null;
     }
     if (m.type === 'session-owner') ownerUuid = m.accountUuid || ownerUuid;
     // Writing in a chat of another account makes Claude Code continue in a copy.

@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { clampBudget, DEFAULT_BUDGET } = require('./budget');
 
 const ID = /^[a-z0-9-]{8,64}$/i;
+const SAVE_DELAY_MS = 1000;
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -32,7 +33,25 @@ class ChatStore {
     }
   }
 
-  save() { writeJson(this.file, this.data); }
+  save() {
+    writeJson(this.file, this.data);
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+  }
+
+  // For changes that come many times per answer or outside a user action: one write a moment
+  // later. A failed write (a virus scanner holding the file, say) is tried again.
+  saveSoon() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => { this.saveTimer = null; this.saveSoon(); this.flush(); }, SAVE_DELAY_MS);
+    this.saveTimer.unref();
+  }
+
+  // Writes what is waiting. Never throws.
+  flush() {
+    if (!this.saveTimer) return;
+    try { this.save(); } catch { /* the timer is still set and tries again */ }
+  }
 
   settings() {
     return { budget: DEFAULT_BUDGET, summarizer: 'claude', ollamaModel: '', outputLimits: { enabled: false, bashChars: 30000, mcpTokens: 25000 }, permissionMode: 'default', ...this.data.settings };
@@ -43,7 +62,7 @@ class ChatStore {
     if ('budget' in patch) s.budget = clampBudget(patch.budget);
     if ('summarizer' in patch) s.summarizer = patch.summarizer === 'ollama' ? 'ollama' : 'claude';
     if ('ollamaModel' in patch) s.ollamaModel = String(patch.ollamaModel || '').trim().slice(0, 120);
-    if ('permissionMode' in patch) s.permissionMode = ['default', 'acceptEdits', 'plan'].includes(patch.permissionMode) ? patch.permissionMode : 'default';
+    if ('permissionMode' in patch) s.permissionMode = ['default', 'acceptEdits', 'auto', 'plan'].includes(patch.permissionMode) ? patch.permissionMode : 'default';
     if ('outputLimits' in patch && patch.outputLimits && typeof patch.outputLimits === 'object') {
       const o = patch.outputLimits;
       s.outputLimits = { enabled: !!o.enabled, bashChars: Number(o.bashChars) || 30000, mcpTokens: Number(o.mcpTokens) || 25000 };
@@ -58,7 +77,7 @@ class ChatStore {
   get(id) { return ID.test(String(id)) ? this.data.chats[id] || null : null; }
 
   // model null = whatever Claude Code uses by default; effort null = the model's default.
-  create({ accountId, folder, model, effort, engine, title, sessions = [], parent = null, budget }) {
+  create({ accountId, folder, model, effort, mode, engine, title, sessions = [], adopted = null, parent = null, budget }) {
     const now = Date.now();
     const chat = {
       id: crypto.randomUUID(),
@@ -68,8 +87,10 @@ class ChatStore {
       engine: engine === 'api' ? 'api' : 'cli',
       model: model ? String(model) : null,
       effort: effort ? String(effort) : null,
+      mode: mode || this.settings().permissionMode, // default (ask), acceptEdits, auto, plan
       budget: clampBudget(budget || this.settings().budget),
       sessions, // Claude Code session ids, oldest first; the last one is current
+      ...(adopted ? { adopted } : {}), // the user's own Claude Code chat this one continues
       parent, // { chatId, messageId } for a branch
       contextTokens: 0,
       createdAt: now,
@@ -80,13 +101,20 @@ class ChatStore {
     return chat;
   }
 
-  update(id, patch) {
+  // later: write it to disk a moment later (see saveSoon).
+  update(id, patch, { later = false } = {}) {
     const chat = this.get(id);
     if (!chat) return null;
-    const allowed = ['title', 'model', 'effort', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions'];
+    const allowed = ['title', 'model', 'effort', 'mode', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions',
+      'saving', // what compactions and branches avoid re-reading (savings.js)
+      'cuts', // { sessionId: message id }: that message and what follows it were edited away
+      'resumeAt', // { session, at }: where the next start continues from
+      'pendingFresh', // the next start is a new session seeded with `seed`
+      'base', // context a fresh session already has at its first answer
+      'replaced']; // sessions an edit left behind, hidden from the history list
     for (const k of allowed) if (k in patch) chat[k] = k === 'budget' ? clampBudget(patch[k]) : patch[k];
     chat.updatedAt = Date.now();
-    this.save();
+    if (later) this.saveSoon(); else this.save();
     return chat;
   }
 

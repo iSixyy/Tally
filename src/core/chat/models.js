@@ -4,6 +4,7 @@
 // used), and the Anthropic API lists its own through the Models API.
 
 const { ClaudeCodeSession } = require('./claudeCodeEngine');
+const { CLAUDE_ACCEPTS } = require('./attachments');
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL_ID = /^[a-z0-9][a-z0-9.[\]-]{1,80}$/i;
@@ -39,13 +40,15 @@ function fromCli(list) {
 
 function entry(id, alias, label, m) {
   const efforts = m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? EFFORTS.filter((e) => m.supportedEffortLevels.includes(e)) : [];
-  return { key: 'cli:' + id, id, alias, label: String(label || prettyModel(id)), description: String(m.description || ''), family: familyOf(id), efforts, engine: 'cli', isDefault: false };
+  return { key: 'cli:' + id, id, alias, label: String(label || prettyModel(id)), description: String(m.description || ''), family: familyOf(id), efforts, auto: !!m.supportsAutoMode, accepts: { ...CLAUDE_ACCEPTS }, engine: 'cli', isDefault: false };
 }
 
 // ModelInfo objects of the Anthropic Models API.
 function fromApi(list) {
   return (list || []).filter((m) => m && MODEL_ID.test(String(m.id || '')) && m.lifecycle !== 'retired').map((m) => {
     const e = m.capabilities && m.capabilities.effort;
+    // What it can read, as the API reports it; an older answer without it means all of them.
+    const can = (k) => !(m.capabilities && m.capabilities[k]) || !!m.capabilities[k].supported;
     return {
       key: 'api:' + m.id,
       id: m.id,
@@ -54,6 +57,7 @@ function fromApi(list) {
       description: 'Billed to your API key',
       family: familyOf(m.id),
       efforts: e && e.supported ? EFFORTS.filter((x) => e[x] && e[x].supported) : [],
+      accepts: { image: can('image_input'), pdf: can('pdf_input'), text: true },
       maxOutput: Number(m.max_tokens) || null,
       engine: 'api',
       isDefault: false,
