@@ -2,7 +2,9 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-26
+
+A redesigned Chat: one liquid-glass section with a layout that stays put, a sticky context meter, editable titles and much richer messages.
 
 ### Added
 - Chat titles can be edited in place: double-click the title in the header or a chat in the list, use the pencil, or press F2. Enter saves, Esc cancels, an empty title keeps the old one.
