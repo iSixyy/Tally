@@ -57,7 +57,8 @@ class ChatStore {
 
   get(id) { return ID.test(String(id)) ? this.data.chats[id] || null : null; }
 
-  create({ accountId, folder, model, engine, title, sessions = [], parent = null, budget }) {
+  // model null = whatever Claude Code uses by default; effort null = the model's default.
+  create({ accountId, folder, model, effort, engine, title, sessions = [], parent = null, budget }) {
     const now = Date.now();
     const chat = {
       id: crypto.randomUUID(),
@@ -65,7 +66,8 @@ class ChatStore {
       accountId,
       folder: path.resolve(folder),
       engine: engine === 'api' ? 'api' : 'cli',
-      model: String(model || 'sonnet'),
+      model: model ? String(model) : null,
+      effort: effort ? String(effort) : null,
       budget: clampBudget(budget || this.settings().budget),
       sessions, // Claude Code session ids, oldest first; the last one is current
       parent, // { chatId, messageId } for a branch
@@ -81,7 +83,7 @@ class ChatStore {
   update(id, patch) {
     const chat = this.get(id);
     if (!chat) return null;
-    const allowed = ['title', 'model', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions'];
+    const allowed = ['title', 'model', 'effort', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions'];
     for (const k of allowed) if (k in patch) chat[k] = k === 'budget' ? clampBudget(patch[k]) : patch[k];
     chat.updatedAt = Date.now();
     this.save();

@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('tally', {
     compact: invoke('chat:compact'),
     branch: invoke('chat:branch'),
     setModel: invoke('chat:set-model'),
+    setEffort: invoke('chat:set-effort'),
     rename: invoke('chat:rename'),
     remove: invoke('chat:remove'),
     routeSuggest: invoke('chat:route-suggest'),

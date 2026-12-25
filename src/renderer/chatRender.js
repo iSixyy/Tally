@@ -1,5 +1,4 @@
 'use strict';
-/* exported ChatRender */
 // Chat message renderer: safe Markdown, highlighted code blocks, tool and permission cards.
 // Every function returns an HTML string built from ESCAPED text: nothing the model or a tool
 // writes can become markup, a link that navigates, an image or a script.
@@ -276,6 +275,11 @@ const ChatRender = (() => {
   }
 
   // ---------------------------------------------------------------- messages
+  // The model that really wrote the message: "claude-sonnet-5-5" -> "Sonnet 5.5".
+  function modelName(id) {
+    const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i.exec(String(id));
+    return m ? m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id);
+  }
   function usageLine(u) {
     if (!u) return '';
     const input = u.contextTokens || (Number(u.input) || 0) + (Number(u.cacheRead) || 0) + (Number(u.cacheWrite) || 0);
@@ -301,7 +305,7 @@ ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" da
     }
     return `<div class="cr-msg cr-msg--assistant" data-id="${id}"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>
 <div class="cr-main"><div class="cr-body">${markdown(m.text)}</div>${tools}
-<div class="cr-foot">${usageLine(m.usage)}${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
+<div class="cr-foot">${m.model ? `<span class="cr-model" title="${esc(m.model)}">${esc(modelName(m.model))}</span>` : ''}${usageLine(m.usage)}${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
   }
 
   // ---------------------------------------------------------------- tools
@@ -375,12 +379,12 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
       ? `<pre class="cr-pre cr-perm-preview"><code>${esc(shorten(what, 2000))}</code></pre>`
       : (Object.keys(input).length ? `<pre class="cr-pre cr-perm-preview"><code>${esc(shorten(JSON.stringify(input, null, 2), 2000))}</code></pre>` : '');
     const req = esc(p.requestId || '');
-    const decided = p.decision === 'allow' || p.decision === 'deny';
+    const decided = ['allow', 'deny', 'cancelled'].includes(p.decision);
     const verb = toolKind(p.tool) === 'bash' ? 'run a command' : toolKind(p.tool) === 'edit' ? 'change a file' : toolKind(p.tool) === 'read' ? 'read a file' : `use ${esc(prettyName(p.tool))}`;
     return `<div class="cr-perm${decided ? ' cr-perm--' + p.decision : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
 <div><b>Claude wants to ${verb}</b><span class="cr-perm-tool">${esc(prettyName(p.tool))}</span></div></div>${preview}
 <div class="cr-perm-actions">${decided
-    ? `<span class="cr-badge cr-badge--${p.decision}">${p.decision === 'allow' ? 'Allowed' : 'Denied'}</span>`
+    ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: 'Allowed', deny: 'Denied', cancelled: 'Not answered' }[p.decision]}</span>`
     : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Allow</button><button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
   }
 
@@ -436,3 +440,5 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
 
   return { markdown, codeBlock, highlight, message, tool, permission, summary, error, streaming, usageLine, toolKind, HANDLED_ACTIONS: ['copy', 'toggle'] };
 })();
+// A top-level const is not a property of window, where the chat page looks for it.
+if (typeof window !== 'undefined') window.ChatRender = ChatRender;

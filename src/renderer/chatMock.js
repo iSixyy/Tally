@@ -9,7 +9,7 @@
   const emit = (ev) => setTimeout(() => listener && listener(ev), 0);
   const chats = {
     c1: {
-      chat: { id: 'c1', title: 'Fix the login redirect', folder: 'D:\\Work\\api', model: 'sonnet', engine: 'cli' },
+      chat: { id: 'c1', title: 'Fix the login redirect', folder: 'D:\\Work\\api', model: 'claude-sonnet-5-5', engine: 'cli' },
       context: { tokens: 164000, budget: 200000 },
       messages: [
         { id: 'm1', role: 'user', text: 'After login the app redirects to /undefined. Can you find why?' },
@@ -27,9 +27,9 @@
       { id: 'a3', label: 'Old', plan: 'Pro', color: '#8A8A94', status: 'signed_out' },
     ],
     models: async () => [
-      { id: 'opus', label: 'Opus', engine: 'cli' },
-      { id: 'sonnet', label: 'Sonnet', engine: 'cli' },
-      { id: 'haiku', label: 'Haiku', engine: 'cli' },
+      { key: 'cli:claude-opus-5-5', id: 'claude-opus-5-5', alias: 'opus', label: 'Opus 5.5', description: 'For complex work and everyday tasks', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], engine: 'cli', isDefault: true },
+      { key: 'cli:claude-sonnet-5-5', id: 'claude-sonnet-5-5', alias: 'sonnet', label: 'Sonnet 5.5', description: 'Most efficient for simpler tasks', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], engine: 'cli' },
+      { key: 'cli:claude-haiku-4-5-20251001', id: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', description: 'No effort setting', efforts: [], engine: 'cli' },
     ],
     projects: async () => [
       { folder: 'D:\\Work\\api', chats: [
@@ -40,7 +40,7 @@
       { folder: 'D:\\GitHub\\Tally', chats: [{ id: 'c4', title: 'Release notes', updatedAt: now - 50 * H, source: 'claude-code' }] },
     ],
     create: async ({ folder, model }) => { const id = 'n' + Date.now(); chats[id] = { chat: { id, title: 'New chat', folder, model }, messages: [], context: { tokens: 0, budget: 200000 } }; return chats[id].chat; },
-    open: async (id) => chats[id] || { chat: { id, title: 'Chat', folder: 'D:\\Work', model: 'sonnet' }, messages: [], context: { tokens: 0, budget: 200000 } },
+    open: async (id) => chats[id] || { chat: { id, title: 'Chat', folder: 'D:\\Work', model: 'claude-sonnet-5-5' }, messages: [], context: { tokens: 0, budget: 200000 } },
     send: async ({ chatId }) => {
       const words = 'Done. I set a safe default for `next` and added a test that logs in without it.'.split(' ');
       words.forEach((w, i) => setTimeout(() => emit({ chatId, type: 'delta', text: (i ? ' ' : '') + w }), 60 * i));
@@ -48,12 +48,13 @@
       setTimeout(() => emit({ chatId, type: 'done' }), 60 * words.length + 50);
     },
     stop: async () => {}, compact: async () => {},
-    setModel: async ({ chatId, model }) => { if (chats[chatId]) chats[chatId].chat.model = model; },
+    setModel: async ({ chatId, model }) => { const c = (chats[chatId] || {}).chat; if (c) c.model = model; return c; },
+    setEffort: async ({ chatId, effort }) => { const c = (chats[chatId] || {}).chat; if (c) c.effort = effort; return c; },
     rename: async ({ chatId, title }) => { if (chats[chatId]) chats[chatId].chat.title = title; },
     remove: async () => {},
     branch: async () => ({ id: 'c3' }),
     permission: async () => {},
-    routeSuggest: async () => ({ model: 'sonnet', reason: 'simple edit' }),
+    routeSuggest: async () => ({ model: 'claude-sonnet-5-5', key: 'cli:claude-sonnet-5-5', label: 'Sonnet 5.5', reason: 'simple edit' }),
     onEvent: (fn) => { listener = fn; },
   };
 })();

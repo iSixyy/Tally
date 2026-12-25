@@ -7,7 +7,10 @@ const vm = require('vm');
 
 // chatRender.js is a plain browser script, so it is evaluated instead of required.
 const file = path.join(__dirname, '..', 'src', 'renderer', 'chatRender.js');
-const R = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\nChatRender;');
+const page = {};
+const R = vm.runInNewContext(fs.readFileSync(file, 'utf8') + ';ChatRender;', { window: page });
+
+test('the page can reach the renderer through window', () => { assert.equal(page.ChatRender, R); });
 
 // No markup survives from the input: every real tag in the output is one of ours, with only
 // our attributes. Text from the input can contain "<img onerror=…>" only in escaped form.

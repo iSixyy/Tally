@@ -13,7 +13,7 @@ const spawnFake = (_cmd, args, opts) => spawn(process.execPath, [FAKE, ...args],
 
 function collect(session) {
   const events = [];
-  for (const type of ['session', 'delta', 'tool', 'message', 'usage', 'permission', 'done', 'exit']) session.on(type, (p) => events.push({ type, p }));
+  for (const type of ['session', 'delta', 'tool', 'message', 'usage', 'permission', 'done', 'exit', 'status', 'permission-cancel']) session.on(type, (p) => events.push({ type, p }));
   return events;
 }
 const until = (events, pred, ms = 8000) => new Promise((resolve, reject) => {
@@ -37,15 +37,16 @@ test('streams a reply: session id, text deltas, merged message, usage once, done
   await until(events, (e) => e.type === 'done');
   assert.equal(events.find((e) => e.type === 'session').p.sessionId, '11111111-2222-3333-4444-555555555555');
   assert.equal(events.filter((e) => e.type === 'delta').map((e) => e.p).join(''), 'Echo: hello');
-  assert.equal(events.find((e) => e.type === 'message').p.text, 'Echo: hello');
-  const usage = events.filter((e) => e.type === 'usage');
-  assert.equal(usage.length, 1);
-  assert.deepEqual(usage[0].p, { input: 10, cacheRead: 1000, cacheWrite: 50, output: 5, contextTokens: 1065 });
+  const messages = events.filter((e) => e.type === 'message');
+  assert.ok(messages.length >= 1 && messages.every((e) => e.p.id === messages[0].p.id && e.p.text === 'Echo: hello'), 'thinking alone is never a message');
+  assert.deepEqual(events.filter((e) => e.type === 'status').map((e) => e.p.state), ['requesting', 'thinking']);
+  // The count so far, then the final one.
+  assert.deepEqual(events.filter((e) => e.type === 'usage').pop().p, { input: 10, cacheRead: 1000, cacheWrite: 50, output: 5, contextTokens: 1065 });
   assert.equal(events.find((e) => e.type === 'done').p.ok, true);
   assert.equal(s.busy, false);
   const args = JSON.parse(fs.readFileSync(log, 'utf8').trim());
-  for (const a of ['-p', '--input-format', 'stream-json', '--output-format', '--verbose', '--include-partial-messages', '--permission-prompts', 'host', '--model', 'sonnet', '--append-system-prompt-file', '--permission-mode', 'acceptEdits']) assert.ok(args.includes(a), a);
-  assert.ok(!args.includes('--resume'));
+  for (const a of ['-p', '--input-format', 'stream-json', '--output-format', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--model', 'sonnet', '--append-system-prompt-file', '--permission-mode', 'acceptEdits']) assert.ok(args.includes(a), a);
+  assert.ok(!args.includes('--resume') && !args.includes('--effort'));
 });
 
 test('resumes a session and reports tool calls with their results', async (t) => {
@@ -56,8 +57,12 @@ test('resumes a session and reports tool calls with their results', async (t) =>
   await until(events, (e) => e.type === 'done');
   assert.equal(s.sessionId, sid);
   const tools = events.filter((e) => e.type === 'tool').map((e) => e.p);
-  assert.deepEqual(tools[0], { id: 'tu1', name: 'Read', input: { file_path: 'a.js' } });
-  assert.equal(tools[1].output, 'file body');
+  assert.deepEqual([tools[0].id, tools[0].name, tools[0].input], ['tu1', 'Read', { file_path: 'a.js' }]);
+  assert.equal(tools[0].output, 'file body');
+  const withTool = events.find((e) => e.type === 'message' && e.p.tools.length);
+  assert.ok(withTool && events.indexOf(withTool) < events.findIndex((e) => e.type === 'tool'), 'the message comes with its tool call');
+  assert.ok(!events.some((e) => e.type === 'message' && e.p.text.includes('SUBAGENT')));
+  assert.ok(!events.some((e) => e.type === 'usage' && e.p.contextTokens > 99999));
   const args = JSON.parse(fs.readFileSync(log, 'utf8').trim());
   assert.equal(args[args.indexOf('--resume') + 1], sid);
 });
@@ -75,11 +80,50 @@ test('permission requests go to the host and the answer reaches the CLI', async 
   }
 });
 
-test('interrupt and model changes are control requests answered by the CLI', async (t) => {
-  const { s } = start();
+test('model and effort changes report what the CLI really applied, and its refusals', async (t) => {
+  const { s, log } = start({ opts: { effort: 'low' } });
   t.after(() => s.close());
-  assert.equal((await s.interrupt()).response.handled, 'interrupt');
-  assert.equal((await s.setModel('opus')).response.handled, 'set_model');
+  assert.deepEqual(await s.applied(), { model: 'claude-sonnet-5-5', effort: 'low' });
+  await s.setModel('opus');
+  await s.setEffort('max');
+  assert.deepEqual(await s.applied(), { model: 'claude-opus-5-5', effort: 'max' });
+  await s.setEffort(null);
+  assert.equal((await s.applied()).effort, 'medium');
+  await assert.rejects(s.setModel('claude-nope-9'), /not found/);
+  const args = JSON.parse(fs.readFileSync(log, 'utf8').trim());
+  assert.equal(args[args.indexOf('--effort') + 1], 'low');
+});
+
+test('stopping ends the turn without an error and withdraws open permission requests', async (t) => {
+  for (const text of ['SLOW', 'NEEDPERM']) {
+    const { s, events } = start();
+    t.after(() => s.close());
+    s.send(text);
+    if (text === 'NEEDPERM') await until(events, (e) => e.type === 'permission');
+    await s.interrupt();
+    const done = await until(events, (e) => e.type === 'done');
+    assert.deepEqual([done.p.ok, done.p.stopped, done.p.error], [true, true, null]);
+    if (text === 'NEEDPERM') assert.ok(events.some((e) => e.type === 'permission-cancel' && e.p.requestId === 'perm1'));
+  }
+});
+
+test('a process that ends in the middle of an answer always says so', async () => {
+  for (const [text, re] of [['CRASH', /it broke/], ['QUIT', /closed before it finished/]]) {
+    const { s, events } = start();
+    s.send(text);
+    const exit = await until(events, (e) => e.type === 'exit');
+    assert.match(exit.p.message, re);
+    assert.equal(s.busy, false);
+  }
+});
+
+test('a failed request is one error, not also a message', async (t) => {
+  const { s, events } = start();
+  t.after(() => s.close());
+  s.send('NOLOGIN');
+  const done = await until(events, (e) => e.type === 'done');
+  assert.deepEqual([done.p.ok, done.p.error], [false, 'Not logged in']);
+  assert.ok(!events.some((e) => e.type === 'message'));
 });
 
 test('a closed session reports its exit and refuses new messages', async () => {

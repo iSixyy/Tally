@@ -110,3 +110,17 @@ test('draft token estimate and typed titles', () => {
   assert.equal(ChatUI.cleanTitle(null), null);
   assert.equal(ChatUI.cleanTitle('x'.repeat(200)).length, 120);
 });
+
+test('a message that grows stays one message and takes in its tool rows', () => {
+  const msgs = [{ id: 'u', role: 'user', text: 'hi', tools: [] }];
+  const text = { id: 'm1', role: 'assistant', text: 'Reading', tools: [] };
+  assert.deepEqual(plain(ChatUI.upsertMessage(msgs, text)), { index: 1, added: true, removed: false });
+  const grown = { ...text, tools: [{ id: 't1', name: 'Read', output: null }] };
+  assert.deepEqual(plain(ChatUI.upsertMessage(msgs, grown)), { index: 1, added: false, removed: false });
+  assert.deepEqual(plain(ChatUI.applyTool(msgs, { id: 't1', name: 'Read', output: 'body', error: true })), { index: 1, added: false });
+  assert.deepEqual([msgs.length, msgs[1].tools[0].output, msgs[1].tools[0].error], [2, 'body', true]);
+  ChatUI.applyTool(msgs, { id: 't2', name: 'Bash', input: {} });
+  assert.equal(msgs.length, 3);
+  const r = ChatUI.upsertMessage(msgs, { id: 'm2', role: 'assistant', text: '', tools: [{ id: 't2', name: 'Bash' }] });
+  assert.deepEqual([r.removed, msgs.length, msgs[2].id], [true, 3, 'm2']);
+});

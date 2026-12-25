@@ -17,7 +17,7 @@ const API_MODELS = {
   sonnet: 'claude-sonnet-5-5',
   haiku: 'claude-haiku-5-5',
 };
-const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5']);
+const FALLBACK_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
 const MAX_TOOL_ROUNDS = 12;
 const TOOL_OUTPUT_MAX = 12000;
 
@@ -66,11 +66,13 @@ function validInput(name, input) {
 }
 
 class ApiChat {
-  // opts: { folder, model, state: { messages, files }, createClient: () => Anthropic, codeSearch, prefix }
+  // opts: { folder, model, effort, maxOutput, state: { messages, files }, createClient: () => Anthropic, codeSearch, prefix }
   constructor(opts) {
     this.opts = opts;
     this.folder = opts.folder;
     this.model = opts.model;
+    this.effort = opts.effort || null;
+    this.maxOutput = opts.maxOutput || null;
     this.messages = (opts.state && Array.isArray(opts.state.messages)) ? opts.state.messages : [];
     this.files = new FileTracker(opts.state && opts.state.files);
     this.prefix = opts.prefix || '';
@@ -138,12 +140,13 @@ class ApiChat {
       const model = apiModel(this.model);
       const params = {
         model,
-        max_tokens: 64000,
+        max_tokens: Math.min(64000, this.maxOutput || 64000),
         system: this.system(),
         tools: TOOLS,
         messages: this.messages,
         cache_control: { type: 'ephemeral' }, // auto-caches the growing conversation
       };
+      if (this.effort) params.output_config = { effort: this.effort };
       if (FALLBACK_MODELS.has(model)) { params.betas = ['server-side-fallback-2026-07-01']; params.fallbacks = 'default'; }
       const stream = client.beta.messages.stream(params);
       this.abort = () => stream.abort();

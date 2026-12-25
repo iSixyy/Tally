@@ -4,7 +4,8 @@
 // and the one-shot `--output-format json` mode. It never calls any service.
 //
 // env: FAKE_LOG (file to append the argv to), FAKE_CONTEXT (cache-read tokens to report),
-//      FAKE_NEW_SESSION (session id for a fresh session)
+//      FAKE_NEW_SESSION (session id for a fresh session), FAKE_NO_MODELS (an old CLI)
+// The shapes and answers copy what Claude Code 2.1.330 really sends.
 
 const fs = require('fs');
 const readline = require('readline');
@@ -30,11 +31,25 @@ const context = Number(process.env.FAKE_CONTEXT || 1000);
 let initSent = false;
 let pendingPerm = null;
 let msgN = 0;
+let initialized = false;
+let slow = false;
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const model = (value, resolvedModel, displayName, levels = LEVELS) => ({ value, resolvedModel, displayName, description: `About ${displayName}`, supportsEffort: levels.length > 0, supportedEffortLevels: levels });
+const MODELS = [
+  model('default', 'claude-opus-5-5', 'Default (recommended)'),
+  model('opus', 'claude-opus-5-5', 'Opus 5.5'),
+  model('sonnet', 'claude-sonnet-5-5', 'Sonnet 5.5'),
+  model('haiku', 'claude-haiku-5-5', 'Haiku 5.5'),
+  model('claude-opus-4-6', 'claude-opus-4-6', 'Opus 4.6', ['low', 'medium', 'high', 'max']),
+  model('claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001', 'Haiku 4.5', []),
+];
+const known = (id) => MODELS.find((m) => m.value === id || m.resolvedModel === id);
+const current = { model: (known(flag('--model') || 'default') || {}).resolvedModel || flag('--model'), effort: flag('--effort') };
 
 function init() {
   if (initSent) return;
   initSent = true;
-  out({ type: 'system', subtype: 'init', session_id: sessionId, model: flag('--model') || 'default' });
+  out({ type: 'system', subtype: 'init', session_id: sessionId, model: current.model });
 }
 
 function finish() {
@@ -43,10 +58,15 @@ function finish() {
 
 function reply(text) {
   const id = `msg_${++msgN}`;
-  const usage = { input_tokens: 10, cache_read_input_tokens: context, cache_creation_input_tokens: 50, output_tokens: 5 };
+  const usage = { input_tokens: 10, cache_read_input_tokens: context, cache_creation_input_tokens: 50, output_tokens: 1 };
+  out({ type: 'system', subtype: 'status', status: 'requesting' });
+  out({ type: 'stream_event', event: { type: 'message_start', message: { id, usage } } });
+  out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } });
+  out({ type: 'assistant', message: { id, model: current.model, role: 'assistant', content: [{ type: 'thinking', thinking: '' }], usage } });
   out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(0, 2) } } });
   out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(2) } } });
-  out({ type: 'assistant', message: { id, model: 'claude-sonnet-5-5', role: 'assistant', content: [{ type: 'text', text }], usage } });
+  out({ type: 'assistant', message: { id, model: current.model, role: 'assistant', content: [{ type: 'text', text }], usage } });
+  out({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5, input_tokens: null } } });
 }
 
 const rl = readline.createInterface({ input: process.stdin });
@@ -55,7 +75,28 @@ rl.on('line', (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'control_request') {
     const sub = m.request && m.request.subtype;
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { handled: sub } } });
+    const ok = (response) => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, ...(response ? { response } : {}) } });
+    if (sub === 'initialize') { initialized = true; ok(process.env.FAKE_NO_MODELS ? {} : { models: MODELS }); return; }
+    if (sub === 'set_model') {
+      const found = known(m.request.model);
+      if (!found) { out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `Model '${m.request.model}' not found` } }); return; }
+      current.model = found.resolvedModel;
+      ok({ model: current.model });
+      return;
+    }
+    if (sub === 'apply_flag_settings') { current.effort = m.request.settings.effortLevel; ok(); return; }
+    if (sub === 'get_settings') { ok({ applied: { model: current.model, effort: known(current.model).supportsEffort ? current.effort || 'medium' : null } }); return; }
+    if (sub === 'interrupt') {
+      ok({ still_queued: [] });
+      if (pendingPerm) { out({ type: 'control_cancel_request', request_id: pendingPerm }); pendingPerm = null; slow = true; }
+      if (slow) {
+        slow = false;
+        out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } });
+        out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId });
+      }
+      return;
+    }
+    ok({ handled: sub });
     return;
   }
   if (m.type === 'control_response' && pendingPerm && m.response && m.response.request_id === pendingPerm) {
@@ -67,6 +108,16 @@ rl.on('line', (line) => {
   if (m.type !== 'user') return;
   init();
   const text = String(m.message && m.message.content);
+  if (text.includes('SLOW')) { slow = true; return; }
+  if (text.includes('CRASH')) { process.stderr.write('it broke\n'); process.exit(1); }
+  if (text.includes('QUIT')) process.exit(0);
+  if (text.includes('NOLOGIN')) {
+    out({ type: 'assistant', message: { id: 'syn', model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Not logged in' }] } });
+    out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in', session_id: sessionId });
+    return;
+  }
+  // Without the stdio prompt tool and an initialize request, Claude Code denies by itself.
+  if (text.includes('NEEDPERM') && !(initialized && flag('--permission-prompt-tool') === 'stdio')) { reply('PERM:never asked'); finish(); return; }
   if (text.includes('NEEDPERM')) {
     pendingPerm = 'perm1';
     out({ type: 'control_request', request_id: 'perm1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } });
@@ -76,6 +127,8 @@ rl.on('line', (line) => {
     const id = `msg_${++msgN}`;
     out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'a.js' } }], usage: { input_tokens: 5, cache_read_input_tokens: context, cache_creation_input_tokens: 0, output_tokens: 3 } } });
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'file body' }] } });
+    // A subagent's own message must not reach the chat.
+    out({ type: 'assistant', parent_tool_use_id: 'tu1', message: { id: 'sub1', role: 'assistant', content: [{ type: 'text', text: 'SUBAGENT' }], usage: { input_tokens: 999999 } } });
   }
   reply(`Echo: ${text}`);
   finish();

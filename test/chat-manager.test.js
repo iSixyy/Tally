@@ -44,7 +44,7 @@ function setup(t, { sessions = [] } = {}) {
     let body = '';
     for (let i = 0; i < n; i++) {
       body += rec({ type: 'user', uuid: `u${i}`, message: { role: 'user', content: `question ${i}` } });
-      body += rec({ type: 'assistant', message: { id: `m${i}`, content: [{ type: 'text', text: `answer ${i}` }], usage: { input_tokens: 1, cache_read_input_tokens: 10, output_tokens: 1 } } });
+      body += rec({ type: 'assistant', message: { id: `m${i}`, model: 'claude-haiku-5-5', content: [{ type: 'text', text: `answer ${i}` }], usage: { input_tokens: 1, cache_read_input_tokens: 10, output_tokens: 1 } } });
     }
     write(path.join(cfg, 'projects', 'p', `${id}.jsonl`), body);
   };
@@ -60,21 +60,23 @@ function setup(t, { sessions = [] } = {}) {
 test('lists accounts, models and folders with Tally chats and Claude Code chats', async (t) => {
   const { m, folder } = setup(t, { sessions: [{ id: SID, title: 'Old chat', lastUsed: 5 }] });
   assert.deepEqual(m.accounts(), [{ id: 'a1', label: 'Work', plan: 'Pro', color: '#fff', status: 'ok' }]);
-  assert.deepEqual(m.models('a1').map((x) => x.id), ['opus', 'sonnet', 'haiku']);
-  const c = m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  const models = await m.models('a1');
+  assert.deepEqual(models.map((x) => x.label), ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 4.6', 'Haiku 4.5']);
+  assert.deepEqual(models.filter((x) => x.isDefault).map((x) => x.id), ['claude-opus-5-5']);
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
   const projects = await m.projects('a1');
   assert.equal(projects.length, 1);
   assert.equal(projects[0].name, 'project');
   assert.deepEqual(projects[0].chats.map((x) => x.source), ['tally', 'claude-code']);
   assert.equal(projects[0].chats[1].id, `cc:${SID}`);
-  assert.throws(() => m.create({ accountId: 'a1', folder, engine: 'api' }), /API key/);
-  assert.throws(() => m.create({ accountId: 'nope', folder }), /Account not found/);
+  await assert.rejects(m.create({ accountId: 'a1', folder, engine: 'api' }), /API key/);
+  await assert.rejects(m.create({ accountId: 'nope', folder }), /Account not found/);
   assert.equal(c.title, 'New chat');
 });
 
 test('sending runs Claude Code headless and records the session, usage and title', async (t) => {
   const { m, events, folder, args, until } = setup(t);
-  const c = m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', effort: 'high', engine: 'cli' });
   const r = await m.send({ chatId: c.id, text: 'hello there' });
   assert.equal(r.chatId, c.id);
   await until((e) => e.type === 'done');
@@ -87,9 +89,11 @@ test('sending runs Claude Code headless and records the session, usage and title
   assert.deepEqual(saved.sessions, ['11111111-2222-3333-4444-555555555555']);
   assert.equal(saved.title, 'hello there');
   assert.equal(saved.contextTokens, 1065);
-  const a = args()[0];
-  assert.equal(a[a.indexOf('--model') + 1], 'opus');
-  assert.equal(a[a.indexOf('--permission-prompts') + 1], 'host');
+  const a = args().find((x) => x.includes('--model'));
+  assert.equal(a[a.indexOf('--model') + 1], 'claude-opus-5-5', 'the exact model, not an alias');
+  assert.equal(a[a.indexOf('--effort') + 1], 'high');
+  const applied = await until((e) => e.type === 'model');
+  assert.deepEqual(applied.applied, { model: 'claude-opus-5-5', effort: 'high' });
 });
 
 test('writing in a Claude Code chat adopts it and resumes that session', async (t) => {
@@ -106,8 +110,9 @@ test('writing in a Claude Code chat adopts it and resumes that session', async (
   assert.ok(adopted >= 0, 'an adopted event is sent');
   assert.deepEqual([events[adopted].chatId, events[adopted].newChatId], [`cc:${SID}`, r.chatId]);
   assert.ok(events.slice(0, adopted).every((e) => e.chatId !== r.chatId), 'nothing about the new id comes before it');
-  const a = args()[0];
+  const a = args().find((x) => x.includes('--resume'));
   assert.equal(a[a.indexOf('--resume') + 1], SID);
+  assert.equal(m.chats.get(r.chatId).model, 'claude-haiku-5-5', 'it keeps the model it was using');
   assert.equal(m.chats.bySession(SID).id, r.chatId);
   assert.equal((await m.open(`cc:${SID}`)).chat.id, r.chatId, 'the old id now opens the Tally chat');
 });
@@ -164,19 +169,71 @@ test('a branch starts a side chat with only a short summary and the picked messa
 
 test('permission answers, model, rename and remove', async (t) => {
   const { m, events, folder, until } = setup(t);
-  const c = m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
   await m.send({ chatId: c.id, text: 'NEEDPERM' });
   const p = await until((e) => e.type === 'permission');
+  const back = await m.open(c.id);
+  assert.deepEqual([back.busy, back.pending.map((x) => x.requestId)], [true, ['perm1']], 'coming back to the chat still shows the request');
   assert.equal(m.permission({ chatId: c.id, requestId: 'nope', allow: true }), false);
   assert.equal(m.permission({ chatId: c.id, requestId: p.requestId, allow: true }), true);
   await until((e) => e.type === 'message' && e.message.text === 'PERM:allow');
-  assert.equal((await m.setModel({ chatId: c.id, model: 'haiku' })).model, 'haiku');
-  await assert.rejects(m.setModel({ chatId: c.id, model: 'x; rm' }), /Unknown model/);
-  assert.equal(m.rename({ chatId: c.id, title: '  New   name ' }).title, 'New name');
+  assert.equal((await m.setModel({ chatId: c.id, model: 'haiku' })).model, 'claude-haiku-5-5');
+  await assert.rejects(m.setModel({ chatId: c.id, model: 'x; rm' }), /not available/);
+  assert.equal((await m.rename({ chatId: c.id, title: '  New   name ' })).title, 'New name');
   assert.equal(m.stop(c.id), true);
   assert.equal(m.remove(c.id), true);
   assert.equal(m.chats.get(c.id), null);
   assert.ok(events.length > 0);
-  const s = await m.routeSuggest({ text: 'rename a variable' });
-  assert.ok(['haiku', 'sonnet', 'opus'].includes(s.model));
+  const s = await m.routeSuggest({ text: 'rename a variable', accountId: 'a1' });
+  assert.deepEqual([s.model, s.label], ['claude-haiku-5-5', 'Haiku 5.5'], 'suggestions are models the account has');
+});
+
+test('effort follows what each model supports', async (t) => {
+  const { m, events, folder, until } = setup(t);
+  await assert.rejects(m.create({ accountId: 'a1', folder, model: 'claude-opus-4-6', effort: 'xhigh' }), /low, medium, high, max/);
+  await assert.rejects(m.create({ accountId: 'a1', folder, model: 'claude-haiku-4-5-20251001', effort: 'low' }), /no effort setting/);
+  await assert.rejects(m.create({ accountId: 'a1', folder, model: 'claude-sonnet-9' }), /Sonnet 9 is not available/);
+  const c = await m.create({ accountId: 'a1', folder, model: 'claude-sonnet-5-5', effort: 'xhigh' });
+  await m.send({ chatId: c.id, text: 'hi' });
+  await until((e) => e.type === 'done');
+  await m.setEffort({ chatId: c.id, effort: 'max' });
+  assert.deepEqual(events.filter((e) => e.type === 'model').pop().applied, { model: 'claude-sonnet-5-5', effort: 'max' });
+  await assert.rejects(m.setEffort({ chatId: c.id, effort: 'ultra' }), /supports these effort levels/);
+  const moved = await m.setModel({ chatId: c.id, model: 'claude-haiku-4-5-20251001' });
+  assert.deepEqual([moved.model, moved.effort], ['claude-haiku-4-5-20251001', null]);
+  assert.deepEqual(events.filter((e) => e.type === 'model').pop().applied, { model: 'claude-haiku-4-5-20251001', effort: null });
+});
+
+test('an existing Claude Code chat can change model, effort and title before writing in it', async (t) => {
+  const { m, events, transcript } = setup(t, { sessions: [{ id: SID, title: 'Old chat', lastUsed: 5 }] });
+  transcript(SID);
+  assert.equal((await m.open(`cc:${SID}`)).chat.model, 'claude-haiku-5-5');
+  const c = await m.setModel({ chatId: `cc:${SID}`, model: 'claude-opus-5-5' });
+  assert.equal(c.model, 'claude-opus-5-5');
+  assert.ok(events.some((e) => e.type === 'adopted' && e.newChatId === c.id));
+  assert.equal((await m.setEffort({ chatId: `cc:${SID}`, effort: 'low' })).effort, 'low');
+  assert.equal((await m.rename({ chatId: `cc:${SID}`, title: 'Mine' })).id, c.id);
+});
+
+test('without a model list there is a clear error, never a made-up list', async (t) => {
+  process.env.FAKE_NO_MODELS = '1';
+  t.after(() => { delete process.env.FAKE_NO_MODELS; });
+  const { m } = setup(t);
+  await assert.rejects(m.models('a1'), /did not list its models/);
+  delete process.env.FAKE_NO_MODELS;
+  assert.equal((await m.models('a1')).length, 5, 'a failed list is asked for again');
+});
+
+test('a turn that fails is reported once, and stopping is not an error', async (t) => {
+  const { m, events, folder, until } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder });
+  await m.send({ chatId: c.id, text: 'CRASH' });
+  await until((e) => e.type === 'error');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(events.filter((e) => e.type === 'error').map((e) => e.message), ['it broke']);
+  await m.send({ chatId: c.id, text: 'SLOW' });
+  m.stop(c.id);
+  const done = await until((e) => e.type === 'done');
+  assert.equal(done.stopped, true);
+  assert.equal(events.filter((e) => e.type === 'error').length, 1);
 });
