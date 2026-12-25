@@ -2,6 +2,11 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.7.1] - 2026-12-26
+
+### Fixed
+- Chats that are open in a Claude Code window can be used from Chat. Instead of asking you to close them, Tally continues in the background in a copy with the whole history, and the other window is not affected.
+
 ## [1.7.0] - 2026-12-26
 
 Chat works with real models and real events: pick the exact model and effort, and answer permission requests from the chat.

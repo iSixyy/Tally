@@ -17,7 +17,7 @@ const RESULT_TEXT = {
 };
 
 class ClaudeCodeSession extends EventEmitter {
-  // opts: { claudePath, cwd, env, model, effort, resumeId, appendPromptFile, permissionMode,
+  // opts: { claudePath, cwd, env, model, effort, resumeId, fork, appendPromptFile, permissionMode,
   //         probe (only ask what Claude Code offers, never chat), spawnImpl }
   constructor(opts) {
     super();
@@ -46,6 +46,8 @@ class ClaudeCodeSession extends EventEmitter {
     if (o.model) a.push('--model', o.model);
     if (o.effort) a.push('--effort', o.effort);
     if (o.resumeId) a.push('--resume', o.resumeId);
+    // Continue in a copy with the same history; the original session is left alone.
+    if (o.resumeId && o.fork) a.push('--fork-session');
     if (o.appendPromptFile) a.push('--append-system-prompt-file', o.appendPromptFile);
     if (o.permissionMode && o.permissionMode !== 'default' && PERMISSION_MODES.includes(o.permissionMode)) a.push('--permission-mode', o.permissionMode);
     return a;

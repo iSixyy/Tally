@@ -261,7 +261,6 @@ class ChatManager {
     if (linked) return linked;
     const s = await this.findSession(sid);
     if (!s) throw new Error('That chat no longer exists.');
-    if (s.open) throw new Error('That chat is open in Claude Code right now. Close it there first.');
     const accountId = (s.ownerId && this.deps.store.find(s.ownerId)) ? s.ownerId : s.accountIds.find((id) => this.deps.store.find(id));
     if (!accountId) throw new Error('No account in Tally shares this chat.');
     // Keep the model the chat was using if the account still has it, else Claude Code's default.
@@ -299,11 +298,10 @@ class ChatManager {
     let resumeId = chat.pendingFresh ? null : (chat.sessions || [])[chat.sessions.length - 1] || null;
     // A session stopped before it saved anything cannot be resumed.
     if (resumeId && !this.deps.findTranscript([this.deps.realProjects(acc)].filter(Boolean), resumeId)) resumeId = null;
-    if (resumeId) {
-      // Two windows writing to the same chat would corrupt it.
-      const open = await this.findSession(resumeId);
-      if (open && open.open) throw new Error('This chat is open in Claude Code right now. Close it there first.');
-    }
+    // Two processes writing to one session would corrupt it, so a chat that is open in a
+    // terminal continues here in a copy with the whole history.
+    const other = resumeId ? await this.findSession(resumeId) : null;
+    const fork = !!(other && other.open);
     const session = new ClaudeCodeSession({
       claudePath: await this.claudePath(),
       cwd: longPath(chat.folder),
@@ -311,6 +309,7 @@ class ChatManager {
       model: chat.model,
       effort: chat.effort,
       resumeId,
+      fork,
       appendPromptFile: await this.promptFile(chat),
       permissionMode: settings.permissionMode,
       spawnImpl: this.deps.spawnImpl,
@@ -320,8 +319,11 @@ class ChatManager {
     session.on('session', ({ sessionId }) => {
       const c = this.chats.get(chat.id);
       if (c && !(c.sessions || []).includes(sessionId)) {
-        const compactions = (c.compactions || []).map((x) => (x.toSession === null ? { ...x, toSession: sessionId } : x));
-        this.chats.update(chat.id, { sessions: [...(c.sessions || []), sessionId], compactions });
+        // A copy holds the history of the session it came from, so it takes its place.
+        const from = fork ? resumeId : null;
+        const compactions = (c.compactions || []).map((x) => (x.toSession === from ? { ...x, toSession: sessionId } : x));
+        this.chats.update(chat.id, { sessions: [...(c.sessions || []).filter((id) => id !== from), sessionId], compactions });
+        if (fork) this.emit(chat.id, 'notice', { text: 'This chat is also open in Claude Code, so it continues here in its own copy. The other window is not affected.' });
         if (c.pendingFresh) { delete c.pendingFresh; this.chats.save(); }
       }
       this.reportApplied(chat.id, entry);
