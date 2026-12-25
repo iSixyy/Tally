@@ -16,6 +16,48 @@ const Hub = (() => {
     claudeapi: 'A regular Anthropic API key (sk-ant-api…) from the Claude Console. It is used only when you ask for a weekly summary with the Anthropic API, and that use is billed to your API account.',
   };
 
+  // ---------- setup guides ----------
+  let guidesCache = null;
+  const inlineCode = (t) => E(t).replace(/`([^`]+)`/g, '<span class="path">$1</span>');
+
+  async function guideModal(id) {
+    try { guidesCache = guidesCache || await tally.hub.guides(); } catch { guidesCache = {}; }
+    const g = guidesCache[id];
+    if (!g) { toast('No guide for this one yet.'); return; }
+    const m = $('#modal');
+    const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; m.ondblclick = null; };
+    const steps = g.steps.map((s, i) => `<li class="guide-step"><div>${inlineCode(s.text)}</div>
+      ${s.cmd ? `<div class="guide-cmd"><code>${E(s.cmd)}</code>
+        <button class="btn hub-dash" data-gact="copy" data-i="${i}">Copy</button>
+        ${s.run ? `<button class="btn hub-dash" data-gact="run" data-i="${i}" title="Opens a terminal and runs this command">${ICONS.terminal}Run</button>` : ''}</div>` : ''}</li>`).join('');
+    m.ondblclick = null;
+    m.innerHTML = `<div class="modal guide">
+      <h2>${E(g.title)}</h2><p>${E(g.intro || '')}</p>
+      <ol class="guide-steps">${steps}</ol>
+      ${(g.notes || []).map((n) => `<div class="hint" style="margin:10px 0 0">${inlineCode(n)}</div>`).join('')}
+      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${(g.links || []).map((l) => `<button class="btn" data-gact="link" data-url="${E(l.url)}">${E(l.label)}</button>`).join('')}</div>
+        <button class="btn primary" data-act="mclose">Done</button></div></div>`;
+    m.hidden = false;
+    m.onclick = async (e) => {
+      if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(); return; }
+      const b = e.target.closest('[data-gact]');
+      if (!b) return;
+      if (b.dataset.gact === 'link') { if (!await tally.hub.open(b.dataset.url)) toast('That link is not allowed.'); return; }
+      const step = g.steps[Number(b.dataset.i)];
+      if (b.dataset.gact === 'copy') {
+        try { await navigator.clipboard.writeText(step.cmd); toast('Command copied'); } catch { toast('Could not copy; select it and press Ctrl+C.'); }
+        return;
+      }
+      if (b.dataset.gact === 'run') {
+        const res = await tally.hub.runGuideStep(id, Number(b.dataset.i));
+        toast(res.ok ? 'Running in a new terminal…' : res.error, res.ok ? 2600 : 5000);
+      }
+    };
+  }
+
+  const guideButton = (id, primary) => `<button class="btn ${primary ? 'primary' : 'hub-dash'}" data-act="hubguide" data-id="${id}">${primary ? 'How to set up' : 'Guide'}</button>`;
+
   // ---------- coding tools ----------
   async function loadTools() {
     if (st.loading) return;
@@ -41,8 +83,9 @@ const Hub = (() => {
     const status = t.installed ? (t.lastActivity ? `Last active <span data-ago="${t.lastActivity}"></span>` : 'Installed') : 'Not found on this computer';
     const head = `<div class="card-head"><div class="avatar" style="background:${color}">${E(t.name.charAt(0))}</div>
       <div class="card-title"><div class="name">${E(t.name)}</div><div class="email">${status}</div></div>
-      <button class="btn hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">Dashboard</button></div>`;
-    if (!t.installed) return `<div class="card hub-tool off" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
+      ${t.installed ? guideButton(t.id, false) : ''}<button class="btn hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">Dashboard</button></div>`;
+    if (!t.installed) return `<div class="card hub-tool off" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div>
+      <div class="hub-actions">${guideButton(t.id, true)}</div></div>`;
     if (t.kind === 'presence') return `<div class="card hub-tool" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
     const top = Object.entries(t.models || {}).sort((a, b) => b[1].total - a[1].total).slice(0, 3);
     const days = t.days || [];
@@ -92,7 +135,7 @@ const Hub = (() => {
       <button class="btn hub-dash" data-act="hubopen" data-url="${E(p.dashboard)}">Dashboard</button></div>`;
     if (!p.connected) {
       return `<div class="card hub-tool off">${head}<div class="hint" style="margin:14px 0 0">${E(KEY_HELP[p.id])}</div>
-        <div class="hub-actions"><button class="btn primary" data-act="hubkey" data-id="${p.id}">Connect</button></div></div>`;
+        <div class="hub-actions"><button class="btn primary" data-act="hubkey" data-id="${p.id}">Connect</button><button class="btn" data-act="hubguide" data-id="${p.id}">How to get a key</button></div></div>`;
     }
     const until = p.dataUntil ? new Date(p.dataUntil).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
     const body = p.error
@@ -104,7 +147,7 @@ const Hub = (() => {
         ${until ? `<div class="hub-kv"><span>Complete data until</span><b>${E(until)}</b></div>` : ''}
         <div class="hint" style="margin:10px 0 0">${E(p.note || '')}</div>`;
     return `<div class="card hub-tool">${head}${body}
-      <div class="hub-actions"><button class="btn" data-act="hubkey" data-id="${p.id}">Change key</button><button class="btn danger" data-act="hubkeydel" data-id="${p.id}">Disconnect</button></div></div>`;
+      <div class="hub-actions"><button class="btn" data-act="hubkey" data-id="${p.id}">Change key</button>${guideButton(p.id, false)}<button class="btn danger" data-act="hubkeydel" data-id="${p.id}">Disconnect</button></div></div>`;
   }
 
   function drawSpend() {
@@ -164,9 +207,9 @@ const Hub = (() => {
     }).join('');
     const body = o.running
       ? (rows || '<div class="hint" style="margin:14px 0 0">No models installed yet. Run <span class="path">ollama pull llama3.2</span>.</div>')
-      : '<div class="hint" style="margin:14px 0 0">Install Ollama from ollama.com and start it to use local models for smart search and summaries. Nothing leaves your computer.</div>';
+      : '<div class="hint" style="margin:14px 0 0">Install Ollama and start it to use local models for smart search and summaries. Nothing leaves your computer. Press "How to set up" for the steps.</div>';
     setHTML(el, `<div class="panel">${head}<div style="margin-top:12px">${body}</div>
-      <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button></div></div>`);
+      <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button>${guideButton('ollama', !o.running)}</div></div>`);
   }
 
   // ---------- weekly summary ----------
@@ -369,6 +412,7 @@ const Hub = (() => {
       loadOllama();
       return true;
     }
+    if (act === 'hubguide') { guideModal(el.dataset.id); return true; }
     if (act === 'hubkey') { keyModal(el.dataset.id); return true; }
     if (act === 'hubkeydel') {
       if (confirm('Disconnect this provider? The saved key is deleted.')) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }

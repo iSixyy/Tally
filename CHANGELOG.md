@@ -2,6 +2,11 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Setup guides on the AI Hub: every tool and provider has a "How to set up" or "How to get a key" button with step-by-step instructions to install and sign in (Codex CLI, Gemini CLI, Cursor, Windsurf, Ollama) or to create the right API key (Anthropic, OpenAI, OpenRouter). Commands can be copied, and the install and sign-in ones can be run in a new terminal with one click.
+
 ## [1.4.0] - 2026-12-25
 
 The v1.2, v1.3 and v1.4 milestones, released together.
