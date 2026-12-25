@@ -56,15 +56,23 @@ const Hub = (() => {
     };
   }
 
+  const downloadButton = (id) => {
+    const d = guidesCache && guidesCache[id] && guidesCache[id].download;
+    return d ? `<button class="btn primary" data-act="hubdownload" data-id="${id}" title="${E(d.hint || '')}">${ICONS.import}Download</button>` : '';
+  };
   const guideButton = (id, primary) => `<button class="btn ${primary ? 'primary' : 'hub-dash'}" data-act="hubguide" data-id="${id}">${primary ? 'How to set up' : 'Guide'}</button>`;
 
   // ---------- coding tools ----------
   async function loadTools() {
     if (st.loading) return;
     st.loading = true;
-    try { st.tools = await tally.hub.tools(); } catch { st.tools = st.tools || []; }
+    try {
+      const [tools, g] = await Promise.all([tally.hub.tools(), guidesCache ? guidesCache : tally.hub.guides()]);
+      st.tools = tools;
+      guidesCache = g;
+    } catch { st.tools = st.tools || []; }
     st.loading = false;
-    if (state.view === 'tools') drawTools();
+    if (state.view === 'tools') { drawTools(); drawOllama(); }
   }
 
   function limitLine(l) {
@@ -85,7 +93,7 @@ const Hub = (() => {
       <div class="card-title"><div class="name">${E(t.name)}</div><div class="email">${status}</div></div>
       ${t.installed ? guideButton(t.id, false) : ''}<button class="btn hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">Dashboard</button></div>`;
     if (!t.installed) return `<div class="card hub-tool off" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div>
-      <div class="hub-actions">${guideButton(t.id, true)}</div></div>`;
+      <div class="hub-actions">${downloadButton(t.id)}${guideButton(t.id, !downloadButton(t.id))}</div></div>`;
     if (t.kind === 'presence') return `<div class="card hub-tool" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
     const top = Object.entries(t.models || {}).sort((a, b) => b[1].total - a[1].total).slice(0, 3);
     const days = t.days || [];
@@ -209,7 +217,7 @@ const Hub = (() => {
       ? (rows || '<div class="hint" style="margin:14px 0 0">No models installed yet. Run <span class="path">ollama pull llama3.2</span>.</div>')
       : '<div class="hint" style="margin:14px 0 0">Install Ollama and start it to use local models for smart search and summaries. Nothing leaves your computer. Press "How to set up" for the steps.</div>';
     setHTML(el, `<div class="panel">${head}<div style="margin-top:12px">${body}</div>
-      <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button>${guideButton('ollama', !o.running)}</div></div>`);
+      <div class="hub-actions"><input class="input" id="hubOllamaUrl" style="max-width:280px" value="${E(url)}" spellcheck="false"/><button class="btn" data-act="hubollamaurl">Save address</button><button class="btn" data-act="hubollama">${ICONS.refresh}Check again</button>${o.running ? guideButton('ollama', false) : downloadButton('ollama') + guideButton('ollama', !downloadButton('ollama'))}</div></div>`);
   }
 
   // ---------- weekly summary ----------
@@ -413,6 +421,12 @@ const Hub = (() => {
       return true;
     }
     if (act === 'hubguide') { guideModal(el.dataset.id); return true; }
+    if (act === 'hubdownload') {
+      const r = await tally.hub.download(el.dataset.id);
+      if (!r.ok) toast(r.error, 5000);
+      else toast(r.type === 'url' ? 'Opening the download page…' : 'Installing in a new terminal…');
+      return true;
+    }
     if (act === 'hubkey') { keyModal(el.dataset.id); return true; }
     if (act === 'hubkeydel') {
       if (confirm('Disconnect this provider? The saved key is deleted.')) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }
