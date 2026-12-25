@@ -4,9 +4,14 @@
 [![Release](https://img.shields.io/github/v/release/iSixyy/tally)](https://github.com/iSixyy/tally/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A desktop app for Windows that monitors several Claude Code subscription accounts side by side. It shows each account's plan, live session and weekly usage, and local token activity. It can also give all your accounts one shared chat history.
+A Windows desktop app for people who use Claude Code every day. It does two things:
 
-> **Unofficial.** Tally is a community project and is not affiliated with or endorsed by Anthropic. It reads the same usage data Claude Code shows in `/usage`. It does not change, raise or get around any limit. Use it within [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms).
+- **Watches your accounts.** Plan, live session and weekly limits, and token activity for every Claude Code subscription account you have, side by side.
+- **Runs lean chats.** Talk to Claude inside Tally with the exact model and effort you choose, on your own Claude Code, while Tally keeps each message from re-reading more context than it needs.
+
+> **Unofficial.** Tally is a community project and is not affiliated with or endorsed by Anthropic. It shows the same usage data as `/usage` in Claude Code. It does not change, raise or get around any limit, and it never switches accounts on its own. Use it within [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms).
+
+**Contents:** [Install](#install) · [Chat](#chat) · [Accounts and limits](#accounts-and-limits) · [Working with Claude Code](#working-with-claude-code) · [Token saving](#token-saving) · [AI Hub](#ai-hub) · [How accounts work](#how-accounts-work) · [Shared chat history](#shared-chat-history) · [Privacy](#privacy-and-tokens) · [Development](#development) · [What it cost to build](#how-much-did-it-cost-to-build-tally)
 
 ## Install
 
@@ -15,49 +20,79 @@ Download the latest build from **[Releases](https://github.com/iSixyy/tally/rele
 | File | Best for |
 |---|---|
 | `Tally-Setup-x.y.z.exe` | Installing it like any app: smaller download, Start Menu shortcut, uninstaller. |
-| `Tally.exe` | No install: keep the file wherever you like and open it. It is bigger (not compressed), so it opens in about a second. To update, quit Tally from the tray icon and replace the file. |
+| `Tally.exe` | No install: keep the file wherever you like and open it. It is bigger because it is not compressed. |
 
-Both are the same app. Accounts, settings and chats are stored outside the program, so you can switch between them at any time and keep everything.
+Both are the same app. Accounts, settings and chats are stored outside the program, so you can switch between them at any time and keep everything. Tally checks GitHub for new releases and offers them in a banner; every download is checked against `SHA256SUMS.txt` before it runs.
 
-Requirements: Windows 10 or 11, and [Claude Code](https://docs.claude.com/en/docs/claude-code) signed in with a Claude subscription.
+You need Windows 10 or 11, and [Claude Code](https://docs.claude.com/en/docs/claude-code) signed in with a Claude subscription. If several copies of Claude Code are installed, the Chat page uses the newest one.
 
-The builds are not code-signed yet, so SmartScreen may warn on first launch. Choose **More info → Run anyway**. Each release includes `SHA256SUMS.txt` to verify the download.
+The builds are not code-signed yet, so SmartScreen may warn on first launch. Choose **More info → Run anyway**.
 
-## What it does
+## Chat
 
-- **Detects each account's plan** (Pro, Max 5x, Max 20x, Team, Enterprise) from the account profile.
-- **Shows live limits:** the current 5-hour session and the weekly limit, plus any per-model weekly limits, with reset countdowns. These come from the same endpoint Claude Code's `/usage` uses.
-- **Shows real-time local activity:** it watches each account's transcripts (`<config>/projects/**/*.jsonl`). When you work in Claude Code, the token counts update within a second. Limits are checked at most every 5 minutes, because Anthropic refuses more frequent checks.
-- **Tray icon and alerts:** the tray icon ring shows your highest usage. Desktop notifications fire at your threshold, at 95% and at 100%.
-- **Interactive charts:** hover any bar, ring, sparkline or limit bar to see exact values, the token breakdown and reset times.
-- **Opens Claude Code in the folder you choose:** "Open Claude Code" asks which folder to work in. It lists the folders this account has already used, with their chat count and last use, and you can also browse for one. Claude Code saves chats per folder, so the same folder keeps its history. You can start a **New chat**, **Continue last** (`claude --continue`) or **Pick a chat** (`claude --resume`).
-- **Works inside Claude Code:** add the Tally MCP server so Claude can check your limits, saved chats and activity, and turn on a status line that shows each terminal's account and usage.
-- **Sync configuration between accounts:** copy settings, MCP servers, agents, commands and skills from one account to others, with a preview, backups and undo.
-- **Library:** save and reuse prompts and CLAUDE.md templates across projects.
-- **Hand off a chat:** turn any saved chat into a clean Markdown summary to continue it in Cursor, Codex or another assistant.
-- **Lists your saved chats:** the Sessions page shows them with their name, folder, size and last use, and which ones are open now and in which account. **Continue** opens the chat in its folder with the account you choose (`claude --resume`). With shared history, any account can continue any chat. A chat belongs to the account that started it: with another one, Claude Code continues in a copy, which Tally lists under the original. If you remove the account of the original, the copy takes its place and the original stays one click away. You can also copy the command and folder of a chat, or export the list to a `.txt`.
+Pick an account and a folder, and write. Chats are grouped by project folder, and the chats you already have in Claude Code are listed too: write in one to continue it.
 
-## Pace, cost and alerts
+### Model and effort
 
-- **Pace forecast:** cards and the account page show when a limit would reach your alert level at the current pace. With *Pace warnings* on, you get a notification before it happens (45 minutes ahead for the session, a day ahead for the week).
-- **API-equivalent cost:** what the local tokens of each account would cost on the Anthropic API (prices in `src/core/pricing.js`, with their date). Subscriptions are not billed per token.
-- **Limits history:** each limit check is saved for 60 days in `%APPDATA%Tallylimits-history.json` and charted on the account page.
-- **Model switch:** per account and off by default. Past the threshold you choose, new sessions of that account use Sonnet until the weekly reset. Tally edits only the `model` key of that account's `settings.json`, keeps a `settings.json.tally-backup`, and puts the previous value back after the reset.
-- **Phone alerts:** Settings → Phone alerts, with a Telegram bot (token and chat id) or a Discord webhook. Secrets are encrypted with Windows before they are saved.
-- **Updates:** Tally checks GitHub releases and offers the update in a banner. Every download is checked against `SHA256SUMS.txt` before it runs.
+- **Model:** the menu lists the models Claude Code offers *that account*, by exact version (for example Opus 5.6, Sonnet 5.5 or Haiku 5.5). Tally asks Claude Code for the list, which uses no tokens, so there is no built-in list to go out of date. New chats start with the model set in your Claude Code settings.
+- **Effort:** choose from the levels the model supports, or leave it on Auto for the model's own default. Models without an effort setting, such as Haiku 4.5, don't show the control.
+- You can change both in the middle of a chat. What Tally shows is what Claude Code reports it is using, and every answer is labelled with the model that wrote it.
 
-Tally never switches accounts on its own. Project accounts, the tray menu and the quick switch shortcut only open Claude Code with the account you pick.
+### While Claude works
 
-## Chats inside Tally
+- A status line says what is happening: waiting, thinking, writing, using a tool, or retrying when the service is busy.
+- When Claude needs permission to run a command or change a file, the chat asks you: **Allow** or **Deny**. Requests wait for you even if you open another chat meanwhile.
+- **Stop** ends the answer and keeps what was written.
 
-Tally can run your chats itself, so it controls how much of each conversation is re-read.
+### Keeping context small
 
-- **Claude Code engine (default):** Tally starts your own installed `claude` CLI in headless mode for the chosen account and folder. It uses that account's own sign-in, exactly like a terminal would; Tally never reads or sends your tokens. Use it for personal work with your own Claude Code.
-- **API engine (optional):** with an Anthropic API key from the AI Hub. Billed per token on your API account. Tools are read-only (read files, search code, list files) and run by Tally inside the chat folder.
-- **Context budget:** each reply shows new vs re-read tokens. Past the budget, Tally summarizes the chat with a cheap model and continues in a fresh session seeded with the summary.
-- **Branches:** side questions start a small chat with only the context they need.
+- **Context meter:** each reply shows how much was new and how much was re-read, against a budget of 120K tokens.
+- **Compaction:** past the budget, or when you press Compact, a cheap model writes a summary and the chat continues in a fresh session that starts from it.
+- **Branch:** ask a side question from any answer in a new chat that carries only a short summary and that message.
 
-Tally does not use a subscription outside Claude Code itself and never switches accounts on its own.
+### Engines
+
+| | Claude Code (default) | Anthropic API (optional) |
+|---|---|---|
+| Runs on | Your installed `claude` CLI, with the account's own sign-in | Your API key, added on the AI Hub |
+| Billing | Your subscription's limits | Per token on your API account |
+| Models | The ones Claude Code offers the account | The ones the Models API lists for your key |
+| Tools | Claude Code's own, asking you for permission | Read-only: read files, search code, list files |
+
+## Accounts and limits
+
+- **Plan detection:** Pro, Max 5x, Max 20x, Team and Enterprise, read from the account profile.
+- **Live limits:** the 5-hour session, the weekly limit and any per-model weekly limits, with reset countdowns. They are checked at most every 5 minutes, because Anthropic refuses more frequent checks.
+- **Local activity:** token counts from each account's transcripts, updated within a second while you work.
+- **Tray icon and alerts:** the tray ring shows your highest usage. Notifications fire at your threshold, at 95% and at 100%, and can also go to a Telegram bot or a Discord webhook.
+- **Pace forecast:** when a limit would reach your alert level at the current pace, with an optional warning before it happens.
+- **API-equivalent cost:** what the local tokens would cost on the Anthropic API. Subscriptions are not billed per token.
+- **Limits history:** 60 days of limit checks, charted on the account page.
+- **Model switch** (per account, off by default): past the weekly threshold you choose, new sessions of that account use Sonnet until the weekly reset. Tally edits only the `model` key of that account's `settings.json`, keeps a backup and puts the previous value back.
+
+## Working with Claude Code
+
+- **Open Claude Code in a folder:** pick a folder the account has used, or browse for one, then start a new chat, continue the last one or pick a chat. A folder can have its own default account, and the tray menu and an optional global shortcut open Claude Code too.
+- **Sessions:** find, rename, continue or export your saved chats, and see which ones are open and in which account. Smart search finds chats by meaning with a local Ollama model.
+- **Hand off a chat:** turn a saved chat into a Markdown summary to continue in Cursor, Codex or another assistant.
+- **Tally MCP server:** lets Claude check your limits, saved chats and activity, and search your indexed projects.
+- **Status line:** shows each terminal's account and usage.
+- **Sync configuration:** copy settings, MCP servers, agents, commands and skills between accounts, with a preview, backups and undo.
+- **Library:** reusable prompts and CLAUDE.md templates.
+
+## Token saving
+
+- **Project memory:** a short note per project, sent at the start of each Tally chat so Claude doesn't re-read the repository.
+- **Code index:** a local index of a project that Claude Code searches through the Tally MCP server, getting snippets instead of whole files. It skips `.gitignore`d, binary, large and private files such as `.env` and keys.
+- **Model suggestion:** while you write the first message, Tally suggests a lighter or stronger model from simple rules. It never changes your choice.
+- **Waste report** (Activity page): how much of your recent chats was old context read again, and what to do about it.
+
+## AI Hub
+
+- **Other coding tools:** Codex CLI, Gemini CLI, Cursor and Windsurf, with setup guides and download buttons.
+- **API spend:** today's and this month's cost with your own Anthropic, OpenAI or OpenRouter keys.
+- **Local models:** what Ollama has installed and loaded.
+- **Weekly summary:** what you worked on this week, written when you ask, by a local model or the Anthropic API.
 
 ## How accounts work
 
@@ -95,6 +130,14 @@ After switching accounts, **Continue last** and **Pick a chat** show the same co
 - Transcripts don't record which account sent each message. So with shared history, local token counts are shown once for the whole group, marked **shared**. Each account's limits (session and weekly %) are still its own. "Live" is based on that account's own limits going up.
 - Close Claude Code windows before turning sharing on or off. Files that are in use can't be moved.
 
+## Privacy and tokens
+
+- Sign-in tokens are read from each account's `.credentials.json` and stay in the main process. They are only sent to `api.anthropic.com` and `platform.claude.com`, to read your usage and renew the sign-in. Chats never use them: Claude Code signs in by itself.
+- If an account's access token has **expired**, Tally renews it and writes the new tokens back so Claude Code keeps working. You can turn this off in Settings; Claude Code then renews it the next time you use that account.
+- API keys, bot tokens and webhooks are encrypted with Windows before they are saved, and each one is only sent to its own service.
+- Tally keeps its data in `%APPDATA%\Tally`. Chats that run on Claude Code are saved by Claude Code in the account's own folder.
+- Removing an account from Tally never deletes its folder or signs it out.
+
 ## Development
 
 ```bash
@@ -105,13 +148,6 @@ npm run dist     # build the installer and Tally.exe into dist/
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout and the release process.
-
-## Privacy and tokens
-
-- Tokens are read from each folder's `.credentials.json` and stay in the main process. They are only sent to `api.anthropic.com` and `platform.claude.com`.
-- If an account's access token has **expired**, Tally renews it and writes the new tokens back so Claude Code keeps working. You can turn this off in Settings; Claude Code then renews it the next time you use that account.
-- App data (account list, settings, last known usage) is stored in `%APPDATA%\tally\tally.json`.
-- Removing an account from Tally never deletes its folder or signs it out.
 
 ## How much did it cost to build Tally?
 
