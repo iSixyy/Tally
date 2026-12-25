@@ -6,6 +6,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ### Added
 - Chat message renderer: safe Markdown (headings, lists, task lists, quotes, tables, links shown as text), code blocks with a language label, line numbers, syntax highlighting, Copy and collapsing for long blocks, tool cards with an icon per tool, the key argument, status and a diff for edits, clear permission cards, an elegant compaction divider, error cards with Retry, and a cheap streaming view with a caret.
+- Liquid glass design system: translucent frosted surfaces with a light edge and specular sheen, soft moving light behind the glass (paused when hidden, off with reduced motion), restyled title bar and sidebar, and reusable `lg-*` classes for the Chat redesign. Blur is limited to a few large layers so the app stays smooth.
 
 ## [1.5.0] - 2026-12-26
 
