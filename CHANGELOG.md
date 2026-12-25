@@ -2,6 +2,11 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Chat page (first in the sidebar): pick a linked Claude Code account, then a model (with a suggested one, never forced), and see your chats grouped in project folders like Codex, with search and "New chat" per folder or in another folder. Conversations stream in place, with collapsible tool calls, permission prompts, Stop, a model switcher, branching from any message and a live re-read meter that shows new vs re-read tokens per message and warns when the context is nearly full, with Compact and Start fresh.
+
 ## [1.4.1] - 2026-12-25
 
 ### Added

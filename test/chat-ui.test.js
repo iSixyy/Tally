@@ -1,0 +1,84 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+// chat.js is a plain browser script; without `document` only its pure helpers load.
+const file = path.join(__dirname, '..', 'src', 'renderer', 'chat.js');
+const ChatUI = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\nChatUI;');
+// Values made inside the vm context have its own prototypes; compare them as plain data.
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test('markdown never lets raw HTML or scripts through', () => {
+  const out = ChatUI.md('<img src=x onerror=alert(1)> **bold** <script>alert(1)</script>');
+  assert.doesNotMatch(out, /<img|<script|onerror=alert\(1\)>/);
+  assert.match(out, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(out, /<b>bold<\/b>/);
+  assert.match(ChatUI.md('[x](javascript:alert(1))'), /\[x\]\(javascript:alert\(1\)\)/, 'links stay plain text');
+  assert.doesNotMatch(ChatUI.md('`<b>`'), /<code><b><\/code>/);
+  assert.match(ChatUI.md('"quote" & \'x\''), /&quot;quote&quot; &amp; &#39;x&#39;/);
+});
+
+test('markdown renders code blocks, lists, headings and inline code', () => {
+  const out = ChatUI.md('# Title\n\nSome `code` and *it*.\n\n- one\n- two\n\n1. a\n2. b\n\n```js\nconst a = "<x>";\n```');
+  assert.match(out, /<h3 class="cm-h">Title<\/h3>/);
+  assert.match(out, /<code>code<\/code>/);
+  assert.match(out, /<i>it<\/i>/);
+  assert.match(out, /<ul><li>one<\/li><li>two<\/li><\/ul>/);
+  assert.match(out, /<ol><li>a<\/li><li>b<\/li><\/ol>/);
+  assert.match(out, /<pre class="cm-code" data-lang="js"><code>const a = &quot;&lt;x&gt;&quot;;<\/code><\/pre>/);
+  assert.equal(ChatUI.md(''), '');
+  assert.match(ChatUI.md('```\nunclosed'), /<pre class="cm-code"><code>unclosed<\/code><\/pre>/, 'a block still streaming renders as code');
+});
+
+test('the meter splits the last message and warns when the context is nearly full', () => {
+  const m = ChatUI.meter({ input: 2000, cacheRead: 150000, cacheWrite: 8000, output: 1000, contextTokens: 160000, budget: 200000 });
+  assert.equal(m.context, 160000);
+  assert.equal(m.pct, 80);
+  assert.equal(m.warn, true);
+  assert.equal(m.full, false);
+  assert.ok(Math.abs(m.rereadShare - 150000 / 160000) < 1e-9);
+  assert.deepEqual(plain(m.segments.map((s) => s.key)), ['new', 'reread', 'write', 'output']);
+  assert.ok(Math.abs(m.segments.reduce((a, s) => a + s.pct, 0) - 100) < 1e-9);
+  const low = ChatUI.meter({ input: 100, output: 50 }, 200000);
+  assert.equal(low.context, 100, 'context falls back to input + cache');
+  assert.equal(low.warn, false);
+  assert.equal(ChatUI.meter(null).pct, 0);
+  assert.equal(ChatUI.meter({ contextTokens: 999999, budget: 1000 }).pct, 100);
+});
+
+test('history groups chats by folder, newest first, and searches titles and folders', () => {
+  const projects = [
+    { folder: 'D:\\Work\\api', chats: [{ id: 'a', title: 'Fix login', updatedAt: 10 }, { id: 'b', title: 'Add tests', updatedAt: 30 }] },
+    { folder: 'D:\\Work\\web', name: 'Website', chats: [{ id: 'c', title: 'Navbar', updatedAt: 20 }] },
+    { folder: 'D:\\Empty', chats: [] },
+  ];
+  const all = ChatUI.groupProjects(projects, '');
+  assert.deepEqual(plain(all.map((g) => g.name)), ['api', 'Website', 'Empty']);
+  assert.deepEqual(plain(all[0].chats.map((c) => c.id)), ['b', 'a']);
+  assert.deepEqual(plain(ChatUI.groupProjects(projects, 'login').map((g) => [g.name, g.chats.map((c) => c.id)])), [['api', ['a']]]);
+  assert.deepEqual(plain(ChatUI.groupProjects(projects, 'website')[0].chats.map((c) => c.id)), ['c'], 'a folder match keeps all its chats');
+  assert.deepEqual(plain(ChatUI.groupProjects(null, '')), []);
+});
+
+test('tool events complete a pending call or add a new one', () => {
+  const msgs = [{ role: 'user', text: 'hi' }];
+  assert.deepEqual(plain(ChatUI.applyTool(msgs, { name: 'Read', input: { file: 'a.js' } })), { index: 1, added: true });
+  assert.equal(msgs[1].tools[0].output, null);
+  assert.deepEqual(plain(ChatUI.applyTool(msgs, { name: 'Read', output: 'contents', truncated: true })), { index: 1, added: false });
+  assert.equal(msgs[1].tools[0].output, 'contents');
+  assert.equal(msgs[1].tools[0].truncated, true);
+  assert.equal(ChatUI.applyTool(msgs, { name: 'Bash', input: 'ls', output: 'x' }).added, true);
+  assert.equal(msgs.length, 3);
+});
+
+test('chat ids are read from any of the shapes the engine may return', () => {
+  assert.equal(ChatUI.chatIdOf({ id: 'a' }), 'a');
+  assert.equal(ChatUI.chatIdOf({ chatId: 'b' }), 'b');
+  assert.equal(ChatUI.chatIdOf({ chat: { id: 'c' } }), 'c');
+  assert.equal(ChatUI.chatIdOf(null), null);
+  assert.equal(ChatUI.tokens(152340), '152K');
+  assert.equal(ChatUI.tokens(1500000), '1.5M');
+});
