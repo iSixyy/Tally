@@ -38,15 +38,16 @@ test('a file the model cannot read is refused with what it does accept', () => {
 
 test('a long text file is given by path to Claude Code and refused where that is impossible', () => {
   const tray = new Tray();
+  const file = require('path').resolve('logs', 'big.log'); // absolute on every system
   const data = Buffer.from('x'.repeat(MAX_INLINE_CHARS + 1));
-  const f = tray.add({ name: 'big.log', data, path: 'C:\\logs\\big.log' });
+  const f = tray.add({ name: 'big.log', data, path: file });
   assert.equal(f.byPath, true);
   assert.ok(f.tokens < 100);
   const content = toContent(tray.take([f.id]), 'why?');
-  assert.match(content[0].text, /Read only the parts you need from: C:\\logs\\big\.log/);
+  assert.ok(content[0].text.endsWith('Read only the parts you need from: ' + file));
   assert.ok(JSON.stringify(content).length < 500);
   assert.throws(() => tray.add({ name: 'big.log', data }), /too long to send whole/, 'pasted, so without a path');
-  assert.throws(() => tray.add({ name: 'big.log', data, path: 'C:\\big.log' }, { engine: 'api' }), /too long/);
+  assert.throws(() => tray.add({ name: 'big.log', data, path: file }, { engine: 'api' }), /too long/);
   assert.throws(() => tray.take([f.id], { engine: 'api' }), /too long to send with the API/);
 });
 
