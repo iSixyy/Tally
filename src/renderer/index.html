@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="v13.css" />
   <link rel="stylesheet" href="hub.css" />
   <link rel="stylesheet" href="brain.css" />
+  <link rel="stylesheet" href="chat.css" />
 </head>
 <body>
   <div class="bg-glow"></div>
@@ -37,6 +38,10 @@
   <div class="shell">
     <aside class="sidebar">
       <nav class="nav">
+        <button class="nav-item" data-view="chat">
+          <svg viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></svg>
+          <span>Chat</span>
+        </button>
         <button class="nav-item active" data-view="overview">
           <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>
           <span>Overview</span>
@@ -84,5 +89,6 @@
   <script src="v13.js"></script>
   <script src="hub.js"></script>
   <script src="brain.js"></script>
+  <script src="chat.js"></script>
 </body>
 </html>

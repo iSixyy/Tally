@@ -295,8 +295,11 @@ class ChatManager {
   async send({ chatId, text }) {
     const body = String(text || '').trim();
     if (!body) throw new Error('Empty message');
-    let chat = String(chatId).startsWith('cc:') ? await this.adopt(chatId) : this.chats.get(chatId);
+    const adopting = String(chatId).startsWith('cc:');
+    let chat = adopting ? await this.adopt(chatId) : this.chats.get(chatId);
     if (!chat) throw new Error('Unknown chat');
+    // Tell the window (still on the cc: id) the new id before any reply event uses it.
+    if (adopting) this.emit(chatId, 'adopted', { newChatId: chat.id });
     if (this.compacting.has(chat.id)) throw new Error('This chat is being compacted; try again in a moment.');
     if (budgetLib.shouldCompact(chat.contextTokens, chat.budget)) {
       await this.compact(chat.id);

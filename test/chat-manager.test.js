@@ -93,7 +93,7 @@ test('sending runs Claude Code headless and records the session, usage and title
 });
 
 test('writing in a Claude Code chat adopts it and resumes that session', async (t) => {
-  const { m, transcript, args, until } = setup(t, { sessions: [{ id: SID, title: 'Old chat', lastUsed: 5 }] });
+  const { m, events, transcript, args, until } = setup(t, { sessions: [{ id: SID, title: 'Old chat', lastUsed: 5 }] });
   transcript(SID);
   const opened = await m.open(`cc:${SID}`);
   assert.equal(opened.chat.source, 'claude-code');
@@ -101,6 +101,11 @@ test('writing in a Claude Code chat adopts it and resumes that session', async (
   const r = await m.send({ chatId: `cc:${SID}`, text: 'continue' });
   assert.notEqual(r.chatId, `cc:${SID}`);
   await until((e) => e.type === 'done');
+  // The window still listens on the cc: id: it is told the new id before any reply event.
+  const adopted = events.findIndex((e) => e.type === 'adopted');
+  assert.ok(adopted >= 0, 'an adopted event is sent');
+  assert.deepEqual([events[adopted].chatId, events[adopted].newChatId], [`cc:${SID}`, r.chatId]);
+  assert.ok(events.slice(0, adopted).every((e) => e.chatId !== r.chatId), 'nothing about the new id comes before it');
   const a = args()[0];
   assert.equal(a[a.indexOf('--resume') + 1], SID);
   assert.equal(m.chats.bySession(SID).id, r.chatId);
