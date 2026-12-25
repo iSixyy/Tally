@@ -1,0 +1,139 @@
+'use strict';
+// Reads a Claude Code chat (one JSONL file per session) into the messages Tally's chat view
+// shows, and into a bounded plain-text digest used to write compaction summaries.
+// Files can be hundreds of MB, so they are streamed and only the last messages are kept.
+
+const fs = require('fs');
+const readline = require('readline');
+
+const MAX_MESSAGES = 400;
+const TOOL_OUTPUT_SHOWN = 4000;
+
+function cut(text, max) {
+  const t = String(text == null ? '' : text);
+  return t.length > max ? { text: t.slice(0, max), truncated: true } : { text: t, truncated: false };
+}
+
+// Text a person typed, without tool results, command echoes or injected reminders.
+function userText(content) {
+  const parts = typeof content === 'string' ? [content]
+    : Array.isArray(content) ? content.filter((c) => c && c.type === 'text').map((c) => c.text) : [];
+  const text = parts.join('\n').trim();
+  if (!text) return '';
+  if (/^(<command-|<local-command|<bash-|Caveat:)/.test(text)) return '';
+  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+}
+
+function toolResultText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((c) => (c && c.type === 'text' ? c.text : c && c.type === 'image' ? '[image]' : '')).join('\n');
+  return '';
+}
+
+// Usage of one assistant message, as Tally reports it everywhere.
+function usageOf(u) {
+  if (!u) return null;
+  const input = Number(u.input_tokens) || 0;
+  const cacheRead = Number(u.cache_read_input_tokens) || 0;
+  const cacheWrite = Number(u.cache_creation_input_tokens) || 0;
+  const output = Number(u.output_tokens) || 0;
+  return { input, cacheRead, cacheWrite, output, contextTokens: input + cacheRead + cacheWrite + output };
+}
+
+// Applies one JSONL record (Claude Code transcript or stream-json output) to a message list.
+// state: { messages, byMsgId: Map, byToolId: Map }
+function applyRecord(state, o, { keepTools = true } = {}) {
+  if (!o || o.isSidechain || o.isMeta || !o.message) return;
+  const at = o.timestamp || null;
+  if (o.type === 'user') {
+    const content = o.message.content;
+    if (Array.isArray(content)) {
+      for (const c of content) {
+        if (c && c.type === 'tool_result' && state.byToolId.has(c.tool_use_id)) {
+          const tool = state.byToolId.get(c.tool_use_id);
+          const out = cut(toolResultText(c.content), TOOL_OUTPUT_SHOWN);
+          tool.output = out.text;
+          tool.truncated = out.truncated;
+          if (c.is_error) tool.error = true;
+        }
+      }
+    }
+    const text = userText(content);
+    if (text) state.messages.push({ id: o.uuid || `u${state.messages.length}`, role: 'user', text, tools: [], usage: null, at });
+    return;
+  }
+  if (o.type !== 'assistant') return;
+  const m = o.message;
+  const key = m.id || o.uuid;
+  let msg = key && state.byMsgId.get(key);
+  if (!msg) {
+    msg = { id: key || `a${state.messages.length}`, role: 'assistant', text: '', tools: [], usage: null, at, model: m.model || null };
+    state.messages.push(msg);
+    if (key) state.byMsgId.set(key, msg);
+  }
+  for (const c of Array.isArray(m.content) ? m.content : []) {
+    if (c.type === 'text' && c.text) msg.text = msg.text ? msg.text + '\n' + c.text : c.text;
+    if (c.type === 'tool_use' && keepTools) {
+      const tool = { id: c.id, name: c.name, input: c.input, output: null, truncated: false };
+      msg.tools.push(tool);
+      state.byToolId.set(c.id, tool);
+    }
+  }
+  if (m.usage) msg.usage = usageOf(m.usage);
+}
+
+function newState() {
+  return { messages: [], byMsgId: new Map(), byToolId: new Map() };
+}
+
+// Messages of one or more session files (a chat that was compacted spans several).
+async function readMessages(files, { max = MAX_MESSAGES } = {}) {
+  const state = newState();
+  for (const file of files) {
+    if (!file) continue;
+    let stream;
+    try { stream = fs.createReadStream(file, { encoding: 'utf8' }); } catch { continue; }
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      for await (const line of rl) {
+        if (line.indexOf('"type":"user"') < 0 && line.indexOf('"type":"assistant"') < 0) continue;
+        let o;
+        try { o = JSON.parse(line); } catch { continue; }
+        applyRecord(state, o);
+        if (state.messages.length > max * 2) {
+          const drop = state.messages.splice(0, state.messages.length - max);
+          for (const d of drop) state.byMsgId.delete(d.id);
+        }
+      }
+    } catch { /* unreadable: keep what was read */ }
+  }
+  return state.messages.slice(-max);
+}
+
+// The current context size: the last assistant message that reported usage.
+function lastContext(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].usage) return messages[i].usage.contextTokens;
+  return 0;
+}
+
+// A bounded plain-text digest of a conversation for the summarizer: user requests in full
+// (capped), assistant text, and tool calls as one line each. Older parts are dropped first.
+function digest(messages, maxChars = 60000) {
+  const lines = [];
+  for (const m of messages) {
+    if (m.role === 'user') lines.push(`USER: ${cut(m.text, 3000).text}`);
+    else if (m.role === 'summary') lines.push(`EARLIER SUMMARY: ${cut(m.text, 8000).text}`);
+    else if (m.role === 'assistant') {
+      if (m.text) lines.push(`ASSISTANT: ${cut(m.text, 2500).text}`);
+      for (const t of m.tools || []) {
+        const target = t.input && (t.input.file_path || t.input.path || t.input.command || t.input.pattern || t.input.query);
+        lines.push(`TOOL ${t.name}${target ? ' ' + cut(String(target), 200).text : ''}${t.error ? ' (failed)' : ''}`);
+      }
+    }
+  }
+  let text = lines.join('\n');
+  if (text.length > maxChars) text = '[…earlier messages omitted…]\n' + text.slice(text.length - maxChars);
+  return text;
+}
+
+module.exports = { readMessages, applyRecord, newState, usageOf, lastContext, digest, userText, TOOL_OUTPUT_SHOWN };

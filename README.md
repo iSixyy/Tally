@@ -48,6 +48,17 @@ The builds are not code-signed yet, so SmartScreen may warn on first launch. Cho
 
 Tally never switches accounts on its own. Project accounts, the tray menu and the quick switch shortcut only open Claude Code with the account you pick.
 
+## Chats inside Tally
+
+Tally can run your chats itself, so it controls how much of each conversation is re-read.
+
+- **Claude Code engine (default):** Tally starts your own installed `claude` CLI in headless mode for the chosen account and folder. It uses that account's own sign-in, exactly like a terminal would; Tally never reads or sends your tokens. Use it for personal work with your own Claude Code.
+- **API engine (optional):** with an Anthropic API key from the AI Hub. Billed per token on your API account. Tools are read-only (read files, search code, list files) and run by Tally inside the chat folder.
+- **Context budget:** each reply shows new vs re-read tokens. Past the budget, Tally summarizes the chat with a cheap model and continues in a fresh session seeded with the summary.
+- **Branches:** side questions start a small chat with only the context they need.
+
+Tally does not use a subscription outside Claude Code itself and never switches accounts on its own.
+
 ## How accounts work
 
 Each account is its own Claude Code config folder:
