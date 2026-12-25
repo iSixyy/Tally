@@ -6,8 +6,9 @@
 const fs = require('fs');
 const path = require('path');
 
-// Folders Claude Code uses per conversation: transcripts, rewind checkpoints, todos, plans.
-const SHARED_ITEMS = ['projects', 'file-history', 'todos', 'plans'];
+// Folders Claude Code uses per conversation: transcripts, rewind checkpoints, todos and
+// task lists, plans.
+const SHARED_ITEMS = ['projects', 'file-history', 'todos', 'plans', 'tasks'];
 
 function samePath(a, b) {
   return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();

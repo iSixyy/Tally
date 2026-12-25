@@ -2,6 +2,13 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.8.1] - 2026-12-25
+
+### Fixed
+- Chats are no longer tied to the account they started with. All accounts that share chat history see every chat, and the one you pick at the top runs it from the next message on, with the same context. Before, a chat kept using its first account and failed when that one was at its limit.
+- Switching account keeps the open chat on screen.
+- Task lists are now part of the shared history, in Tally and in the terminal.
+
 ## [1.8.0] - 2026-12-25
 
 A smooth chat, auto mode, message editing, files and pictures.

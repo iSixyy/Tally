@@ -312,13 +312,26 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     async function chooseAccount(id, quiet) {
       const a = (CH.accounts || []).find((x) => x.id === id);
       if (!a || a.status === 'signed_out') { if (!quiet) toast('That account needs a sign-in first.'); drawAll(); return; }
-      if (CH.accountId !== id) CH.open = null;
+      const o = CH.open;
+      const changed = CH.accountId !== id;
+      try { await call('useAccount', { accountId: id }); } catch (er) { toast(errText(er), 5000); return; }
       CH.accountId = id;
       localStorage.setItem(LS.account, id);
       CH.models = null;
       CH.projects = null;
       drawAll();
       await Promise.all([loadModels(), loadProjects()]);
+      if (CH.accountId !== id) return; // switched again meanwhile
+      // The open chat stays: every account that shares the history continues it.
+      if (o && changed && CH.open === o) {
+        if (!(CH.projects || []).some((p) => (p.chats || []).some((c) => c.id === o.chat.id))) {
+          CH.open = null;
+          toast(`${a.label} does not share the history of that chat. Turn on Settings → Chat history to use it from any account.`, 6000);
+        } else {
+          o.chat.applied = null;
+          toast(o.streaming ? `This answer finishes with the other account; the next message uses ${a.label}.` : `This chat continues with ${a.label}.`, 4000);
+        }
+      }
       suggest('');
       drawAll();
     }
@@ -705,7 +718,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       pathOf: (file) => (api().pathOf ? api().pathOf(file) : ''),
       ready: () => view() === 'chat' || (view() === 'new' && !!CH.newFolder),
       model: () => { const a = active(); return a.id ? findModel(a.id, CH.open ? CH.open.chat.engine : CH.model && CH.model.engine) : null; },
-      target: () => ({ accountId: (CH.open && CH.open.chat.accountId) || CH.accountId, model: active().id, engine: CH.open ? CH.open.chat.engine : CH.model && CH.model.engine }),
+      target: () => ({ accountId: CH.accountId, model: active().id, engine: CH.open ? CH.open.chat.engine : CH.model && CH.model.engine }),
       changed: () => updateEstimate(),
     });
 
@@ -1172,6 +1185,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           Object.assign(o.chat, { model: ev.model, effort: ev.effort, applied: ev.applied });
           if (here) { refreshHead(); refreshChips(); }
           break;
+        case 'account':
+          o.chat.accountId = ev.accountId;
+          break;
         case 'mode':
           o.chat.mode = ev.mode;
           if (here) refreshChips();
@@ -1615,7 +1631,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const id = 'cc:' + sid;
       try {
         if (!CH.accounts) CH.accounts = await call('accounts');
-        for (const a of CH.accounts || []) {
+        // The account in use first: any other is only needed when it does not share this chat.
+        for (const a of [...(CH.accounts || [])].sort((x, y) => (y.id === CH.accountId) - (x.id === CH.accountId))) {
           if (a.status === 'signed_out') continue;
           const projects = await call('projects', a.id);
           if (projects.some((p) => (p.chats || []).some((c) => c.id === id))) {
