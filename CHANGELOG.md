@@ -2,6 +2,15 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Chat engine for chats inside Tally. By default it runs your own installed Claude Code in headless mode (stream-json), one process per open chat, with your account's own sign-in: Tally never reads or sends your tokens. Existing Claude Code chats of each account are listed by folder and can be continued (`--resume`); tool permission requests are answered from Tally.
+- Optional API engine with your own Anthropic API key (billed per token, separate from your plan): read-only tools run by Tally inside the chat folder, a stable cached prefix (project memory and file map), files that are never sent twice (unchanged reads return a note, changed ones only a diff), and long tool output trimmed before it enters the context.
+- Context budget and compaction: every reply reports new input vs re-read tokens and the context size. When a chat passes its budget (120K tokens by default), Tally writes dense hand-over notes with a cheap model (Haiku through your Claude Code, or a local Ollama model) and continues in a fresh session seeded with them, keeping a link to the earlier session. Compaction can also be started by hand.
+- Branches: a side question starts a new chat seeded only with a short summary and the message it is about, instead of re-reading the whole conversation.
+- Opt-in output limits for Claude Code chats through its documented `BASH_MAX_OUTPUT_LENGTH` and `MAX_MCP_OUTPUT_TOKENS` settings.
+
 ## [1.4.1] - 2026-12-25
 
 ### Added

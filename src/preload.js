@@ -39,6 +39,26 @@ contextBridge.exposeInMainWorld('tally', {
     invoke: (ch, payload) => (/^[a-z-]+$/.test(ch) ? ipcRenderer.invoke('x:' + ch, payload) : Promise.reject(new Error('bad channel'))),
     on: (ch, fn) => { if (/^[a-z-]+$/.test(ch)) ipcRenderer.on('x:' + ch, (_e, d) => fn(d)); },
   },
+  // Chats inside Tally (src/chat-main.js). Events arrive on "chat:event".
+  chat: {
+    accounts: invoke('chat:accounts'),
+    models: invoke('chat:models'),
+    projects: invoke('chat:projects'),
+    create: invoke('chat:create'),
+    open: invoke('chat:open'),
+    send: invoke('chat:send'),
+    stop: invoke('chat:stop'),
+    compact: invoke('chat:compact'),
+    branch: invoke('chat:branch'),
+    setModel: invoke('chat:set-model'),
+    rename: invoke('chat:rename'),
+    remove: invoke('chat:remove'),
+    routeSuggest: invoke('chat:route-suggest'),
+    permission: invoke('chat:permission'),
+    settings: invoke('chat:settings'),
+    setSettings: invoke('chat:settings-set'),
+    onEvent: (fn) => ipcRenderer.on('chat:event', (_e, ev) => fn(ev)),
+  },
   // AI Hub page (src/hub.js)
   hub: {
     tools: invoke('hub:tools'),
