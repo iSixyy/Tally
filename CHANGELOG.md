@@ -5,8 +5,16 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 ## [Unreleased]
 
 ### Added
+- Chat titles can be edited in place: double-click the title in the header or a chat in the list, use the pencil, or press F2. Enter saves, Esc cancels, an empty title keeps the old one.
 - Chat message renderer: safe Markdown (headings, lists, task lists, quotes, tables, links shown as text), code blocks with a language label, line numbers, syntax highlighting, Copy and collapsing for long blocks, tool cards with an icon per tool, the key argument, status and a diff for edits, clear permission cards, an elegant compaction divider, error cards with Retry, and a cheap streaming view with a caret.
 - Liquid glass design system: translucent frosted surfaces with a light edge and specular sheen, soft moving light behind the glass (paused when hidden, off with reduced motion), restyled title bar and sidebar, and reusable `lg-*` classes for the Chat redesign. Blur is limited to a few large layers so the app stays smooth.
+
+### Changed
+- The Chat page is one glass section with two panes that keep their place: chat history on the left, the conversation on the right. Choosing an account, a model or a folder happens in place (an account switcher, a model menu, a folder menu and a welcome card inside the conversation pane) instead of replacing the screen.
+- The context meter is a compact ring in the conversation header that stays visible while you scroll, with the new / re-read / cache write / output split in its tooltip, a warning from 80% and an over-budget state.
+- One model everywhere: the open chat's model, or the default for new chats, shown in the header and in the composer.
+- The composer grows with your text (up to 8 lines), shows a rough token estimate and turns its send button into Stop while a reply is coming.
+- The history list has folder icons, counts, remembered collapse, search over chats and folders, and rename/delete on hover; a "Jump to latest" button appears when you scroll up during a reply.
 
 ## [1.5.0] - 2026-12-26
 

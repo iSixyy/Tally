@@ -47,7 +47,10 @@
       setTimeout(() => emit({ chatId, type: 'usage', input: 2100, cacheRead: 152000, cacheWrite: 1200, output: 420, contextTokens: 165300, budget: 200000 }), 60 * words.length);
       setTimeout(() => emit({ chatId, type: 'done' }), 60 * words.length + 50);
     },
-    stop: async () => {}, compact: async () => {}, setModel: async () => {}, rename: async () => {}, remove: async () => {},
+    stop: async () => {}, compact: async () => {},
+    setModel: async ({ chatId, model }) => { if (chats[chatId]) chats[chatId].chat.model = model; },
+    rename: async ({ chatId, title }) => { if (chats[chatId]) chats[chatId].chat.title = title; },
+    remove: async () => {},
     branch: async () => ({ id: 'c3' }),
     permission: async () => {},
     routeSuggest: async () => ({ model: 'sonnet', reason: 'simple edit' }),
