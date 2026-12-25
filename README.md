@@ -113,6 +113,24 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout and the release pr
 - App data (account list, settings, last known usage) is stored in `%APPDATA%\tally\tally.json`.
 - Removing an account from Tally never deletes its folder or signs it out.
 
+## How much did it cost to build Tally?
+
+Just for fun: Tally was built in conversation with Claude Code, so we measured it with Tally itself. The count covers December 22–25, 2026: the main sessions plus the subagents that built features in parallel.
+
+| | Tokens |
+|---|---:|
+| New input | 1.6K |
+| Output | 899K |
+| Cache write | 7.7M |
+| **Cache read (context re-read)** | **402.8M** |
+| **Total** | **411.4M** |
+
+That is **740 model replies**, almost all on Claude Opus 5.5. On the Anthropic API it would have cost about **$137 USD**. It was actually built on Claude Code Pro subscriptions, so nothing was billed per token.
+
+**98% of those tokens were the model re-reading context it had already seen.** That re-reading is the waste Tally's chats are built to cut.
+
+> These numbers are a lower bound. The logs of some early subagents are incomplete, and the work kept going after this count.
+
 ## License
 
 [MIT](LICENSE)
