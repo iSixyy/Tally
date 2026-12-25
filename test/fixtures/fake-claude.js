@@ -26,7 +26,7 @@ if (flag('--output-format') === 'json') {
   return;
 }
 
-const sessionId = flag('--resume') || flag('--session-id') || process.env.FAKE_NEW_SESSION || '11111111-2222-3333-4444-555555555555';
+const sessionId = (args.includes('--fork-session') ? 'ffffffff-0000-4000-8000-000000000001' : flag('--resume')) || flag('--session-id') || process.env.FAKE_NEW_SESSION || '11111111-2222-3333-4444-555555555555';
 const context = Number(process.env.FAKE_CONTEXT || 1000);
 let initSent = false;
 let pendingPerm = null;

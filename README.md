@@ -30,7 +30,7 @@ The builds are not code-signed yet, so SmartScreen may warn on first launch. Cho
 
 ## Chat
 
-Pick an account and a folder, and write. Chats are grouped by project folder, and the chats you already have in Claude Code are listed too: write in one to continue it.
+Pick an account and a folder, and write. Chats are grouped by project folder, and the chats you already have in Claude Code are listed too: write in one to continue it. Claude Code runs hidden in the background, so no terminal opens. If the chat is open in a terminal at that moment, Tally continues in a copy with the whole history and leaves that window alone.
 
 ### Model and effort
 

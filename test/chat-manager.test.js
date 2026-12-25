@@ -117,9 +117,19 @@ test('writing in a Claude Code chat adopts it and resumes that session', async (
   assert.equal((await m.open(`cc:${SID}`)).chat.id, r.chatId, 'the old id now opens the Tally chat');
 });
 
-test('a chat that is open in Claude Code is not taken over', async (t) => {
-  const { m } = setup(t, { sessions: [{ id: SID, title: 'Busy', open: { accountId: 'a1' } }] });
-  await assert.rejects(m.send({ chatId: `cc:${SID}`, text: 'x' }), /open in Claude Code/);
+test('a chat that is open in Claude Code continues in a copy, leaving the original alone', async (t) => {
+  const { m, events, transcript, args, until } = setup(t, { sessions: [{ id: SID, title: 'Busy', open: { accountId: 'a1' } }] });
+  transcript(SID);
+  const copy = 'ffffffff-0000-4000-8000-000000000001';
+  const r = await m.send({ chatId: `cc:${SID}`, text: 'x' });
+  await until((e) => e.type === 'done');
+  const a = args().find((x) => x.includes('--resume'));
+  assert.equal(a[a.indexOf('--resume') + 1], SID);
+  assert.ok(a.includes('--fork-session'));
+  assert.deepEqual(m.chats.get(r.chatId).sessions, [copy], 'the copy replaces it: the history is not shown twice');
+  assert.equal(events.filter((e) => e.type === 'notice').length, 1);
+  assert.ok(!events.some((e) => e.type === 'error'));
+  assert.equal((await m.open(`cc:${SID}`)).chat.source, 'claude-code', 'the original is still its own chat');
 });
 
 test('over the budget a chat compacts into a fresh session seeded with a cheap summary', async (t) => {
