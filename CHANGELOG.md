@@ -2,6 +2,28 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+A smooth chat, auto mode, message editing, files and pictures.
+
+### Added
+- Permission modes per chat: Ask, Accept edits, Auto (Claude Code decides and blocks risky actions; only on models that support it) and Plan, with the plan shown as a document to approve.
+- Edit a message you sent: the chat goes back to that point and continues with the new text and the same files. Files Claude already changed stay as they are. If the edit cannot be sent, the chat stays as it was.
+- Attach images, PDFs and text or code files with the paper clip, by dropping or by pasting. What the chosen model cannot read is refused with the reason, and long text files are handed to Claude Code by path so it reads only the parts it needs.
+- Pictures and videos in the chat: the ones a tool returns and the files Claude names show as thumbnails, and open in a full-size preview with zoom, copy and "show in folder".
+- Savings panel on the Activity page: what the prompt cache saved (measured) and what compaction and branches avoided (estimate).
+- Animations setting: follow Windows, always on, or off.
+
+### Changed
+- Long chats stay smooth: only the rows near the screen are drawn, and answers add to the page instead of redrawing it. In a chat of 300 messages, typing went from 16 to 165 frames per second and streaming from 10 to 164 on the test computer.
+- New motion across the app: pages, cards, bars, rings, dialogs, menus and toasts.
+- A chat over its context budget compacts before an edited message is sent. A small budget no longer causes a summary after every answer.
+- One-hour cache writes are priced at 2x input in the API-equivalent cost.
+
+### Fixed
+- A short message no longer breaks into two lines.
+- Changing model, effort or mode while Claude Code is starting is no longer lost.
+
 ## [1.7.1] - 2026-12-26
 
 ### Fixed

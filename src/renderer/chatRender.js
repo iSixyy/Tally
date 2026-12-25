@@ -26,6 +26,7 @@ const ChatRender = (() => {
     shield: '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
     alert: '<svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
     compact: '<svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>',
+    file: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
     mark: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>',
   };
 
@@ -356,6 +357,15 @@ const ChatRender = (() => {
     return `<span class="cr-usage" title="Re-read from cache: ${tokens(reread)}">${tokens(input)} in · ${tokens(u.output)} out</span>`;
   }
 
+  // Files sent with a message: a preview for images, a named chip for the rest.
+  const SAFE_THUMB = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+  function attachments(list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    return `<div class="cr-files">${list.map((f) => (f.kind === 'image' && SAFE_THUMB.test(f.thumb || '')
+      ? `<img class="cr-file-img" src="${f.thumb}" alt="${esc(f.name)}" title="${esc(f.name)}"/>`
+      : `<span class="cr-file" title="${esc(f.name)}">${ICON.file}<b>${esc(f.name)}</b><em>${esc({ image: 'Image', pdf: 'PDF' }[f.kind] || 'Text')}</em></span>`)).join('')}</div>`;
+  }
+
   function message(m, opts = {}) {
     if (!m) return '';
     if (m.role === 'tool') return (m.tools || []).map((t) => tool(t, opts)).join('');
@@ -370,7 +380,7 @@ ${user && opts.canEdit ? `<button type="button" class="cr-icon-btn" data-cr="edi
 ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" data-id="${id}" title="Branch from here">${ICON.branch}</button>` : ''}</div>`;
     const tools = !user && m.tools && m.tools.length ? `<div class="cr-tools">${m.tools.map((t) => tool(t, opts)).join('')}</div>` : '';
     if (user) {
-      return `<div class="cr-msg cr-msg--user" data-id="${id}"><div class="cr-main">${gallery(m.images)}${m.text || !(m.images && m.images.length) ? `<div class="cr-bubble"><div class="cr-body">${markdown(m.text) || '&nbsp;'}</div></div>` : ''}
+      return `<div class="cr-msg cr-msg--user" data-id="${id}"><div class="cr-main">${gallery(m.images)}${attachments(m.attachments)}${m.text || !((m.images || []).length + (m.attachments || []).length) ? `<div class="cr-bubble"><div class="cr-body">${markdown(m.text) || '&nbsp;'}</div></div>` : ''}
 <div class="cr-foot">${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
     }
     return `<div class="cr-msg cr-msg--assistant" data-id="${id}"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>

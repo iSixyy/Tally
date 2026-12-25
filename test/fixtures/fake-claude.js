@@ -150,6 +150,7 @@ rl.on('line', (line) => {
   if (m.type !== 'user') return;
   init();
   const content = m.message && m.message.content;
+  if (process.env.FAKE_LOG && Array.isArray(content)) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ content }) + '\n');
   const pictures = Array.isArray(content) ? content.filter((c) => c.type === 'image').length : 0;
   const text = (Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)) + (pictures ? ` +${pictures} picture` : '');
   if (text.includes('EARLYEND')) { process.stderr.write('died early\n'); process.exitCode = 1; rl.close(); return; }

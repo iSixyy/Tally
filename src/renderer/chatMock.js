@@ -60,6 +60,11 @@
       at(end, { type: 'usage', input: 2100, cacheRead: 152000, cacheWrite: 1200, output: 420, contextTokens: 165300, budget: 200000 });
       at(end + 50, { type: 'done' });
     },
+    attach: async ({ file }) => {
+      if (/\.mp3$/i.test(file.name)) throw new Error("Opus 5.5 can't read audio (.mp3). It accepts images (PNG, JPG, GIF, WebP), PDFs and text and code files.");
+      return { id: 'f' + Math.random(), name: file.name, kind: file.thumb ? 'image' : /\.pdf$/i.test(file.name) ? 'pdf' : 'text', size: file.size, tokens: 100, thumb: file.thumb || null, byPath: false };
+    },
+    detach: async () => true,
     edit: async ({ chatId, text }) => window.__chatMock.send({ chatId, text }),
     stop: async (chatId) => { timers.forEach(clearTimeout); timers = []; emit({ chatId, type: 'done', stopped: true }); },
     compact: async () => {},

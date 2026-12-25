@@ -10,11 +10,13 @@ const { ChatStore } = require('./store');
 const { ClaudeCodeSession, runOneShot } = require('./claudeCodeEngine');
 const { ApiChat, API_MODELS } = require('./apiEngine');
 const catalog = require('./models');
-const { readMessages, lastContext, digest, findParent } = require('./transcript');
-const { ImageStore, resolveImage } = require('./images');
+const { readMessages, lastContext, digest, findParent, usageOf, shownFiles } = require('./transcript');
+const { ImageStore, resolveMedia } = require('./images');
 const budgetLib = require('./budget');
 const cli = require('./cli');
 const intel = require('./intel');
+const { Tray, toContent, CLAUDE_ACCEPTS } = require('./attachments');
+const { Savings, startSaving } = require('./savings');
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
 const MODELS_TTL_MS = 60 * 60 * 1000;
@@ -25,7 +27,7 @@ const ccId = (sessionId) => 'cc:' + sessionId;
 const PICTURES_NOTE = 'This chat shows pictures. To show the user an image file, write ![what it is](path/to/file.png) in your answer.';
 const DELTA_MS = 16; // streamed text goes to the page at most once per frame
 // What an edit changes in a chat record, to put back when it cannot be sent.
-const EDIT_FIELDS = ['sessions', 'cuts', 'resumeAt', 'compactions', 'seed', 'replaced', 'contextTokens', 'pendingFresh', 'base'];
+const EDIT_FIELDS = ['sessions', 'cuts', 'resumeAt', 'compactions', 'seed', 'replaced', 'contextTokens', 'pendingFresh', 'base', 'saving'];
 const estimateTokens = (text) => Math.ceil(String(text || '').length / 4);
 
 // Claude Code treats short 8.3 paths (C:\Users\ADMINI~1) as suspicious; use the real one.
@@ -46,8 +48,12 @@ class ChatManager {
     this.apiBusy = new Set(); // API chats that are answering
     this.deltas = new Map(); // chatId -> { text, timer }: streamed text not sent to the page yet
     this.images = new ImageStore();
+    this.media = new Map(); // token -> video file the page may play
+    this.mediaKey = crypto.randomBytes(16).toString('hex');
     this.closing = new Map(); // chatId -> promise, while an old Claude Code process exits
     this.modelLists = new Map(); // 'cli:<account>' | 'api' -> { at, list: Promise }
+    this.tray = new Tray(); // attached files that are not sent yet, or whose answer is pending
+    this.savings = new Savings(deps.userData);
     this.promptDir = path.join(deps.userData, 'chat-prompts');
   }
 
@@ -423,6 +429,9 @@ class ChatManager {
       measured = true;
       this.emit(chat.id, 'usage', { ...u, budget: c ? c.budget : null });
     });
+    session.on('request', (u) => this.countRequest(chat.id, u, entry.applied && entry.applied.model));
+    // Its own compaction would have shrunk the uncompacted chat too, so counting starts over.
+    session.on('own-compact', () => { if ((this.chats.get(chat.id) || {}).saving) this.chats.update(chat.id, { saving: null }); });
     session.on('permission', (p) => {
       entry.permissions.set(p.requestId, p);
       this.emit(chat.id, 'permission', p);
@@ -436,6 +445,7 @@ class ChatManager {
       if (entry.undo && this.sessionSaved(chat.id)) entry.undo = null;
       entry.permissions.clear();
       entry.failed = !d.ok;
+      this.releaseFiles(entry, d.ok);
       if (d.ok) this.emit(chat.id, 'done', { stopped: !!d.stopped });
       else this.emit(chat.id, 'error', { message: d.error });
       if (d.ok && !d.stopped) this.afterTurn(chat.id);
@@ -517,38 +527,72 @@ class ChatManager {
 
   saveApi(chat, entry, extraDisplay = []) {
     const st = entry.state;
+    // A failed message that was sent again is only in the history once.
+    if (entry.session.resent && extraDisplay.length && st.display && st.display.length && st.display[st.display.length - 1].role === 'user') st.display = st.display.slice(0, -1);
+    entry.session.resent = false;
     st.display = [...(st.display || []), ...extraDisplay].slice(-400);
     if (this.chats.get(chat.id)) this.chats.writeState(chat.id, { ...entry.session.toJSON(), prefix: st.prefix, display: st.display });
   }
 
-  // ---------- sending ----------
-  async send({ chatId, text }) {
-    const body = String(text || '').trim();
-    if (!body) throw new Error('Empty message');
-    const chat = await this.own(chatId);
-    return this.exclusive(chat.id, () => this.deliver(chat, body));
+  // ---------- attached files ----------
+  // What the model of a chat (or the one picked for a new chat) can read.
+  async reader({ accountId, model, engine }) {
+    const eng = engine === 'api' ? 'api' : 'cli';
+    const m = model ? await this.pickModel(accountId, model, eng) : null;
+    return { engine: eng, label: m ? m.label : 'Claude', accepts: (m && m.accepts) || CLAUDE_ACCEPTS };
   }
 
-  // edit: { messageId, images, undo } when the message replaces an earlier one; its pictures
-  // are sent again with it.
-  async deliver(chat, body, edit = null) {
+  async attach({ accountId, model, engine, file }) {
+    return this.tray.add(file || {}, await this.reader({ accountId, model, engine }));
+  }
+
+  detach(ids) { this.tray.drop(ids); return true; }
+
+  // Files stay until their answer arrives, so a failed message can be sent again.
+  releaseFiles(entry, ok) {
+    if (ok && entry.files) this.tray.drop(entry.files);
+    entry.files = null;
+  }
+
+  // One request to the model: adds what it did not have to read again.
+  countRequest(chatId, usage, applied) {
+    const c = this.chats.get(chatId);
+    if (!c || !c.saving) return;
+    this.chats.update(chatId, { saving: this.savings.request(c.saving, usage, c.model || applied) }, { later: true });
+  }
+
+  // ---------- sending ----------
+  async send({ chatId, text, files }) {
+    const body = String(text || '').trim();
+    const ids = Array.isArray(files) ? files : [];
+    if (!body && !ids.length) throw new Error('Empty message');
+    const chat = await this.own(chatId);
+    return this.exclusive(chat.id, () => this.deliver(chat, body, { ids }));
+  }
+
+  // edit: { messageId, files, attachments, undo } when the message replaces an earlier one;
+  // its files are sent again with it.
+  async deliver(chat, body, { ids = [], edit = null } = {}) {
     if (this.isBusy(chat.id)) throw new Error('Claude is still answering. Stop it or wait.');
+    const attached = ids.length ? this.tray.take(ids, await this.reader(chat)) : [];
+    let content = toContent(attached, body);
+    if (edit && edit.files.length) content = [...edit.files, { type: 'text', text: body }];
     if (this.needsCompact(chat)) {
       await this.compactNow(chat);
       if (!this.chats.get(chat.id)) throw new Error('This chat was closed.');
     }
-    if (chat.title === 'New chat') this.chats.update(chat.id, { title: body.replace(/\s+/g, ' ').slice(0, 60) });
-    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString() };
-    const images = ((edit && edit.images) || []).filter((i) => this.images.get(i.id));
-    const blocks = images.map((i) => this.images.get(i.id)).map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }));
-    if (images.length) userMsg.images = images;
+    if (chat.title === 'New chat') this.chats.update(chat.id, { title: (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60) });
+    // The API engine's history is saved with the chat, so its pictures travel as thumbnails.
+    const files = chat.engine === 'api' ? { attachments: edit ? edit.attachments : attached.map(Tray.meta) } : shownFiles(content, this.images);
+    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString(), images: [], attachments: [], ...files };
     if (chat.engine === 'api') {
       this.apiBusy.add(chat.id);
-      this.runApi(chat, body, userMsg);
+      this.runApi(chat, content, userMsg, ids);
     } else {
       const entry = this.live.get(chat.id) || await this.startCli(chat, edit && edit.undo);
       entry.failed = false;
-      if (!entry.session.send(blocks.length ? [...blocks, { type: 'text', text: body }] : body, userMsg.id)) throw new Error('Claude Code closed. Send the message again.');
+      entry.files = ids;
+      if (!entry.session.send(content, userMsg.id)) throw new Error('Claude Code closed. Send the message again.');
       this.touch(chat.id);
     }
     // Only now is it certain that the message went out; answers always arrive later.
@@ -557,16 +601,17 @@ class ChatManager {
     return { ok: true, chatId: chat.id };
   }
 
-  async runApi(chat, body, userMsg) {
+  async runApi(chat, content, userMsg, ids = []) {
     let entry;
     let ok = false;
     const shown = [userMsg];
     try {
       entry = await this.apiChat(chat);
-      const last = await entry.session.send(body, (type, payload) => {
+      const last = await entry.session.send(content, (type, payload) => {
         if (type === 'message') shown.push(payload.message);
         if (type === 'usage') {
           this.chats.update(chat.id, { contextTokens: payload.contextTokens }, { later: true });
+          this.countRequest(chat.id, payload);
           this.emit(chat.id, 'usage', { ...payload, budget: chat.budget });
         } else this.emit(chat.id, type, payload);
       });
@@ -574,6 +619,7 @@ class ChatManager {
       if (last) this.chats.update(chat.id, { contextTokens: last.contextTokens }, { later: true });
       ok = true;
       this.apiBusy.delete(chat.id);
+      this.tray.drop(ids);
       this.emit(chat.id, 'done', {});
     } catch (e) {
       this.apiBusy.delete(chat.id);
@@ -632,6 +678,7 @@ class ChatManager {
     if (chat.engine === 'api') {
       const client = this.createApiClient();
       const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] });
+      this.savings.spent(usageOf(res.usage), API_MODELS.haiku);
       return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     }
     const acc = this.account(chat.accountId);
@@ -643,6 +690,7 @@ class ChatManager {
       prompt,
       spawnImpl: this.deps.spawnImpl,
     });
+    this.savings.spent(r.usage, 'haiku');
     return r.text;
   }
 
@@ -662,6 +710,7 @@ class ChatManager {
       if (!messages.length) return null;
       const summary = await this.summarize(chat, digest(messages));
       if (!this.chats.get(chatId)) return null; // removed meanwhile
+      const saving = startSaving(chat.saving, 'compact', chat.contextTokens || lastContext(messages));
       const previous = (chat.sessions || [])[chat.sessions.length - 1] || null;
       const seed = budgetLib.seedText(summary, { previousSessionId: previous });
       this.closeLive(chatId);
@@ -671,7 +720,7 @@ class ChatManager {
         entry.state.prefix = await this.apiPrefix(chat);
         entry.session.prefix = entry.state.prefix;
         this.saveApi(chat, entry, [{ id: `summary-${Date.now()}`, role: 'summary', text: summary, tools: [], usage: null, at: new Date().toISOString() }]);
-        this.chats.update(chatId, { contextTokens: estimateTokens(seed) });
+        this.chats.update(chatId, { contextTokens: estimateTokens(seed), saving });
         this.emit(chatId, 'compacted', { summary, newSessionId: null });
         return summary;
       }
@@ -680,7 +729,7 @@ class ChatManager {
       // fromSeed: what the session before was seeded with, for editing a message in it.
       const unused = (chat.compactions || []).find((c) => !c.toSession);
       const compactions = [...(chat.compactions || []).filter((c) => c.toSession), { at: Date.now(), summary, fromSession: previous, fromSeed: (unused ? unused.fromSeed : chat.seed) || null, toSession: null }];
-      this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed), pendingFresh: true, resumeAt: null, base: null });
+      this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed), pendingFresh: true, resumeAt: null, base: null, saving });
       this.emit(chatId, 'compacted', { summary, newSessionId: null });
       return summary;
     } finally {
@@ -713,7 +762,8 @@ class ChatManager {
       title: `Branch: ${String(text || (picked && picked.text) || src.title).replace(/\s+/g, ' ').slice(0, 50)}`,
       parent: { chatId: src.id, messageId: messageId || null },
     });
-    this.chats.update(chat.id, { seed });
+    // Asking in the main chat would have sent everything up to that message.
+    this.chats.update(chat.id, { seed, saving: startSaving(null, 'branch', (picked && picked.usage && picked.usage.contextTokens) || lastContext(upTo)) });
     if (chat.engine === 'api') {
       const entry = await this.apiChat(this.chats.get(chat.id));
       entry.session.compactTo(seed);
@@ -800,10 +850,9 @@ class ChatManager {
       const old = (await this.loadMessages(chat)).find((m) => m.id === messageId);
       const undo = this.snapshot(chat);
       // A rewind that fails changes nothing.
-      if (chat.engine === 'api') await this.rewindApi(chat, messageId);
-      else await this.rewindCli(chat, messageId);
+      const files = chat.engine === 'api' ? await this.rewindApi(chat, messageId) : await this.rewindCli(chat, messageId);
       try {
-        return await this.deliver(chat, body, { messageId, images: old && old.images, undo });
+        return await this.deliver(chat, body, { edit: { messageId, files, attachments: (old && old.attachments) || [], undo } });
       } catch (e) {
         // Nothing was sent, so the chat goes back to how it was.
         this.closeLive(chat.id);
@@ -851,7 +900,10 @@ class ChatManager {
     // Over the budget the next message compacts what is left first, as in any chat.
     const contextTokens = before ? lastContext(await this.loadMessages({ ...chat, ...patch, seed })) : estimateTokens(seed);
     this.closeLive(chat.id);
-    this.chats.update(chat.id, { ...patch, seed, contextTokens, base: null, replaced: [...new Set([...(chat.replaced || []), ...chat.sessions.slice(i)])] });
+    this.chats.update(chat.id, { ...patch, seed, contextTokens, base: null, replaced: [...new Set([...(chat.replaced || []), ...chat.sessions.slice(i)])],
+      // Going back past a compaction brings the old context back: nothing is avoided any more.
+      ...(compactions.length < all.length ? { saving: null } : {}) });
+    return found.files;
   }
 
   async rewindApi(chat, messageId) {
@@ -859,23 +911,31 @@ class ChatManager {
     const shown = entry.state.display || [];
     const at = shown.findIndex((m) => m.id === messageId && m.role === 'user');
     const after = at >= 0 ? shown.slice(at + 1) : [];
-    if (at < 0 || after.some((m) => m.role === 'summary') || !entry.session.rewind(after.filter((m) => m.role === 'user').length)) throw new Error('That message can no longer be edited.');
+    const files = at < 0 || after.some((m) => m.role === 'summary') ? null : entry.session.rewind(after.filter((m) => m.role === 'user').length);
+    if (!files) throw new Error('That message can no longer be edited.');
     entry.state.display = shown.slice(0, at);
     this.saveApi(chat, entry);
     this.chats.update(chat.id, { contextTokens: lastContext(entry.state.display) });
+    return files;
   }
 
   // ---------- pictures ----------
   image(id) { return this.images.url(String(id)); }
 
-  // A picture Claude wrote a path to: { url, path, name } or null when there is none.
+  // A picture or video Claude wrote a path to: { url, path, name, kind } or null when there is
+  // none. A video is played from its file, through an address that only works for it.
   async fileImage({ chatId, file }) {
     const chat = this.chats.get(chatId);
     const folder = chat ? chat.folder : (await this.findSession(String(chatId).slice(3)) || {}).folder;
-    const f = folder && resolveImage(folder, file);
+    const f = folder && resolveMedia(folder, file);
     if (!f) return null;
+    if (f.kind === 'video') {
+      const token = crypto.createHash('sha256').update(this.mediaKey + f.path).digest('hex').slice(0, 32);
+      this.media.set(token, f);
+      return { url: `tally-media://file/${token}`, kind: 'video', path: f.path, name: path.basename(f.path) };
+    }
     const data = await fs.promises.readFile(f.path);
-    return { url: `data:${f.mime};base64,${data.toString('base64')}`, path: f.path, name: path.basename(f.path) };
+    return { url: `data:${f.mime};base64,${data.toString('base64')}`, kind: 'image', path: f.path, name: path.basename(f.path) };
   }
 
   async rename({ chatId, title }) {

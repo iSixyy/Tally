@@ -38,6 +38,14 @@ Pick an account and a folder, and write. Chats are grouped by project folder, an
 - **Effort:** choose from the levels the model supports, or leave it on Auto for the model's own default. Models without an effort setting, such as Haiku 4.5, don't show the control.
 - You can change both in the middle of a chat. What Tally shows is what Claude Code reports it is using, and every answer is labelled with the model that wrote it.
 
+- **Mode:** who approves what. **Ask** checks with you before commands and edits, **Accept edits** only before commands, **Auto** lets Claude Code decide and block risky actions (on models that support it), and **Plan** only reads and proposes a plan for you to approve.
+
+### Files, pictures and editing
+
+- **Attach** images, PDFs and text or code files with the paper clip, by dropping or by pasting. If the chosen model can't read a file, such as an `.mp3`, Tally says so and lists what it accepts.
+- **Pictures and videos** that Claude makes or names show in the chat. Click one to see it full size, zoom, copy it or show it in its folder.
+- **Edit** a message you sent to go back to that point and continue from there. Files Claude already changed are not undone.
+
 ### While Claude works
 
 - A status line says what is happening: waiting, thinking, writing, using a tool, or retrying when the service is busy.
@@ -85,6 +93,7 @@ Pick an account and a folder, and write. Chats are grouped by project folder, an
 - **Project memory:** a short note per project, sent at the start of each Tally chat so Claude doesn't re-read the repository.
 - **Code index:** a local index of a project that Claude Code searches through the Tally MCP server, getting snippets instead of whole files. It skips `.gitignore`d, binary, large and private files such as `.env` and keys.
 - **Model suggestion:** while you write the first message, Tally suggests a lighter or stronger model from simple rules. It never changes your choice.
+- **Savings** (Activity page): what the prompt cache saved, and an estimate of what compaction and branches avoided.
 - **Waste report** (Activity page): how much of your recent chats was old context read again, and what to do about it.
 
 ## AI Hub

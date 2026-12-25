@@ -1,0 +1,45 @@
+/* Files attached to chat messages: the tray above the text box, the drop area and the files
+   of a sent message. Only opacity and transform move. */
+.cp-files { display: flex; flex-direction: column; gap: 6px; }
+.cp-notes, .cp-file-row { display: flex; gap: 6px; }
+.cp-notes { flex-direction: column; }
+.cp-file-row { flex-wrap: wrap; max-height: 132px; overflow-y: auto; }
+.cp-notes:empty, .cp-file-row:empty, .cp-files:not(:has(.cp-file, .cp-filenote)) { display: none; }
+.cp-file { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 5px 5px 5px 6px; border-radius: 12px; background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.09); animation: attachIn 0.2s var(--ease-smooth, ease-out); }
+.cp-file > img, .cp-file > i { width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0; object-fit: cover; }
+.cp-file > i { display: grid; place-items: center; background: rgba(255, 255, 255, 0.07); color: var(--text-2); }
+.cp-file > i svg { width: 16px; height: 16px; }
+.cp-file.loading { padding-right: 12px; }
+.cp-file > span { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.cp-file b, .cp-file em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-file b { font-size: 12px; font-weight: 600; }
+.cp-file em { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.cp-file.bad { border-color: rgba(255, 184, 77, 0.45); background: rgba(255, 184, 77, 0.07); }
+.cp-file.bad em { color: var(--warn); }
+.cp-file button, .cp-filenote button { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; flex-shrink: 0; color: var(--text-3); }
+.cp-file button:hover, .cp-filenote button:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.cp-file button svg, .cp-filenote button svg { width: 12px; height: 12px; }
+.cp-filenote { display: flex; align-items: center; gap: 9px; padding: 7px 7px 7px 10px; border-radius: 11px; font-size: 12px; line-height: 1.4; color: #ffdca3; background: rgba(255, 184, 77, 0.08); border: 1px solid rgba(255, 184, 77, 0.28); animation: attachIn 0.2s var(--ease-smooth, ease-out); }
+.cp-filenote > svg { width: 15px; height: 15px; flex-shrink: 0; color: var(--warn); }
+.cp-filenote span { flex: 1; user-select: text; overflow-wrap: anywhere; }
+.cp-clip { width: 30px; height: 30px; margin-left: -6px; border-radius: 9px; display: grid; place-items: center; color: var(--text-2); flex-shrink: 0; transition: background-color 0.18s, color 0.18s; }
+.cp-clip:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.cp-clip:disabled { opacity: 0.4; cursor: not-allowed; }
+.cp-clip svg { width: 16px; height: 16px; }
+
+.cp-drop { position: absolute; inset: 10px; z-index: 12; display: grid; place-items: center; border-radius: 18px; border: 1.5px dashed rgba(255, 255, 255, 0.35); background: rgba(12, 12, 14, 0.88); opacity: 0; pointer-events: none; transition: opacity 0.18s; }
+.dropping > .cp-drop { opacity: 1; }
+.cp-drop > div { display: flex; flex-direction: column; align-items: center; gap: 5px; transform: scale(0.96); transition: transform 0.22s var(--ease-smooth, ease-out); }
+.dropping > .cp-drop > div { transform: none; }
+.cp-drop svg { width: 26px; height: 26px; }
+.cp-drop b { font-size: 15px; font-weight: 650; }
+.cp-drop span { font-size: 12px; color: var(--text-3); }
+
+.cr-files { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
+.cr-file-img { width: 132px; height: 132px; object-fit: cover; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); }
+.cr-file { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 8px 11px; border-radius: 12px; font-size: 12px; background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.1); }
+.cr-file svg { width: 15px; height: 15px; flex-shrink: 0; }
+.cr-file b { font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cr-file em { font-style: normal; font-size: 10.5px; color: var(--text-3, #66666f); }
+
+@keyframes attachIn { from { opacity: 0; transform: translateY(6px); } }

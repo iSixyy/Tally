@@ -123,7 +123,10 @@ class ClaudeCodeSession extends EventEmitter {
       if (o.permissionMode) this.reportMode(o.permissionMode);
       if (o.status) this.setStatus(o.status === 'compacting' ? 'compacting' : 'requesting');
     } else if (o.subtype === 'api_retry') this.setStatus('retrying', { attempt: Number(o.attempt) || null, max: Number(o.max_retries) || null });
-    else if (o.subtype === 'compact_boundary') this.emit('notice', { text: 'Claude Code compacted its own context.' });
+    else if (o.subtype === 'compact_boundary') {
+      this.emit('own-compact');
+      this.emit('notice', { text: 'Claude Code compacted its own context.' });
+    }
   }
 
   onStream(ev) {
@@ -143,6 +146,7 @@ class ClaudeCodeSession extends EventEmitter {
       const merged = this.state.byMsgId.get(this.turnUsage.id);
       if (merged) { merged.usage = usage; this.emitMessage(merged); }
       this.reportUsage(usage);
+      this.emit('request', usage); // once per request, with its final numbers
     }
   }
 
@@ -244,7 +248,7 @@ class ClaudeCodeSession extends EventEmitter {
     return this.ready;
   }
 
-  // content: text, or content blocks when there are pictures. uuid names the message in
+  // content: text, or content blocks when files are attached. uuid names the message in
   // Claude Code's own history, so it can be found again to edit it.
   send(content, uuid) {
     if (this.closed) return false;

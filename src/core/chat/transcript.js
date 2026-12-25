@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const readline = require('readline');
+const { isLabel, fromContent, attachedBlocks } = require('./attachments');
 
 const MAX_MESSAGES = 400;
 const TOOL_OUTPUT_SHOWN = 4000;
@@ -17,7 +18,7 @@ function cut(text, max) {
 // Text a person typed, without tool results, command echoes or injected reminders.
 function userText(content) {
   const parts = typeof content === 'string' ? [content]
-    : Array.isArray(content) ? content.filter((c) => c && c.type === 'text').map((c) => c.text) : [];
+    : Array.isArray(content) ? content.filter((c) => c && c.type === 'text' && !isLabel(String(c.text))).map((c) => c.text) : [];
   const text = parts.join('\n').trim();
   if (!text) return '';
   if (/^(<command-|<local-command|<bash-|Caveat:|\[Request interrupted by user)/.test(text)) return '';
@@ -38,6 +39,15 @@ function usageOf(u) {
   const cacheWrite = Number(u.cache_creation_input_tokens) || 0;
   const output = Number(u.output_tokens) || 0;
   return { input, cacheRead, cacheWrite, output, contextTokens: input + cacheRead + cacheWrite + output };
+}
+
+// The files of a message for showing it: pictures by id when there is a store for them, the
+// rest as named files.
+function shownFiles(content, store) {
+  const all = fromContent(content);
+  const images = store ? store.fromBlocks(content) : [];
+  const attachments = images.length ? all.filter((a) => a.kind !== 'image') : all;
+  return { ...(images.length ? { images } : {}), ...(attachments.length ? { attachments } : {}) };
 }
 
 // Applies one JSONL record (Claude Code transcript or stream-json output) to a message list.
@@ -61,8 +71,8 @@ function applyRecord(state, o, { keepTools = true } = {}) {
       }
     }
     const text = userText(content);
-    const images = state.images ? state.images.fromBlocks(content) : [];
-    if (text || images.length) state.messages.push({ id: o.uuid || `u${state.messages.length}`, role: 'user', text, tools: [], usage: null, at, ...(images.length ? { images } : {}) });
+    const files = shownFiles(content, state.images);
+    if (text || files.images || files.attachments) state.messages.push({ id: o.uuid || `u${state.messages.length}`, role: 'user', text, tools: [], usage: null, at, ...files });
     return;
   }
   if (o.type !== 'assistant') return;
@@ -134,7 +144,10 @@ function lastContext(messages) {
 function digest(messages, maxChars = 60000) {
   const lines = [];
   for (const m of messages) {
-    if (m.role === 'user') lines.push(`USER: ${m.images && m.images.length ? '[picture attached] ' : ''}${cut(m.text, 3000).text}`);
+    if (m.role === 'user') {
+      const names = [...(m.images && m.images.length ? ['pictures'] : []), ...(m.attachments || []).map((a) => a.name)];
+      lines.push(`USER: ${names.length ? `[attached: ${names.join(', ')}] ` : ''}${cut(m.text, 3000).text}`);
+    }
     else if (m.role === 'summary') lines.push(`EARLIER SUMMARY: ${cut(m.text, 8000).text}`);
     else if (m.role === 'assistant') {
       if (m.text) lines.push(`ASSISTANT: ${cut(m.text, 2500).text}`);
@@ -161,7 +174,7 @@ async function findParent(file, uuid) {
       if (line.includes(uuid)) {
         let o = null;
         try { o = JSON.parse(line); } catch { /* damaged line */ }
-        if (o && o.uuid === uuid && o.type === 'user') return { parent: o.parentUuid || uuidOf(before) };
+        if (o && o.uuid === uuid && o.type === 'user') return { parent: o.parentUuid || uuidOf(before), files: attachedBlocks(o.message && o.message.content) };
       }
       if (line.includes('"uuid":"') && !line.includes('"isSidechain":true')) before = line;
     }
@@ -169,4 +182,4 @@ async function findParent(file, uuid) {
   return null;
 }
 
-module.exports = { findParent, readMessages, applyRecord, newState, usageOf, lastContext, digest, userText, TOOL_OUTPUT_SHOWN };
+module.exports = { findParent, shownFiles, readMessages, applyRecord, newState, usageOf, lastContext, digest, userText, TOOL_OUTPUT_SHOWN };

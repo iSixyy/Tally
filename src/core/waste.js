@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
+const { isLabel } = require('./chat/attachments');
 
 const DAY = 24 * 3600 * 1000;
 const SLICE = 4 * 1024 * 1024;
@@ -84,7 +85,7 @@ async function analyze(file, { budget = DEFAULT_BUDGET } = {}) {
             if (chars > 2000) tools.push({ tool: toolNames.get(c.tool_use_id) || 'tool', chars });
           }
           if (!firstPrompt && Array.isArray(m.content)) {
-            const t = m.content.find((c) => c && c.type === 'text' && typeof c.text === 'string');
+            const t = m.content.find((c) => c && c.type === 'text' && typeof c.text === 'string' && !isLabel(c.text));
             if (t && !o.isMeta) firstPrompt = t.text.slice(0, 120);
           }
         }

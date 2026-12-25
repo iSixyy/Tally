@@ -106,6 +106,7 @@ class ChatStore {
     const chat = this.get(id);
     if (!chat) return null;
     const allowed = ['title', 'model', 'effort', 'mode', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions',
+      'saving', // what compactions and branches avoid re-reading (savings.js)
       'cuts', // { sessionId: message id }: that message and what follows it were edited away
       'resumeAt', // { session, at }: where the next start continues from
       'pendingFresh', // the next start is a new session seeded with `seed`

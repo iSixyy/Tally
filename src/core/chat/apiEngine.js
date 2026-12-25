@@ -10,6 +10,7 @@ const path = require('path');
 const { FileTracker } = require('./fileTracker');
 const { trimOutput } = require('./trim');
 const { usageOf } = require('./transcript');
+const { attachedBlocks } = require('./attachments');
 const { walk } = require('./intel');
 
 const API_MODELS = {
@@ -131,25 +132,30 @@ class ApiChat {
     return open.map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: 'Stopped by the user before this ran.', is_error: true }));
   }
 
-  // Goes back to just before one of the user's messages; fromEnd 0 is the last one.
-  // false when that message is no longer in the context (it was compacted).
+  // Goes back to just before one of the user's messages; fromEnd 0 is the last one. Returns
+  // the files that were attached to it, or null when that message is no longer in the
+  // context (it was compacted).
   rewind(fromEnd) {
     let left = fromEnd;
     for (let i = this.messages.length - 1; i >= 0; i--) {
       const m = this.messages[i];
-      if (m.role !== 'user' || !Array.isArray(m.content) || !m.content.some((b) => b.type === 'text' || b.type === 'image')) continue;
+      if (m.role !== 'user' || !Array.isArray(m.content) || !m.content.some((b) => b.type !== 'tool_result')) continue;
       if (left-- > 0) continue;
       this.messages = this.messages.slice(0, i);
       this.files.reset(); // files read after that point are no longer in context
-      return true;
+      return attachedBlocks(m.content);
     }
-    return false;
+    return null;
   }
 
-  async send(text, emit) {
+  async send(content, emit) {
     const stopped = this.repairDangling();
+    const turn = { role: 'user', content: [...stopped, ...(Array.isArray(content) ? content : [{ type: 'text', text: String(content) }])] };
+    // Sending a failed message again replaces it, so its files are not sent twice.
+    this.resent = JSON.stringify(this.messages[this.messages.length - 1]) === JSON.stringify(turn);
+    if (this.resent) this.messages.pop();
     // Kept even when the request cannot start, so rewind() counts what the page shows.
-    this.messages.push({ role: 'user', content: [...stopped, { type: 'text', text: String(text) }] });
+    this.messages.push(turn);
     const client = this.opts.createClient();
     let last = null;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {

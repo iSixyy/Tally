@@ -544,3 +544,56 @@ test('the API engine goes back too, also after a failed request, and restores on
   await ask(c.id, 'uno', await idOf(c.id, 'one'));
   assert.deepEqual([seen.pop(), await texts(c.id)], [['uno'], ['uno', 'answer 4']]);
 });
+
+test('attached files go with the message, and stay when it fails so it can be sent again', async (t) => {
+  const { m, events, folder, root, until } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  const at = { accountId: 'a1', model: 'claude-opus-5-5', engine: 'cli' };
+  await assert.rejects(m.attach({ ...at, file: { name: 'a.mp3', data: Buffer.from('ID3') } }), /Opus 5\.5 can't read audio/);
+  const f = await m.attach({ ...at, file: { name: 'a.txt', data: Buffer.from('file body') } });
+  const gone = await m.attach({ ...at, file: { name: 'b.txt', data: Buffer.from('b') } });
+  m.detach([gone.id]);
+  await assert.rejects(m.send({ chatId: c.id, text: 'x', files: [gone.id] }), /no longer available/);
+  await assert.rejects(m.send({ chatId: c.id, text: ' ', files: [] }), /Empty message/);
+
+  await m.send({ chatId: c.id, text: 'NOLOGIN', files: [f.id] });
+  await until((e) => e.type === 'error');
+  assert.ok(m.tray.files.has(f.id), 'kept after a failure');
+  events.length = 0;
+  await m.send({ chatId: c.id, text: '', files: [f.id] });
+  await until((e) => e.type === 'done');
+  assert.ok(!m.tray.files.has(f.id), 'forgotten once answered');
+  const user = events.find((e) => e.type === 'message' && e.message.role === 'user').message;
+  assert.deepEqual(user.attachments.map((a) => a.name), ['a.txt']);
+  const sent = fs.readFileSync(path.join(root, 'args.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.content).pop();
+  assert.deepEqual(sent.content, [{ type: 'text', text: '<attached-file name="a.txt">\nfile body\n</attached-file>' }]);
+});
+
+test('requests after a compaction are counted as savings', async (t) => {
+  const { m, folder, events, until } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  m.chats.update(c.id, { saving: { compact: 0, branch: 0, wait: { kind: 'compact', before: 51060 } } });
+  await m.send({ chatId: c.id, text: 'hi' });
+  await until((e) => e.type === 'done');
+  assert.equal(m.chats.get(c.id).saving.compact, 50000); // the fake context is 1060
+  assert.equal(m.savings.summary().days[6].compact, 50000, 'once per request');
+  assert.ok(events.length);
+});
+
+test('an edited message keeps all its files, not only the pictures', async (t) => {
+  const { m, events, folder, until, saveSessions } = setup(t);
+  saveSessions();
+  const at = { accountId: 'a1', model: 'claude-opus-5-5', engine: 'cli' };
+  const c = await m.create({ accountId: 'a1', folder, model: 'opus', engine: 'cli' });
+  const files = [];
+  for (const file of [{ name: 'a.txt', data: Buffer.from('file body') }, { name: 'b.pdf', data: Buffer.from('%PDF-1.4 x') }]) files.push((await m.attach({ ...at, file })).id);
+  await m.send({ chatId: c.id, text: 'read them', files });
+  await until((e) => e.type === 'done');
+  const sent = (await m.open(c.id)).messages.find((x) => x.role === 'user');
+  assert.deepEqual(sent.attachments.map((a) => a.name), ['a.txt', 'b.pdf']);
+  events.length = 0;
+  await m.edit({ chatId: c.id, messageId: sent.id, text: 'read them again' });
+  const again = await until((e) => e.type === 'message' && e.message.role === 'user');
+  assert.deepEqual([again.message.text, again.message.attachments.map((a) => a.name)], ['read them again', ['a.txt', 'b.pdf']]);
+  await until((e) => e.type === 'done');
+});

@@ -2,8 +2,11 @@
 // Main-process side of chats inside Tally: IPC handlers for the chat page and the event
 // stream (channel "chat:event"). Kept apart from main.js; registered with one call.
 
+const fs = require('fs');
 const path = require('path');
-const { shell } = require('electron');
+const { Readable } = require('stream');
+const { shell, protocol } = require('electron');
+const { partOf } = require('./core/chat/images');
 const { ChatManager } = require('./core/chat/manager');
 const { Secrets } = require('./core/secrets');
 const sessions = require('./core/sessions');
@@ -28,6 +31,19 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
     ollamaUrl: () => (store.data.hub && store.data.hub.ollamaUrl) || ollama.DEFAULT_URL,
   });
 
+  // Videos in a chat: tally-media://file/<token>, only for files the engine approved.
+  if (protocol) protocol.handle('tally-media', (req) => {
+    const f = manager.media.get(new URL(req.url).pathname.slice(1));
+    if (!f) return new Response(null, { status: 404 });
+    let size;
+    try { size = fs.statSync(f.path).size; } catch { return new Response(null, { status: 404 }); }
+    const part = partOf(size, req.headers.get('range'));
+    if (part.status === 416) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+    const headers = { 'Content-Type': f.mime, 'Accept-Ranges': 'bytes', 'Content-Length': String(part.end - part.start + 1), 'X-Content-Type-Options': 'nosniff' };
+    if (part.status === 206) headers['Content-Range'] = `bytes ${part.start}-${part.end}/${size}`;
+    return new Response(Readable.toWeb(fs.createReadStream(f.path, { start: part.start, end: part.end })), { status: part.status, headers });
+  });
+
   const handle = (channel, fn) => ipcMain.handle(channel, (_e, arg) => fn(arg || {}));
   handle('chat:accounts', () => manager.accounts());
   ipcMain.handle('chat:models', (_e, accountId) => manager.models(accountId));
@@ -49,6 +65,9 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   ipcMain.handle('chat:remove', (_e, chatId) => manager.remove(chatId));
   handle('chat:route-suggest', (a) => manager.routeSuggest(a));
   handle('chat:permission', (a) => manager.permission(a));
+  handle('chat:attach', (a) => manager.attach(a));
+  ipcMain.handle('chat:detach', (_e, ids) => manager.detach(ids));
+  handle('chat:savings', () => manager.savings.summary());
   handle('chat:settings', () => manager.chats.settings());
   handle('chat:settings-set', (a) => manager.chats.updateSettings(a));
 

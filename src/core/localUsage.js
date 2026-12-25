@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { StringDecoder } = require('string_decoder');
+const { recordCost, cacheSaving } = require('./pricing');
 
 const KEEP_MS = 8 * 24 * 3600 * 1000;
 const HOUR = 3600 * 1000;
@@ -152,6 +153,7 @@ class LocalUsage extends EventEmitter {
       output: u.output_tokens || 0,
       cacheWrite: u.cache_creation_input_tokens || 0,
       cacheRead: u.cache_read_input_tokens || 0,
+      cacheWrite1h: (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0, // part of cacheWrite
     });
     if (t > this.lastActivity) this.lastActivity = t;
     return true;
@@ -199,7 +201,7 @@ class LocalUsage extends EventEmitter {
     for (let i = 6; i >= 0; i--) {
       const d = new Date(startOfToday);
       d.setDate(d.getDate() - i); // not 24 hours each: days change length with daylight saving
-      days.push({ date: localDate(d), start: d.getTime(), ...LocalUsage.empty() });
+      days.push({ date: localDate(d), start: d.getTime(), ...LocalUsage.empty(), cost: 0, cacheSaved: 0 }); // cost and saving in API prices
     }
     // 24 hourly buckets for the sparkline
     const hours = [];
@@ -216,7 +218,11 @@ class LocalUsage extends EventEmitter {
       }
       if (r.t >= startOfToday.getTime()) LocalUsage.add(today, r);
       for (let i = days.length - 1; i >= 0; i--) {
-        if (r.t >= days[i].start) { if (i < days.length) LocalUsage.add(days[i], r); break; }
+        if (r.t < days[i].start) continue;
+        LocalUsage.add(days[i], r);
+        days[i].cost += recordCost(r);
+        days[i].cacheSaved += cacheSaving(r);
+        break;
       }
       const hi = Math.floor((r.t - hours[0].start) / HOUR);
       if (hi >= 0 && hi < 24) hours[hi].total += r.input + r.output + r.cacheWrite + r.cacheRead;

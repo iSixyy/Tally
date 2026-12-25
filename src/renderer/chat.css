@@ -318,3 +318,10 @@
 .cr-model { font-size: 11px; color: var(--text-3); }
 .cm-row .cr-perm { box-sizing: border-box; max-width: calc(100% - 40px); }
 .cm-row .cr-perm-preview code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- user bubble ----------
+   The row must be as wide as the conversation: when it shrinks to its text, the bubble's
+   72% limit is 72% of that text and even one word breaks in two. */
+.cm-row > .cr-msg { width: 100%; }
+.cm-row .cr-msg--user .cr-bubble { max-width: 100%; }
+.cm-row .cr-msg--user .cr-body { overflow-wrap: break-word; }

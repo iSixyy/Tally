@@ -1,5 +1,5 @@
 'use strict';
-/* global state, $, E, main, ANIM, setHTML, toast, ICONS, TallyExt, fillTimes, tally, tipHtml, tipAttr */
+/* global Attach, state, $, E, main, ANIM, setHTML, toast, ICONS, TallyExt, fillTimes, tally, tipHtml, tipAttr */
 // Chat page: pick an account and a model, browse chats in project folders, and talk to the
 // model with a live re-read meter. Talks only to `window.tally.chat` (the chat engine);
 // every call is guarded so the page still explains itself when the engine is missing.
@@ -696,6 +696,18 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       box.innerHTML = s && s.model ? `<div class="cw-suggest lg-chip">${IC.spark}<span>Suggested: <b>${E(s.label || prettyModel(s.model))}</b>${s.reason ? ' — ' + E(s.reason) : ''}</span>${differs && view() !== 'models' ? `<button class="lg-btn lg-btn--ghost" data-chat="model" data-id="${E(s.key)}">Use it</button>` : ''}</div>` : '';
     }
 
+    // ---------- attached files ----------
+    // The tray, the paper clip, pasting and dropping live in attach.js.
+    const attached = Attach.create({
+      call: (...a) => call(...a),
+      errText: (e) => errText(e),
+      pathOf: (file) => (api().pathOf ? api().pathOf(file) : ''),
+      ready: () => view() === 'chat' || (view() === 'new' && !!CH.newFolder),
+      model: () => { const a = active(); return a.id ? findModel(a.id, CH.open ? CH.open.chat.engine : CH.model && CH.model.engine) : null; },
+      target: () => ({ accountId: (CH.open && CH.open.chat.accountId) || CH.accountId, model: active().id, engine: CH.open ? CH.open.chat.engine : CH.model && CH.model.engine }),
+      changed: () => updateEstimate(),
+    });
+
     // ---------- composer ----------
     function drawComposer() {
       const c = $('#chatComposer');
@@ -723,6 +735,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       b.disabled = !busy && !ready;
       refreshChips();
       drawStatus();
+      attached.draw();
       updateEstimate();
       const key = v + ':' + (CH.open ? CH.open.chat.id : CH.newFolder);
       if (ready && (wasOff || CH.composer !== key)) t.focus();
@@ -733,7 +746,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const e = $('#chatEst');
       const t = $('#chatInput');
       if (!e || !t) return;
-      const n = estimateTokens(t.value);
+      const n = estimateTokens(t.value) + attached.tokens();
       e.textContent = n ? '~' + tokens(n) + ' tokens' : '';
     }
 
@@ -1014,23 +1027,24 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       drawAll();
     }
 
-    async function startChat(text) {
+    async function startChat(text, files) {
       const folder = CH.newFolder;
       if (!folder) { toast('Choose a folder first.'); return false; }
       if (!CH.model) { drawAll(); return false; }
       try {
         const chat = await call('create', { accountId: CH.accountId, folder, model: CH.model.id, effort: CH.model.effort || null, mode: CH.mode === 'auto' && !autoOk() ? 'default' : CH.mode, engine: CH.model.engine });
         await openChat(chatIdOf(chat));
-        if (text) await sendText(text);
+        if (!CH.open) return false; // it could not be opened, and already said why
+        await sendText(text, files);
         loadProjects();
         return true;
       } catch (e) { toast(errText(e), 5000); return false; }
     }
 
-    async function sendText(text) {
+    async function sendText(text, files = []) {
       const o = CH.open;
-      if (!o || !text.trim() || o.streaming) return;
-      const m = { id: 'local-' + Date.now(), role: 'user', text, at: Date.now() };
+      if (!o || (!text.trim() && !files.length) || o.streaming) return;
+      const m = { id: 'local-' + Date.now(), role: 'user', text, at: Date.now(), ...(files.length ? { attachments: files } : {}) };
       o.messages.push(m);
       CH.stick = true;
       appendMessage(m);
@@ -1040,7 +1054,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       drawComposer();
       refreshHead();
       try {
-        const r = await call('send', { chatId: o.chat.id, text });
+        const r = await call('send', { chatId: o.chat.id, text, files: files.map((f) => f.id) });
         // Writing in a Claude Code chat makes it a Tally chat with a new id.
         if (r && r.chatId && CH.open === o && o.chat.id !== r.chatId) { o.chat.id = r.chatId; loadProjects(); }
       } catch (e) {
@@ -1424,7 +1438,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (act === 'editsend') { sendEdit(); return; }
       if (act === 'retry') {
         const last = [...o.messages].reverse().find((x) => x.role === 'user');
-        if (last && !o.streaming) sendText(last.text);
+        const files = (last && last.attachments) || [];
+        // Files of a chat that was opened again are not kept, only shown.
+        if (files.some((f) => !f.id)) { toast('Attach the files again to retry.', 4000); return; }
+        if (last && !o.streaming) sendText(last.text, files);
         return;
       }
       if (act === 'branch') {
@@ -1496,7 +1513,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       o.messages.length = at;
       o.from = Math.min(o.from, at);
       document.querySelectorAll('#chatMsgs .cm-row').forEach((r) => { if (Number(r.dataset.i) >= at) r.remove(); });
-      const m = { id: 'local-' + Date.now(), role: 'user', text, at: Date.now(), images: old.images };
+      const m = { id: 'local-' + Date.now(), role: 'user', text, at: Date.now(), images: old.images, attachments: old.attachments };
       o.messages.push(m);
       Object.assign(o, { streaming: true, status: null, streamText: '', usage: null, edit: { id: old.id, text } });
       CH.stick = true;
@@ -1531,16 +1548,19 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     async function submit() {
       const t = $('#chatInput');
       const text = t ? t.value : '';
-      if (!text.trim()) return;
+      if (!text.trim() && !attached.count()) return;
       const v = view();
       if (v !== 'chat' && v !== 'new') return;
       if (CH.open && CH.open.streaming) return;
+      const wait = attached.blocked();
+      if (wait) { toast(wait, 5000); return; }
+      const files = attached.take();
       t.value = '';
       updateEstimate();
       if (v === 'new') {
-        const ok = await startChat(text);
-        if (!ok) { const n = $('#chatInput'); if (n) { n.value = text; updateEstimate(); } }
-      } else sendText(text);
+        const ok = await startChat(text, files);
+        if (!ok) { attached.giveBack(files); const n = $('#chatInput'); if (n) { n.value = text; updateEstimate(); } }
+      } else sendText(text, files);
     }
 
     document.addEventListener('input', (e) => {

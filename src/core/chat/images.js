@@ -8,7 +8,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif' };
+const VIDEOS = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 const MAX_FILE = 25 * 1024 * 1024;
+const MAX_VIDEO = 4 * 1024 * 1024 * 1024;
 const MAX_CACHE = 200 * 1024 * 1024;
 
 class ImageStore {
@@ -55,23 +57,35 @@ class ImageStore {
   }
 }
 
-// An image file on this computer, from a path Claude wrote. Relative paths start at the
+// A picture or video file on this computer, from a path Claude wrote. Relative paths start at the
 // chat's folder. Network paths are refused: just opening one can leak a Windows sign-in.
-function resolveImage(folder, file) {
+function resolveMedia(folder, file) {
   let p = String(file || '').trim();
   if (/^file:/i.test(p)) { try { p = decodeURIComponent(p.replace(/^file:[/]*/i, '')); } catch { return null; } }
   const slash = (c) => c === '/' || c === String.fromCharCode(92);
   const remote = (x) => slash(x[0]) && slash(x[1]);
   if (!p || p.length > 1000 || p.includes(String.fromCharCode(0)) || remote(p) || /^[a-z][a-z0-9+.-]+:/i.test(p)) return null;
-  if (!TYPES[path.extname(p).toLowerCase()]) return null;
+  const typeOf = (x) => { const e = path.extname(x).toLowerCase(); return TYPES[e] || VIDEOS[e] || null; };
+  if (!typeOf(p)) return null;
   const full = path.resolve(folder, p);
   if (remote(full)) return null;
   try {
     const real = fs.realpathSync.native(full);
-    if (remote(real) || !TYPES[path.extname(real).toLowerCase()]) return null;
+    const mime = typeOf(real);
+    if (remote(real) || !mime) return null;
+    const kind = mime.startsWith('video/') ? 'video' : 'image';
     const st = fs.statSync(real);
-    return st.isFile() && st.size > 0 && st.size <= MAX_FILE ? { path: real, mime: TYPES[path.extname(real).toLowerCase()], size: st.size } : null;
+    return st.isFile() && st.size > 0 && st.size <= (kind === 'video' ? MAX_VIDEO : MAX_FILE) ? { path: real, mime, kind, size: st.size } : null;
   } catch { return null; }
 }
 
-module.exports = { ImageStore, resolveImage, TYPES };
+// The part of a file a Range header asks for: { status, start, end }. Seeking in a video needs it.
+function partOf(size, range) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(range || '').trim());
+  if (!m || (!m[1] && !m[2])) return { status: 200, start: 0, end: size - 1 };
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start > end || start >= size ? { status: 416 } : { status: 206, start, end };
+}
+
+module.exports = { ImageStore, resolveMedia, partOf, TYPES };
