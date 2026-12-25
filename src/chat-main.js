@@ -43,6 +43,9 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   ipcMain.handle('chat:remove', (_e, chatId) => manager.remove(chatId));
   handle('chat:route-suggest', (a) => manager.routeSuggest(a));
   handle('chat:permission', (a) => manager.permission(a));
+  handle('chat:attach', (a) => manager.attach(a));
+  ipcMain.handle('chat:detach', (_e, ids) => manager.detach(ids));
+  handle('chat:savings', () => manager.savings.summary());
   handle('chat:settings', () => manager.chats.settings());
   handle('chat:settings-set', (a) => manager.chats.updateSettings(a));
 

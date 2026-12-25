@@ -107,7 +107,9 @@ rl.on('line', (line) => {
   }
   if (m.type !== 'user') return;
   init();
-  const text = String(m.message && m.message.content);
+  const content = m.message && m.message.content;
+  if (process.env.FAKE_LOG && Array.isArray(content)) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ content }) + '\n');
+  const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content);
   if (text.includes('SLOW')) { slow = true; return; }
   if (text.includes('CRASH')) { process.stderr.write('it broke\n'); process.exit(1); }
   if (text.includes('QUIT')) process.exit(0);

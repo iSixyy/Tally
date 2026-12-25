@@ -10,10 +10,12 @@ const { ChatStore } = require('./store');
 const { ClaudeCodeSession, runOneShot } = require('./claudeCodeEngine');
 const { ApiChat, API_MODELS } = require('./apiEngine');
 const catalog = require('./models');
-const { readMessages, lastContext, digest } = require('./transcript');
+const { readMessages, lastContext, digest, usageOf } = require('./transcript');
 const budgetLib = require('./budget');
 const cli = require('./cli');
 const intel = require('./intel');
+const { Tray, toContent, CLAUDE_ACCEPTS } = require('./attachments');
+const { Savings, startSaving } = require('./savings');
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
 const MODELS_TTL_MS = 60 * 60 * 1000;
@@ -38,6 +40,8 @@ class ChatManager {
     this.compacting = new Set();
     this.closing = new Map(); // chatId -> promise, while an old Claude Code process exits
     this.modelLists = new Map(); // 'cli:<account>' | 'api' -> { at, list: Promise }
+    this.tray = new Tray(); // attached files that are not sent yet, or whose answer is pending
+    this.savings = new Savings(deps.userData);
     this.promptDir = path.join(deps.userData, 'chat-prompts');
   }
 
@@ -344,6 +348,9 @@ class ChatManager {
       this.chats.update(chat.id, { contextTokens: u.contextTokens });
       this.emit(chat.id, 'usage', { ...u, budget: c ? c.budget : null });
     });
+    session.on('request', (u) => this.countRequest(chat.id, u, entry.applied && entry.applied.model));
+    // Its own compaction would have shrunk the uncompacted chat too, so counting starts over.
+    session.on('own-compact', () => { if ((this.chats.get(chat.id) || {}).saving) this.chats.update(chat.id, { saving: null }); });
     session.on('permission', (p) => {
       entry.permissions.set(p.requestId, p);
       this.emit(chat.id, 'permission', p);
@@ -355,6 +362,7 @@ class ChatManager {
       this.touch(chat.id);
       entry.permissions.clear();
       entry.failed = !d.ok;
+      this.releaseFiles(entry, d.ok);
       if (d.ok) this.emit(chat.id, 'done', { stopped: !!d.stopped });
       else this.emit(chat.id, 'error', { message: d.error });
       if (d.ok && !d.stopped) this.afterTurn(chat.id);
@@ -426,50 +434,83 @@ class ChatManager {
     this.chats.writeState(chat.id, { ...entry.session.toJSON(), prefix: st.prefix, display: st.display });
   }
 
+  // ---------- attached files ----------
+  // What the model of a chat (or the one picked for a new chat) can read.
+  async reader({ accountId, model, engine }) {
+    const eng = engine === 'api' ? 'api' : 'cli';
+    const m = model ? await this.pickModel(accountId, model, eng) : null;
+    return { engine: eng, label: m ? m.label : 'Claude', accepts: (m && m.accepts) || CLAUDE_ACCEPTS };
+  }
+
+  async attach({ accountId, model, engine, file }) {
+    return this.tray.add(file || {}, await this.reader({ accountId, model, engine }));
+  }
+
+  detach(ids) { this.tray.drop(ids); return true; }
+
+  // Files stay until their answer arrives, so a failed message can be sent again.
+  releaseFiles(entry, ok) {
+    if (ok && entry.files) this.tray.drop(entry.files);
+    entry.files = null;
+  }
+
+  // One request to the model: adds what it did not have to read again.
+  countRequest(chatId, usage, applied) {
+    const c = this.chats.get(chatId);
+    if (!c || !c.saving) return;
+    this.chats.update(chatId, { saving: this.savings.request(c.saving, usage, c.model || applied) });
+  }
+
   // ---------- sending ----------
-  async send({ chatId, text }) {
+  async send({ chatId, text, files }) {
     const body = String(text || '').trim();
-    if (!body) throw new Error('Empty message');
+    const ids = Array.isArray(files) ? files : [];
+    if (!body && !ids.length) throw new Error('Empty message');
     let chat = await this.own(chatId);
     if (this.compacting.has(chat.id)) throw new Error('This chat is being compacted; try again in a moment.');
+    const attached = ids.length ? this.tray.take(ids, await this.reader(chat)) : [];
+    const content = toContent(attached, body);
     if (budgetLib.shouldCompact(chat.contextTokens, chat.budget)) {
       await this.compact(chat.id);
       chat = this.chats.get(chat.id);
     }
-    if (chat.title === 'New chat') this.chats.update(chat.id, { title: body.replace(/\s+/g, ' ').slice(0, 60) });
-    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString() };
+    if (chat.title === 'New chat') this.chats.update(chat.id, { title: (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60) });
+    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString(), ...(attached.length ? { attachments: attached.map(Tray.meta) } : {}) };
     if (chat.engine === 'api') {
       const live = this.live.get(chat.id);
       if (live && live.busy) throw new Error('Still answering. Stop it or wait.');
       this.emit(chat.id, 'message', { message: userMsg });
-      this.runApi(chat, body, userMsg);
+      this.runApi(chat, content, userMsg, ids);
     } else {
       let entry = this.live.get(chat.id);
       if (!entry) entry = await this.startCli(chat);
       if (entry.session.busy) throw new Error('Claude is still answering. Stop it or wait.');
       this.emit(chat.id, 'message', { message: userMsg });
       entry.failed = false;
-      if (!entry.session.send(body)) throw new Error('Claude Code closed. Send the message again.');
+      entry.files = ids;
+      if (!entry.session.send(content)) throw new Error('Claude Code closed. Send the message again.');
       this.touch(chat.id);
     }
     return { ok: true, chatId: chat.id };
   }
 
-  async runApi(chat, body, userMsg) {
+  async runApi(chat, content, userMsg, ids = []) {
     let entry;
     try {
       entry = await this.apiChat(chat);
       entry.busy = true;
       const shown = [userMsg];
-      const last = await entry.session.send(body, (type, payload) => {
+      const last = await entry.session.send(content, (type, payload) => {
         if (type === 'message') shown.push(payload.message);
         if (type === 'usage') {
           this.chats.update(chat.id, { contextTokens: payload.contextTokens });
+          this.countRequest(chat.id, payload);
           this.emit(chat.id, 'usage', { ...payload, budget: chat.budget });
         } else this.emit(chat.id, type, payload);
       });
       this.saveApi(chat, entry, shown);
       if (last) this.chats.update(chat.id, { contextTokens: last.contextTokens });
+      this.tray.drop(ids);
       this.emit(chat.id, 'done', {});
       this.afterTurn(chat.id);
     } catch (e) {
@@ -521,6 +562,7 @@ class ChatManager {
     if (chat.engine === 'api') {
       const client = this.createApiClient();
       const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] });
+      this.savings.spent(usageOf(res.usage), API_MODELS.haiku);
       return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     }
     const acc = this.account(chat.accountId);
@@ -532,6 +574,7 @@ class ChatManager {
       prompt,
       spawnImpl: this.deps.spawnImpl,
     });
+    this.savings.spent(r.usage, 'haiku');
     return r.text;
   }
 
@@ -546,6 +589,7 @@ class ChatManager {
       const messages = await this.loadMessages(chat);
       if (!messages.length) return null;
       const summary = await this.summarize(chat, digest(messages));
+      const saving = startSaving(chat.saving, 'compact', chat.contextTokens || lastContext(messages));
       const previous = (chat.sessions || [])[chat.sessions.length - 1] || null;
       const seed = budgetLib.seedText(summary, { previousSessionId: previous });
       this.closeLive(chatId);
@@ -555,13 +599,13 @@ class ChatManager {
         entry.state.prefix = await this.apiPrefix(chat);
         entry.session.prefix = entry.state.prefix;
         this.saveApi(chat, entry, [{ id: `summary-${Date.now()}`, role: 'summary', text: summary, tools: [], usage: null, at: new Date().toISOString() }]);
-        this.chats.update(chatId, { contextTokens: estimateTokens(seed) });
+        this.chats.update(chatId, { contextTokens: estimateTokens(seed), saving });
         this.emit(chatId, 'compacted', { summary, newSessionId: null });
         return summary;
       }
       // Engine B: the next start is a fresh session seeded with the summary.
       const compactions = [...(chat.compactions || []), { at: Date.now(), summary, fromSession: previous, toSession: null }];
-      this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed) });
+      this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed), saving });
       const c = this.chats.get(chatId);
       c.pendingFresh = true;
       this.chats.save();
@@ -597,7 +641,8 @@ class ChatManager {
       title: `Branch: ${String(text || (picked && picked.text) || src.title).replace(/\s+/g, ' ').slice(0, 50)}`,
       parent: { chatId: src.id, messageId: messageId || null },
     });
-    this.chats.update(chat.id, { seed });
+    // Asking in the main chat would have sent everything up to that message.
+    this.chats.update(chat.id, { seed, saving: startSaving(null, 'branch', (picked && picked.usage && picked.usage.contextTokens) || lastContext(upTo)) });
     if (chat.engine === 'api') {
       const entry = await this.apiChat(this.chats.get(chat.id));
       entry.session.compactTo(seed);

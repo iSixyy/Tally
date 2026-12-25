@@ -24,12 +24,23 @@ const DEFAULT_SETTINGS = {
   launchAtLogin: false,
   terminal: 'cmd', // cmd | powershell
   alwaysOnTop: false,
+  animations: 'system', // system (Windows' own setting) | on | off
   shareHistory: true, // every account reads and writes the same chat history
 };
 
 // Every 5 minutes at most: the usage service limits accounts that ask too often (HTTP 429).
 function clampInterval(seconds) {
   return Math.min(900, Math.max(300, Number(seconds) || DEFAULT_SETTINGS.interval));
+}
+
+// The Chromium switch for the animations setting, or null to follow Windows. It is needed
+// before the app is ready, so it reads the settings file by itself.
+function motionSwitch(userData) {
+  try {
+    const { settings } = JSON.parse(fs.readFileSync(path.join(userData, 'tally.json'), 'utf8'));
+    if (settings.animations === 'on') return 'force-prefers-no-reduced-motion';
+    return settings.animations === 'off' ? 'force-prefers-reduced-motion' : null;
+  } catch { return null; }
 }
 
 function norm(p) {
@@ -220,4 +231,4 @@ function newManagedDir(label) {
   return dir;
 }
 
-module.exports = { Store, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR, MANAGED_ROOT, PALETTE };
+module.exports = { Store, motionSwitch, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR, MANAGED_ROOT, PALETTE };

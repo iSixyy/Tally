@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const readline = require('readline');
+const { isLabel, fromContent } = require('./attachments');
 
 const MAX_MESSAGES = 400;
 const TOOL_OUTPUT_SHOWN = 4000;
@@ -17,7 +18,7 @@ function cut(text, max) {
 // Text a person typed, without tool results, command echoes or injected reminders.
 function userText(content) {
   const parts = typeof content === 'string' ? [content]
-    : Array.isArray(content) ? content.filter((c) => c && c.type === 'text').map((c) => c.text) : [];
+    : Array.isArray(content) ? content.filter((c) => c && c.type === 'text' && !isLabel(String(c.text))).map((c) => c.text) : [];
   const text = parts.join('\n').trim();
   if (!text) return '';
   if (/^(<command-|<local-command|<bash-|Caveat:|\[Request interrupted by user)/.test(text)) return '';
@@ -59,7 +60,8 @@ function applyRecord(state, o, { keepTools = true } = {}) {
       }
     }
     const text = userText(content);
-    if (text) state.messages.push({ id: o.uuid || `u${state.messages.length}`, role: 'user', text, tools: [], usage: null, at });
+    const attachments = fromContent(content);
+    if (text || attachments.length) state.messages.push({ id: o.uuid || `u${state.messages.length}`, role: 'user', text, tools: [], usage: null, at, ...(attachments.length ? { attachments } : {}) });
     return;
   }
   if (o.type !== 'assistant') return;
@@ -125,7 +127,7 @@ function lastContext(messages) {
 function digest(messages, maxChars = 60000) {
   const lines = [];
   for (const m of messages) {
-    if (m.role === 'user') lines.push(`USER: ${cut(m.text, 3000).text}`);
+    if (m.role === 'user') lines.push(`USER: ${m.attachments ? `[attached: ${m.attachments.map((a) => a.name).join(', ')}] ` : ''}${cut(m.text, 3000).text}`);
     else if (m.role === 'summary') lines.push(`EARLIER SUMMARY: ${cut(m.text, 8000).text}`);
     else if (m.role === 'assistant') {
       if (m.text) lines.push(`ASSISTANT: ${cut(m.text, 2500).text}`);

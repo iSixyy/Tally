@@ -109,7 +109,10 @@ class ClaudeCodeSession extends EventEmitter {
       this.emit('session', { sessionId: o.session_id, model: o.model || null });
     } else if (o.subtype === 'status' && o.status) this.setStatus(o.status === 'compacting' ? 'compacting' : 'requesting');
     else if (o.subtype === 'api_retry') this.setStatus('retrying', { attempt: Number(o.attempt) || null, max: Number(o.max_retries) || null });
-    else if (o.subtype === 'compact_boundary') this.emit('notice', { text: 'Claude Code compacted its own context.' });
+    else if (o.subtype === 'compact_boundary') {
+      this.emit('own-compact');
+      this.emit('notice', { text: 'Claude Code compacted its own context.' });
+    }
   }
 
   onStream(ev) {
@@ -129,6 +132,7 @@ class ClaudeCodeSession extends EventEmitter {
       const merged = this.state.byMsgId.get(this.turnUsage.id);
       if (merged) { merged.usage = usage; this.emitMessage(merged); }
       this.reportUsage(usage);
+      this.emit('request', usage); // once per request, with its final numbers
     }
   }
 
@@ -226,12 +230,13 @@ class ClaudeCodeSession extends EventEmitter {
     return this.ready;
   }
 
-  send(text) {
+  // content: the text, or a list of content blocks when files are attached.
+  send(content) {
     if (this.closed) return false;
     this.initialize();
     this.busy = true;
     this.stopping = false;
-    return this.write({ type: 'user', message: { role: 'user', content: String(text) } });
+    return this.write({ type: 'user', message: { role: 'user', content: Array.isArray(content) ? content : String(content) } });
   }
 
   interrupt() {

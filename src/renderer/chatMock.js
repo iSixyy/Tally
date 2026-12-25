@@ -47,6 +47,11 @@
       setTimeout(() => emit({ chatId, type: 'usage', input: 2100, cacheRead: 152000, cacheWrite: 1200, output: 420, contextTokens: 165300, budget: 200000 }), 60 * words.length);
       setTimeout(() => emit({ chatId, type: 'done' }), 60 * words.length + 50);
     },
+    attach: async ({ file }) => {
+      if (/\.mp3$/i.test(file.name)) throw new Error("Opus 5.5 can't read audio (.mp3). It accepts images (PNG, JPG, GIF, WebP), PDFs and text and code files.");
+      return { id: 'f' + Math.random(), name: file.name, kind: file.thumb ? 'image' : /\.pdf$/i.test(file.name) ? 'pdf' : 'text', size: file.size, tokens: 100, thumb: file.thumb || null, byPath: false };
+    },
+    detach: async () => true,
     stop: async () => {}, compact: async () => {},
     setModel: async ({ chatId, model }) => { const c = (chats[chatId] || {}).chat; if (c) c.model = model; return c; },
     setEffort: async ({ chatId, effort }) => { const c = (chats[chatId] || {}).chat; if (c) c.effort = effort; return c; },

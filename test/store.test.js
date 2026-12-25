@@ -95,3 +95,13 @@ test('moves first-theme default colors to the onyx palette once, keeping custom 
   s.flush();
   assert.equal(new Store(ud).accounts[0].color, '#FF8A5B', 'runs only once');
 });
+
+test('the animations setting becomes a start switch, and follows Windows by default', () => {
+  const { motionSwitch } = require('../src/core/store');
+  const dir = tmpDir('motion');
+  assert.equal(motionSwitch(dir), null);
+  for (const [value, expected] of [['on', 'force-prefers-no-reduced-motion'], ['off', 'force-prefers-reduced-motion'], ['system', null], ['toString', null]]) {
+    fs.writeFileSync(path.join(dir, 'tally.json'), JSON.stringify({ settings: { animations: value } }));
+    assert.equal(motionSwitch(dir), expected);
+  }
+});

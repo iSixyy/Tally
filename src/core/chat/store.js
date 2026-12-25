@@ -83,7 +83,7 @@ class ChatStore {
   update(id, patch) {
     const chat = this.get(id);
     if (!chat) return null;
-    const allowed = ['title', 'model', 'effort', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions'];
+    const allowed = ['title', 'model', 'effort', 'budget', 'sessions', 'contextTokens', 'seed', 'compactions', 'saving'];
     for (const k of allowed) if (k in patch) chat[k] = k === 'budget' ? clampBudget(patch[k]) : patch[k];
     chat.updatedAt = Date.now();
     this.save();

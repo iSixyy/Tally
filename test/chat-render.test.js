@@ -165,3 +165,12 @@ test('summary divider and streaming caret', () => {
 test('only copy and toggle are handled by the renderer', () => {
   assert.deepEqual([...R.HANDLED_ACTIONS], ['copy', 'toggle']);
 });
+
+test('files of a sent message show as a picture or a named chip', () => {
+  const thumb = 'data:image/png;base64,AAAA';
+  const h = R.message({ id: 'u', role: 'user', text: '', attachments: [{ name: 'a.png', kind: 'image', thumb }, { name: '<b>.pdf', kind: 'pdf' }] });
+  assert.match(h, /cr-file-img/);
+  assert.match(h, /&lt;b&gt;\.pdf/);
+  assert.doesNotMatch(h, /cr-bubble/, 'no empty bubble');
+  assertSafe(R.message({ id: 'u', role: 'user', text: 'x', attachments: [{ name: 'a', kind: 'image', thumb: '"><script>x</script>' }] }));
+});

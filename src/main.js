@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const { duration } = require('./core/duration');
 const { spawn } = require('child_process');
-const { Store, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR } = require('./core/store');
+const { Store, motionSwitch, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR } = require('./core/store');
 const sharing = require('./core/sharing');
 const sessions = require('./core/sessions');
 const { LocalUsage } = require('./core/localUsage');
@@ -30,6 +30,8 @@ else app.on('second-instance', () => showWindow());
 app.setAppUserModelId('local.tally.monitor');
 // Isolated profile for testing; never set in normal use.
 if (process.env.TALLY_USER_DATA) app.setPath('userData', process.env.TALLY_USER_DATA);
+const motion = motionSwitch(app.getPath('userData'));
+if (motion) app.commandLine.appendSwitch(motion);
 
 let win = null;
 let tray = null;
@@ -368,11 +370,12 @@ function registerIpc() {
   ipcMain.handle('state:get', () => fullState());
 
   ipcMain.handle('settings:update', (_e, patch) => {
-    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop'];
+    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations'];
     const clean = {};
     for (const k of allowed) if (k in patch) clean[k] = patch[k];
     if ('interval' in clean) clean.interval = clampInterval(clean.interval);
     if ('warnAt' in clean) clean.warnAt = Math.min(99, Math.max(10, Number(clean.warnAt) || 80));
+    if ('animations' in clean && !['system', 'on', 'off'].includes(clean.animations)) delete clean.animations;
     const s = store.updateSettings(clean);
     if ('launchAtLogin' in clean) {
       app.setLoginItemSettings(loginItem(s.launchAtLogin));

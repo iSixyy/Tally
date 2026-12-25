@@ -131,10 +131,13 @@ class ApiChat {
     return open.map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: 'Stopped by the user before this ran.', is_error: true }));
   }
 
-  async send(text, emit) {
+  async send(content, emit) {
     const client = this.opts.createClient();
     const stopped = this.repairDangling();
-    this.messages.push({ role: 'user', content: [...stopped, { type: 'text', text: String(text) }] });
+    const turn = { role: 'user', content: [...stopped, ...(Array.isArray(content) ? content : [{ type: 'text', text: String(content) }])] };
+    // Sending a failed message again replaces it, so its files are not sent twice.
+    if (JSON.stringify(this.messages[this.messages.length - 1]) === JSON.stringify(turn)) this.messages.pop();
+    this.messages.push(turn);
     let last = null;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const model = apiModel(this.model);

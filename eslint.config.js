@@ -23,7 +23,7 @@ module.exports = [
   },
   {
     files: ['src/renderer/app.js'],
-    languageOptions: { globals: { Fmt: 'readonly', tally: 'readonly', Hub: 'readonly' } },
+    languageOptions: { globals: { Fmt: 'readonly', tally: 'readonly', Hub: 'readonly', SavingsUI: 'readonly' } },
   },
   {
     // hub.js runs after app.js in the same page and uses its helpers.
