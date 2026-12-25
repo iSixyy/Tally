@@ -9,20 +9,23 @@ const crypto = require('crypto');
 const { ChatStore } = require('./store');
 const { ClaudeCodeSession, runOneShot } = require('./claudeCodeEngine');
 const { ApiChat, API_MODELS } = require('./apiEngine');
+const catalog = require('./models');
 const { readMessages, lastContext, digest } = require('./transcript');
 const budgetLib = require('./budget');
 const cli = require('./cli');
 const intel = require('./intel');
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
-const CLI_MODELS = [
-  { id: 'opus', label: 'Opus', engine: 'cli' },
-  { id: 'sonnet', label: 'Sonnet', engine: 'cli' },
-  { id: 'haiku', label: 'Haiku', engine: 'cli' },
-];
+const MODELS_TTL_MS = 60 * 60 * 1000;
+const LIMIT_NAMES = { five_hour: 'session limit', seven_day: 'weekly limit', seven_day_opus: 'weekly Opus limit', seven_day_sonnet: 'weekly Sonnet limit' };
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const ccId = (sessionId) => 'cc:' + sessionId;
 const estimateTokens = (text) => Math.ceil(String(text || '').length / 4);
+
+// Claude Code treats short 8.3 paths (C:\Users\ADMINI~1) as suspicious; use the real one.
+function longPath(folder) {
+  try { return fs.realpathSync.native(folder); } catch { return folder; }
+}
 
 class ChatManager {
   // deps: { userData, store, snapshot(accountId), isDefaultDir, emit(event),
@@ -33,6 +36,8 @@ class ChatManager {
     this.chats = deps.chatStore || new ChatStore(deps.userData);
     this.live = new Map(); // chatId -> { kind: 'cli'|'api', session, timer, permissions: Map }
     this.compacting = new Set();
+    this.closing = new Map(); // chatId -> promise, while an old Claude Code process exits
+    this.modelLists = new Map(); // 'cli:<account>' | 'api' -> { at, list: Promise }
     this.promptDir = path.join(deps.userData, 'chat-prompts');
   }
 
@@ -44,8 +49,12 @@ class ChatManager {
     return a;
   }
 
-  claudePath() {
-    const p = this.deps.claudePath || cli.findClaude();
+  // Looked up again every hour, or at once if the file is gone (Claude Code updates itself).
+  async claudePath() {
+    if (this.deps.claudePath) return this.deps.claudePath;
+    if (this.cliFile && Date.now() - this.cliFile.at < MODELS_TTL_MS && fs.existsSync(this.cliFile.path)) return this.cliFile.path;
+    const p = await cli.newestClaude();
+    this.cliFile = p ? { path: p, at: Date.now() } : null;
     if (!p) throw new Error('Claude Code was not found. Install it, sign in, and try again.');
     return p;
   }
@@ -72,17 +81,62 @@ class ChatManager {
     });
   }
 
-  models(accountId) {
-    this.account(accountId);
-    const list = CLI_MODELS.map((m) => ({ ...m }));
-    if (this.apiKey()) {
-      list.push(
-        { id: API_MODELS.opus, label: 'Opus (API key)', engine: 'api' },
-        { id: API_MODELS.sonnet, label: 'Sonnet (API key)', engine: 'api' },
-        { id: API_MODELS.haiku, label: 'Haiku (API key)', engine: 'api' },
-      );
-    }
+  // Keeps a list for an hour; a failed request is not kept, so the next call tries again.
+  cachedList(key, load) {
+    const hit = this.modelLists.get(key);
+    if (hit && Date.now() - hit.at < MODELS_TTL_MS) return hit.list;
+    const list = load();
+    this.modelLists.set(key, { at: Date.now(), list });
+    list.catch(() => { const cur = this.modelLists.get(key); if (cur && cur.list === list) this.modelLists.delete(key); });
     return list;
+  }
+
+  cliModels(acc) {
+    return this.cachedList('cli:' + acc.id, async () => {
+      fs.mkdirSync(this.deps.userData, { recursive: true });
+      return catalog.askCli({
+        claudePath: await this.claudePath(),
+        cwd: this.deps.userData, // neutral folder: no project settings
+        env: cli.cliEnv({ configDir: acc.configDir, isDefault: this.deps.isDefaultDir(acc.configDir) }),
+        spawnImpl: this.deps.spawnImpl,
+      });
+    });
+  }
+
+  apiModels() {
+    const id = crypto.createHash('sha256').update(String(this.apiKey())).digest('hex').slice(0, 16);
+    return this.cachedList('api:' + id, async () => {
+      const found = [];
+      for await (const m of this.createApiClient().models.list({ limit: 100 })) found.push(m);
+      return catalog.fromApi(found);
+    });
+  }
+
+  // What this account can really use: Claude Code's own list, plus the API's when there is a
+  // key. A list that cannot be read shows as a disabled entry with the reason.
+  async models(accountId) {
+    const acc = this.account(accountId);
+    const [own, api] = await Promise.allSettled([this.cliModels(acc), this.apiKey() ? this.apiModels() : Promise.resolve([])]);
+    if (own.status === 'rejected' && !(api.status === 'fulfilled' && api.value.length)) throw own.reason;
+    const failed = (engine, label, e) => ({ key: engine + ':unavailable', id: null, label, description: e.message, engine, efforts: [], disabled: true });
+    return [
+      ...(own.status === 'fulfilled' ? own.value : [failed('cli', 'Claude Code models unavailable', own.reason)]),
+      ...(api.status === 'fulfilled' ? api.value : [failed('api', 'API key models unavailable', api.reason)]),
+    ];
+  }
+
+  // The listed model for an id, or an error: a chat never runs with a made-up model.
+  async pickModel(accountId, model, engine) {
+    const list = engine === 'api' ? await this.apiModels() : await this.cliModels(this.account(accountId));
+    const m = catalog.findModel(list, model, engine);
+    if (!m) throw new Error(`${catalog.prettyModel(model) || 'That model'} is not available for this account. Pick another model.`);
+    return m;
+  }
+
+  checkEffort(m, effort) {
+    if (!effort) return null;
+    if (!m.efforts.includes(effort)) throw new Error(m.efforts.length ? `${m.label} supports these effort levels: ${m.efforts.join(', ')}.` : `${m.label} has no effort setting.`);
+    return effort;
   }
 
   async projects(accountId) {
@@ -94,7 +148,7 @@ class ChatManager {
       groups.get(key).chats.push(chat);
     };
     for (const c of this.chats.list().filter((x) => x.accountId === accountId)) {
-      add(c.folder, { id: c.id, title: c.title, updatedAt: c.updatedAt, source: 'tally', engine: c.engine, model: c.model, contextTokens: c.contextTokens || 0 });
+      add(c.folder, { id: c.id, title: c.title, updatedAt: c.updatedAt, source: 'tally', engine: c.engine, model: c.model, effort: c.effort || null, contextTokens: c.contextTokens || 0 });
     }
     let sessions;
     try { sessions = await this.deps.listSessions(this.deps.store.accounts); } catch { sessions = []; }
@@ -109,12 +163,17 @@ class ChatManager {
   }
 
   // ---------- chats ----------
-  create({ accountId, folder, model, engine }) {
+  async create({ accountId, folder, model, effort, engine }) {
     this.account(accountId);
     if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new Error('That folder does not exist.');
     const eng = engine === 'api' ? 'api' : 'cli';
     if (eng === 'api' && !this.apiKey()) throw new Error('Add an Anthropic API key on the AI Hub to use the API engine.');
-    return this.chats.create({ accountId, folder, model: model || 'sonnet', engine: eng });
+    if (!model) {
+      if (eng === 'api') throw new Error('Pick a model first.');
+      return this.chats.create({ accountId, folder, engine: eng });
+    }
+    const m = await this.pickModel(accountId, model, eng);
+    return this.chats.create({ accountId, folder, model: m.id, effort: this.checkEffort(m, effort), engine: eng });
   }
 
   transcriptFiles(chat) {
@@ -151,14 +210,42 @@ class ChatManager {
       const roots = s.accountIds.map((id) => this.deps.store.find(id)).filter(Boolean).map((a) => this.deps.realProjects(a)).filter(Boolean);
       const file = this.deps.findTranscript(roots, sid);
       const messages = file ? await readMessages([file]) : [];
-      const chat = { id: chatId, title: s.name || s.title || 'Untitled chat', accountId: s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
-      return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget } };
+      const chat = { id: chatId, title: s.name || s.title || 'Untitled chat', accountId: s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
+      return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget }, busy: false, pending: [] };
     }
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error('Unknown chat');
     const messages = await this.loadMessages(chat);
     const tokens = chat.contextTokens || lastContext(messages);
-    return { chat: { ...chat, source: 'tally' }, messages, context: { tokens, budget: chat.budget } };
+    // What is still going on, for a page that left this chat and came back.
+    const live = this.live.get(chatId);
+    const busy = !!live && (live.kind === 'cli' ? live.session.busy : !!live.busy);
+    return {
+      chat: { ...chat, source: 'tally', applied: (live && live.applied) || null },
+      messages,
+      context: { tokens, budget: chat.budget },
+      busy,
+      pending: live ? [...live.permissions.values()] : [],
+    };
+  }
+
+  // The model that wrote the last answer.
+  lastModel(messages) {
+    const m = [...messages].reverse().find((x) => x.role === 'assistant' && x.model);
+    return m ? m.model : null;
+  }
+
+  // The Tally record of a chat, adopting a Claude Code one first. The window is told the
+  // new id before anything else uses it.
+  async own(chatId) {
+    if (!String(chatId).startsWith('cc:')) {
+      const chat = this.chats.get(chatId);
+      if (!chat) throw new Error('Unknown chat');
+      return chat;
+    }
+    const chat = await this.adopt(chatId);
+    this.emit(chatId, 'adopted', { newChatId: chat.id });
+    return chat;
   }
 
   async findSession(sid) {
@@ -177,7 +264,11 @@ class ChatManager {
     if (s.open) throw new Error('That chat is open in Claude Code right now. Close it there first.');
     const accountId = (s.ownerId && this.deps.store.find(s.ownerId)) ? s.ownerId : s.accountIds.find((id) => this.deps.store.find(id));
     if (!accountId) throw new Error('No account in Tally shares this chat.');
-    const chat = this.chats.create({ accountId, folder: s.folder, model: 'sonnet', engine: 'cli', title: s.name || s.title || 'Untitled chat', sessions: [sid] });
+    // Keep the model the chat was using if the account still has it, else Claude Code's default.
+    const file = this.deps.findTranscript([this.deps.realProjects(this.account(accountId))].filter(Boolean), sid);
+    const used = file ? this.lastModel(await readMessages([file])) : null;
+    const model = used ? await this.pickModel(accountId, used, 'cli').then((m) => m.id, () => null) : null;
+    const chat = this.chats.create({ accountId, folder: s.folder, model, engine: 'cli', title: s.name || s.title || 'Untitled chat', sessions: [sid] });
     return chat;
   }
 
@@ -195,25 +286,36 @@ class ChatManager {
   }
 
   async startCli(chat) {
+    if (this.closing.has(chat.id)) await this.closing.get(chat.id);
     const acc = this.account(chat.accountId);
     const settings = this.chats.settings();
-    const resumeId = chat.pendingFresh ? null : (chat.sessions || [])[chat.sessions.length - 1] || null;
+    if (!fs.existsSync(chat.folder)) throw new Error(`The folder of this chat no longer exists: ${chat.folder}`);
+    if (chat.model) {
+      // Chats saved with a short alias, or with a model that was retired since.
+      const m = await this.pickModel(chat.accountId, chat.model, 'cli');
+      const effort = m.efforts.includes(chat.effort) ? chat.effort : null;
+      if (m.id !== chat.model || effort !== (chat.effort || null)) this.chats.update(chat.id, { model: m.id, effort });
+    }
+    let resumeId = chat.pendingFresh ? null : (chat.sessions || [])[chat.sessions.length - 1] || null;
+    // A session stopped before it saved anything cannot be resumed.
+    if (resumeId && !this.deps.findTranscript([this.deps.realProjects(acc)].filter(Boolean), resumeId)) resumeId = null;
     if (resumeId) {
       // Two windows writing to the same chat would corrupt it.
       const open = await this.findSession(resumeId);
       if (open && open.open) throw new Error('This chat is open in Claude Code right now. Close it there first.');
     }
     const session = new ClaudeCodeSession({
-      claudePath: this.claudePath(),
-      cwd: chat.folder,
+      claudePath: await this.claudePath(),
+      cwd: longPath(chat.folder),
       env: cli.cliEnv({ configDir: acc.configDir, isDefault: this.deps.isDefaultDir(acc.configDir), extra: cli.outputLimitEnv(settings.outputLimits) }),
       model: chat.model,
+      effort: chat.effort,
       resumeId,
       appendPromptFile: await this.promptFile(chat),
       permissionMode: settings.permissionMode,
       spawnImpl: this.deps.spawnImpl,
     });
-    const entry = { kind: 'cli', session, permissions: new Map(), timer: null };
+    const entry = { kind: 'cli', session, permissions: new Map(), timer: null, applied: null, failed: false };
     this.live.set(chat.id, entry);
     session.on('session', ({ sessionId }) => {
       const c = this.chats.get(chat.id);
@@ -222,6 +324,15 @@ class ChatManager {
         this.chats.update(chat.id, { sessions: [...(c.sessions || []), sessionId], compactions });
         if (c.pendingFresh) { delete c.pendingFresh; this.chats.save(); }
       }
+      this.reportApplied(chat.id, entry);
+    });
+    session.on('status', (s) => this.emit(chat.id, 'status', s));
+    session.on('notice', (n) => this.emit(chat.id, 'notice', n));
+    session.on('limit', ({ window: w, resetsAt }) => {
+      if (entry.limitSaid) return;
+      entry.limitSaid = true;
+      const at = resetsAt ? ` It resets ${new Date(resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : '';
+      this.emit(chat.id, 'notice', { text: `This account is close to its ${LIMIT_NAMES[w] || 'usage limit'}.${at}` });
     });
     session.on('delta', (text) => this.emit(chat.id, 'delta', { text }));
     session.on('tool', (t) => this.emit(chat.id, 'tool', t));
@@ -232,23 +343,39 @@ class ChatManager {
       this.emit(chat.id, 'usage', { ...u, budget: c ? c.budget : null });
     });
     session.on('permission', (p) => {
-      entry.permissions.set(p.requestId, p.input);
+      entry.permissions.set(p.requestId, p);
       this.emit(chat.id, 'permission', p);
+    });
+    session.on('permission-cancel', ({ requestId }) => {
+      if (entry.permissions.delete(requestId)) this.emit(chat.id, 'permission-cancel', { requestId });
     });
     session.on('done', (d) => {
       this.touch(chat.id);
-      if (d.ok) this.emit(chat.id, 'done', {});
-      else this.emit(chat.id, 'error', { message: String(d.error || 'Claude Code stopped with an error') });
-      this.afterTurn(chat.id);
+      entry.permissions.clear();
+      entry.failed = !d.ok;
+      if (d.ok) this.emit(chat.id, 'done', { stopped: !!d.stopped });
+      else this.emit(chat.id, 'error', { message: d.error });
+      if (d.ok && !d.stopped) this.afterTurn(chat.id);
     });
-    session.on('exit', ({ code, message }) => {
-      if (this.live.get(chat.id) === entry) this.live.delete(chat.id);
+    session.on('exit', ({ message }) => {
+      const current = this.live.get(chat.id) === entry;
+      if (current) this.live.delete(chat.id);
       clearTimeout(entry.timer);
-      if (code && message) this.emit(chat.id, 'error', { message });
+      // A failed turn already said why; a process Tally closed on purpose has nothing to say.
+      if (current && message && !entry.failed) this.emit(chat.id, 'error', { message });
     });
     session.start();
     this.touch(chat.id);
     return entry;
+  }
+
+  // Tells the page the model and effort Claude Code is really using.
+  async reportApplied(chatId, entry) {
+    const a = await entry.session.applied();
+    if (!a || this.live.get(chatId) !== entry) return;
+    entry.applied = a;
+    const c = this.chats.get(chatId);
+    if (c) this.emit(chatId, 'model', { model: c.model, effort: c.effort || null, applied: a });
   }
 
   touch(chatId) {
@@ -263,8 +390,13 @@ class ChatManager {
     if (!entry) return;
     this.live.delete(chatId);
     clearTimeout(entry.timer);
-    if (entry.kind === 'cli') entry.session.close();
-    else entry.session.stop();
+    if (entry.kind !== 'cli') { entry.session.stop(); return; }
+    if (!entry.session.closed) {
+      const gone = new Promise((resolve) => { entry.session.once('exit', resolve); setTimeout(resolve, 5000).unref(); });
+      this.closing.set(chatId, gone);
+      gone.then(() => { if (this.closing.get(chatId) === gone) this.closing.delete(chatId); });
+    }
+    entry.session.close();
   }
 
   // ---------- engine A ----------
@@ -279,7 +411,8 @@ class ChatManager {
     if (entry) return entry;
     const state = this.chats.readState(chat.id) || {};
     if (!state.prefix) state.prefix = await this.apiPrefix(chat); // kept stable so it stays cached
-    const session = new ApiChat({ folder: chat.folder, model: chat.model, state, prefix: state.prefix, createClient: () => this.createApiClient(), codeSearch: intel.codeSearch });
+    const m = await this.pickModel(chat.accountId, chat.model, 'api');
+    const session = new ApiChat({ folder: chat.folder, model: m.id, effort: m.efforts.includes(chat.effort) ? chat.effort : null, maxOutput: m.maxOutput, state, prefix: state.prefix, createClient: () => this.createApiClient(), codeSearch: intel.codeSearch });
     entry = { kind: 'api', session, state, permissions: new Map() };
     this.live.set(chat.id, entry);
     return entry;
@@ -295,11 +428,7 @@ class ChatManager {
   async send({ chatId, text }) {
     const body = String(text || '').trim();
     if (!body) throw new Error('Empty message');
-    const adopting = String(chatId).startsWith('cc:');
-    let chat = adopting ? await this.adopt(chatId) : this.chats.get(chatId);
-    if (!chat) throw new Error('Unknown chat');
-    // Tell the window (still on the cc: id) the new id before any reply event uses it.
-    if (adopting) this.emit(chatId, 'adopted', { newChatId: chat.id });
+    let chat = await this.own(chatId);
     if (this.compacting.has(chat.id)) throw new Error('This chat is being compacted; try again in a moment.');
     if (budgetLib.shouldCompact(chat.contextTokens, chat.budget)) {
       await this.compact(chat.id);
@@ -317,7 +446,8 @@ class ChatManager {
       if (!entry) entry = await this.startCli(chat);
       if (entry.session.busy) throw new Error('Claude is still answering. Stop it or wait.');
       this.emit(chat.id, 'message', { message: userMsg });
-      entry.session.send(body);
+      entry.failed = false;
+      if (!entry.session.send(body)) throw new Error('Claude Code closed. Send the message again.');
       this.touch(chat.id);
     }
     return { ok: true, chatId: chat.id };
@@ -366,7 +496,7 @@ class ChatManager {
   permission({ chatId, requestId, allow }) {
     const entry = this.live.get(chatId);
     if (!entry || entry.kind !== 'cli' || !entry.permissions.has(requestId)) return false;
-    const input = entry.permissions.get(requestId);
+    const { input } = entry.permissions.get(requestId);
     entry.permissions.delete(requestId);
     return entry.session.answerPermission(requestId, !!allow, input);
   }
@@ -393,7 +523,7 @@ class ChatManager {
     }
     const acc = this.account(chat.accountId);
     const r = await runOneShot({
-      claudePath: this.claudePath(),
+      claudePath: await this.claudePath(),
       cwd: this.deps.userData, // neutral folder: no project instructions loaded for a summary
       env: cli.cliEnv({ configDir: acc.configDir, isDefault: this.deps.isDefaultDir(acc.configDir) }),
       model: 'haiku',
@@ -403,9 +533,9 @@ class ChatManager {
     return r.text;
   }
 
-  async compact(chatId) {
-    const chat = this.chats.get(chatId);
-    if (!chat) throw new Error('Unknown chat');
+  async compact(anyId) {
+    const chat = await this.own(anyId);
+    const chatId = chat.id;
     if (this.compacting.has(chatId)) return null;
     this.compacting.add(chatId);
     try {
@@ -459,7 +589,8 @@ class ChatManager {
     const chat = this.chats.create({
       accountId,
       folder: src.folder,
-      model: src.model || 'sonnet',
+      model: src.model,
+      effort: src.effort,
       engine: src.engine === 'api' ? 'api' : 'cli',
       title: `Branch: ${String(text || (picked && picked.text) || src.title).replace(/\s+/g, ' ').slice(0, 50)}`,
       parent: { chatId: src.id, messageId: messageId || null },
@@ -476,21 +607,44 @@ class ChatManager {
 
   // ---------- small edits ----------
   async setModel({ chatId, model }) {
-    const chat = this.chats.get(chatId);
-    if (!chat) throw new Error('Unknown chat');
-    const m = String(model || '');
-    if (!/^[a-z0-9.-]{2,60}$/i.test(m)) throw new Error('Unknown model');
-    this.chats.update(chatId, { model: m });
-    const entry = this.live.get(chatId);
-    if (entry && entry.kind === 'cli') await entry.session.setModel(m);
-    if (entry && entry.kind === 'api') entry.session.model = m;
-    return this.chats.get(chatId);
+    const chat = await this.own(chatId);
+    const m = await this.pickModel(chat.accountId, model, chat.engine);
+    // An effort the new model does not have goes back to that model's default.
+    const effort = m.efforts.includes(chat.effort) ? chat.effort : null;
+    const entry = this.live.get(chat.id);
+    if (entry && entry.kind === 'cli') {
+      await entry.session.setModel(m.id);
+      if (effort !== (chat.effort || null)) await entry.session.setEffort(effort);
+    }
+    if (entry && entry.kind === 'api') Object.assign(entry.session, { model: m.id, effort, maxOutput: m.maxOutput });
+    this.chats.update(chat.id, { model: m.id, effort });
+    if (entry && entry.kind === 'cli') await this.reportApplied(chat.id, entry);
+    return this.chats.get(chat.id);
   }
 
-  rename({ chatId, title }) {
+  // effort null goes back to the model's own default.
+  async setEffort({ chatId, effort }) {
+    const chat = await this.own(chatId);
+    const entry = this.live.get(chat.id);
+    const model = chat.model || (entry && entry.applied && entry.applied.model);
+    let level = null;
+    if (effort) {
+      const list = model ? null : await this.cliModels(this.account(chat.accountId));
+      const m = model ? await this.pickModel(chat.accountId, model, chat.engine) : list.find((x) => x.isDefault) || list[0];
+      level = this.checkEffort(m, effort);
+    }
+    if (entry && entry.kind === 'cli') await entry.session.setEffort(level);
+    if (entry && entry.kind === 'api') entry.session.effort = level;
+    this.chats.update(chat.id, { effort: level });
+    if (entry && entry.kind === 'cli') await this.reportApplied(chat.id, entry);
+    return this.chats.get(chat.id);
+  }
+
+  async rename({ chatId, title }) {
     const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!t) throw new Error('Empty title');
-    return this.chats.update(chatId, { title: t });
+    const chat = await this.own(chatId);
+    return this.chats.update(chat.id, { title: t });
   }
 
   remove(chatId) {
@@ -499,8 +653,13 @@ class ChatManager {
     return this.chats.remove(chatId);
   }
 
-  routeSuggest({ text, folder }) {
-    return intel.routeSuggest({ text, folder, history: [] });
+  // The router thinks in families; the suggestion is the account's current model of that one.
+  async routeSuggest({ text, folder, accountId }) {
+    const s = await intel.routeSuggest({ text, folder, history: [] });
+    if (!s || !accountId) return null;
+    const list = await this.cliModels(this.account(accountId));
+    const m = list.find((x) => x.alias === s.model) || list.find((x) => x.family === s.model);
+    return m ? { model: m.id, key: m.key, label: m.label, reason: s.reason } : null;
   }
 
   closeAll() {
@@ -508,4 +667,4 @@ class ChatManager {
   }
 }
 
-module.exports = { ChatManager, CLI_MODELS };
+module.exports = { ChatManager };

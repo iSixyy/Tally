@@ -2,6 +2,29 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Chat works with real models and real events: pick the exact model and effort, and answer permission requests from the chat.
+
+### Added
+- Exact models in Chat: the menu lists the models Claude Code offers the account, by version (Opus 5.6, Sonnet 5.5, Haiku 5.5…), instead of a fixed Opus / Sonnet / Haiku. With an API key it also lists the models of the Anthropic Models API.
+- Effort in Chat: Auto or any level the model supports, for new chats and in the middle of one. Models without effort don't show it.
+- A status line while Claude answers (waiting, thinking, writing, using a tool, retrying), a notice when the account is close to a limit, and the model that wrote each answer.
+
+### Changed
+- New chats start with the model set in your Claude Code settings. Existing Claude Code chats keep the model they were using instead of moving to Sonnet.
+- When several copies of Claude Code are installed, Chat uses the newest one.
+
+### Fixed
+- Permission requests now reach the chat. Before, Claude Code denied every command or edit that needed approval without asking.
+- Answers are no longer repeated while they grow, and tool cards, copy buttons and code blocks show as designed: the message renderer was never loaded in the app.
+- Models that don't exist are refused with a clear message instead of failing later.
+- Stopping an answer is no longer an error, a failed answer is reported once, and a Claude Code process that closes halfway no longer leaves the chat waiting forever.
+- Leaving a chat while Claude works and coming back keeps its state and any pending permission request.
+- Changing the model, renaming or compacting works on Claude Code chats you have not written in yet.
+- Long paths and commands no longer push tool cards out of the window, and the chat title updates after the first message.
+- API-equivalent cost of Opus 5.6 and Sonnet 5.6, which were priced as Opus 5 and Sonnet 5, and of cache reads on Fable 5.1.
+
 ## [1.6.0] - 2026-12-26
 
 A redesigned Chat: one liquid-glass section with a layout that stays put, a sticky context meter, editable titles and much richer messages.

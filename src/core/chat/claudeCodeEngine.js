@@ -11,9 +11,14 @@ const { spawnTarget } = require('./cli');
 const { applyRecord, newState, usageOf, TOOL_OUTPUT_SHOWN } = require('./transcript');
 
 const PERMISSION_MODES = ['default', 'acceptEdits', 'plan'];
+const RESULT_TEXT = {
+  error_max_turns: 'Claude reached the turn limit.',
+  error_during_execution: 'Claude Code stopped before it finished.',
+};
 
 class ClaudeCodeSession extends EventEmitter {
-  // opts: { claudePath, cwd, env, model, resumeId, appendPromptFile, permissionMode, spawnImpl }
+  // opts: { claudePath, cwd, env, model, effort, resumeId, appendPromptFile, permissionMode,
+  //         probe (only ask what Claude Code offers, never chat), spawnImpl }
   constructor(opts) {
     super();
     this.opts = opts;
@@ -21,7 +26,10 @@ class ClaudeCodeSession extends EventEmitter {
     this.busy = false;
     this.closed = false;
     this.state = newState();
-    this.seenUsage = new Map(); // message id -> contextTokens reported
+    this.lastUsage = ''; // last usage reported, to skip repeats
+    this.turnUsage = null; // { id, usage } of the message being streamed
+    this.status = '';
+    this.stopping = false;
     this.pending = new Map(); // control request id -> resolver
     this.seq = 0;
     this.stderr = '';
@@ -30,8 +38,13 @@ class ClaudeCodeSession extends EventEmitter {
   args() {
     const o = this.opts;
     const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-      '--include-partial-messages', '--permission-prompts', 'host'];
+      '--include-partial-messages'];
+    if (o.probe) return [...a, '--no-session-persistence', '--strict-mcp-config'];
+    // Permission requests come to Tally as can_use_tool control requests. Questions with
+    // options need a terminal, so Claude asks them as plain text instead.
+    a.push('--permission-prompt-tool', 'stdio', '--disallowedTools', 'AskUserQuestion');
     if (o.model) a.push('--model', o.model);
+    if (o.effort) a.push('--effort', o.effort);
     if (o.resumeId) a.push('--resume', o.resumeId);
     if (o.appendPromptFile) a.push('--append-system-prompt-file', o.appendPromptFile);
     if (o.permissionMode && o.permissionMode !== 'default' && PERMISSION_MODES.includes(o.permissionMode)) a.push('--permission-mode', o.permissionMode);
@@ -60,10 +73,12 @@ class ClaudeCodeSession extends EventEmitter {
   finish(code, message) {
     if (this.closed) return;
     this.closed = true;
+    const wasBusy = this.busy;
     this.busy = false;
+    const text = message || (code ? this.stderr.trim().split('\n').slice(-3).join(' ') : '');
+    this.emit('exit', { code, wasBusy, message: text || (wasBusy ? 'Claude Code closed before it finished answering.' : '') });
     for (const resolve of this.pending.values()) resolve(null);
     this.pending.clear();
-    this.emit('exit', { code, message: message || (code ? this.stderr.trim().split('\n').slice(-3).join(' ') : '') });
   }
 
   write(obj) {
@@ -71,37 +86,76 @@ class ClaudeCodeSession extends EventEmitter {
     try { this.child.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch { return false; }
   }
 
+  // What Claude is doing right now: requesting, thinking, writing, tool, retrying, compacting.
+  setStatus(state, extra = {}) {
+    const key = state + JSON.stringify(extra);
+    if (key === this.status) return;
+    this.status = key;
+    this.emit('status', { state, ...extra });
+  }
+
+  reportUsage(usage) {
+    const key = JSON.stringify(usage);
+    if (!usage || !usage.contextTokens || key === this.lastUsage) return;
+    this.lastUsage = key;
+    this.emit('usage', usage);
+  }
+
+  onSystem(o) {
+    if (o.subtype === 'init' && o.session_id) {
+      this.sessionId = o.session_id;
+      this.emit('session', { sessionId: o.session_id, model: o.model || null });
+    } else if (o.subtype === 'status' && o.status) this.setStatus(o.status === 'compacting' ? 'compacting' : 'requesting');
+    else if (o.subtype === 'api_retry') this.setStatus('retrying', { attempt: Number(o.attempt) || null, max: Number(o.max_retries) || null });
+    else if (o.subtype === 'compact_boundary') this.emit('notice', { text: 'Claude Code compacted its own context.' });
+  }
+
+  onStream(ev) {
+    if (!ev) return;
+    if (ev.type === 'message_start' && ev.message) this.turnUsage = { id: ev.message.id, usage: ev.message.usage || {} };
+    else if (ev.type === 'content_block_start' && ev.content_block) {
+      const b = ev.content_block;
+      if (/thinking/.test(b.type)) this.setStatus('thinking');
+      else if (b.type === 'text') this.setStatus('writing');
+      else if (b.type === 'tool_use') this.setStatus('tool', { tool: b.name });
+    } else if (ev.type === 'content_block_delta') {
+      if (ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) this.emit('delta', ev.delta.text);
+    } else if (ev.type === 'message_delta' && ev.usage && this.turnUsage) {
+      // The final numbers of the message: assistant records carry the count so far.
+      const known = Object.fromEntries(Object.entries(ev.usage).filter(([, v]) => v != null));
+      const usage = usageOf({ ...this.turnUsage.usage, ...known });
+      const merged = this.state.byMsgId.get(this.turnUsage.id);
+      if (merged) { merged.usage = usage; this.emitMessage(merged); }
+      this.reportUsage(usage);
+    }
+  }
+
+  // The merged message so far: stream-json sends one record per content block and tool
+  // results come later, so the page replaces the message with the same id.
+  emitMessage(m) {
+    if (m && (m.text || m.tools.length)) this.emit('message', m);
+  }
+
   onLine(line) {
     if (!line || line[0] !== '{') return;
     let o;
     try { o = JSON.parse(line); } catch { return; }
+    // Subagents report their own messages; only the main conversation is shown and measured.
+    if (o.parent_tool_use_id) return;
     switch (o.type) {
       case 'system':
-        if (o.subtype === 'init' && o.session_id) {
-          this.sessionId = o.session_id;
-          this.emit('session', { sessionId: o.session_id, model: o.model || null });
-        }
+        this.onSystem(o);
         break;
-      case 'stream_event': {
-        const ev = o.event;
-        if (ev && ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) this.emit('delta', ev.delta.text);
+      case 'stream_event':
+        this.onStream(o.event);
         break;
-      }
       case 'assistant': {
-        applyRecord(this.state, o);
         const m = o.message || {};
-        for (const c of Array.isArray(m.content) ? m.content : []) {
-          if (c.type === 'tool_use') this.emit('tool', { id: c.id, name: c.name, input: c.input });
-        }
-        const usage = usageOf(m.usage);
-        if (usage && m.id && this.seenUsage.get(m.id) !== usage.contextTokens) {
-          this.seenUsage.set(m.id, usage.contextTokens);
-          this.emit('usage', usage);
-        }
-        // The merged message so far (stream-json may send one record per content block);
-        // the UI upserts it by id.
-        const merged = m.id && this.state.byMsgId.get(m.id);
-        if (merged) this.emit('message', merged);
+        // Messages the CLI writes itself for a failed request; the result carries the error.
+        if (m.model === '<synthetic>') break;
+        applyRecord(this.state, o);
+        this.emitMessage(m.id && this.state.byMsgId.get(m.id));
+        this.reportUsage(usageOf(m.usage));
         break;
       }
       case 'user': {
@@ -115,21 +169,34 @@ class ClaudeCodeSession extends EventEmitter {
         }
         break;
       }
-      case 'result':
-        this.busy = false;
-        if (o.session_id) this.sessionId = o.session_id;
-        this.emit('done', { ok: !o.is_error && o.subtype === 'success', subtype: o.subtype, error: o.is_error ? (o.result || o.subtype) : null, sessionId: this.sessionId, cost: o.total_cost_usd || null });
+      case 'rate_limit_event': {
+        const i = o.rate_limit_info || {};
+        if (i.status === 'allowed_warning') this.emit('limit', { window: i.rateLimitType || null, resetsAt: i.resetsAt ? i.resetsAt * 1000 : null });
         break;
+      }
+      case 'result': {
+        const stopped = this.stopping;
+        this.busy = false;
+        this.stopping = false;
+        this.status = '';
+        const ok = !o.is_error && o.subtype === 'success';
+        const why = o.result || (Array.isArray(o.errors) && o.errors.filter(Boolean).join('\n')) || this.stderr.trim().split('\n').pop() || RESULT_TEXT[o.subtype] || 'Claude Code stopped with an error.';
+        this.emit('done', { ok: ok || stopped, stopped, subtype: o.subtype, error: ok || stopped ? null : String(why), sessionId: o.session_id || this.sessionId, cost: o.total_cost_usd || null });
+        break;
+      }
       case 'control_request': {
         const r = o.request || {};
         if (r.subtype === 'can_use_tool') {
-          this.emit('permission', { requestId: o.request_id, tool: r.tool_name || r.toolName || 'tool', input: r.input || r.tool_input || {}, title: r.title || null });
+          this.emit('permission', { requestId: o.request_id, tool: r.tool_name || r.toolName || 'tool', input: r.input || r.tool_input || {}, title: r.title || r.description || null });
         } else {
           // Requests Tally doesn't handle are answered so the CLI never waits on them.
           this.write({ type: 'control_response', response: { subtype: 'error', request_id: o.request_id, error: 'Not supported by Tally' } });
         }
         break;
       }
+      case 'control_cancel_request':
+        this.emit('permission-cancel', { requestId: o.request_id });
+        break;
       case 'control_response': {
         const r = o.response || {};
         const resolve = this.pending.get(r.request_id);
@@ -150,15 +217,43 @@ class ClaudeCodeSession extends EventEmitter {
     });
   }
 
+  // Opens the control channel. Without it Claude Code never asks for permission. Answers
+  // with what this account can use (models, effort levels, commands).
+  initialize(timeoutMs) {
+    if (!this.ready) this.ready = this.control({ subtype: 'initialize' }, timeoutMs);
+    return this.ready;
+  }
+
   send(text) {
     if (this.closed) return false;
+    this.initialize();
     this.busy = true;
+    this.stopping = false;
     return this.write({ type: 'user', message: { role: 'user', content: String(text) } });
   }
 
-  interrupt() { return this.control({ subtype: 'interrupt' }); }
+  interrupt() {
+    if (this.busy) this.stopping = true;
+    return this.control({ subtype: 'interrupt' });
+  }
 
-  setModel(model) { return this.control({ subtype: 'set_model', model }); }
+  // Both throw with Claude Code's own reason when it refuses the change.
+  async setModel(model) { return this.must(await this.control({ subtype: 'set_model', model })); }
+
+  async setEffort(effort) { return this.must(await this.control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort || null } })); }
+
+  must(r) {
+    if (!r) throw new Error('Claude Code did not answer.');
+    if (r.subtype !== 'success') throw new Error(r.error || 'Claude Code refused the change.');
+    return r;
+  }
+
+  // The model and effort Claude Code is really using: { model, effort } or null.
+  async applied() {
+    const r = await this.control({ subtype: 'get_settings' });
+    const a = r && r.subtype === 'success' && r.response && r.response.applied;
+    return a ? { model: a.model || null, effort: a.effort || null } : null;
+  }
 
   // Answers a can_use_tool request (Agent SDK permission result shape).
   answerPermission(requestId, allow, input) {

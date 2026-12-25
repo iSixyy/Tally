@@ -2,23 +2,25 @@
 // What local Claude Code usage would cost on the Anthropic API ("API-equivalent").
 // Subscriptions are not billed per token: this only shows the value you get from a plan.
 //
-// Prices in USD per million tokens, from Anthropic's model table (cached 2026-11-03).
+// Prices in USD per million tokens, from Anthropic's model table (checked 2026-12-25).
 // Cache writes use the 5-minute rate (1.25x input). Cache reads use the published rate where
 // the model lists one, otherwise the standard 0.1x input.
-const PRICES_AS_OF = '2026-11-03';
+const PRICES_AS_OF = '2026-12-25';
 
 const TABLE = [
   // id prefix,           input, output, cacheRead
   ['claude-fable-5-2',        8,  40, 0.20],
   ['claude-mythos-5-2',       8,  40, 0.20],
-  ['claude-fable-5-1',       10,  50, null],
-  ['claude-mythos-5-1',      10,  50, null],
+  ['claude-fable-5-1',       10,  50, 0.25],
+  ['claude-mythos-5-1',      10,  50, 0.25],
   ['claude-fable-5',         10,  50, null],
+  ['claude-opus-5-6',         4,  20, 0.20],
   ['claude-opus-5-5',         4,  20, 0.20],
   ['claude-opus-5',           5,  25, null],
   ['claude-opus-4-8',         5,  25, null],
   ['claude-opus-4-7',         5,  25, null],
   ['claude-opus-4-6',         5,  25, null],
+  ['claude-sonnet-5-6',       2,  10, 0.10],
   ['claude-sonnet-5-5',       2,  10, 0.10],
   ['claude-sonnet-5',         2,  10, null],
   ['claude-sonnet-4-6',       3,  15, null],
@@ -39,8 +41,8 @@ const BY_PREFIX = [...TABLE].sort((a, b) => b.prefix.length - a.prefix.length);
 const FAMILY_DEFAULT = {
   fable: 'claude-fable-5-2',
   mythos: 'claude-mythos-5-2',
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-5-5',
 };
 

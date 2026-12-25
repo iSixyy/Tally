@@ -5,19 +5,46 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 
-function findClaude(env = process.env, home = os.homedir()) {
+// Every claude on the PATH and in the native installer's folder, in lookup order.
+function claudeCandidates(env = process.env, home = os.homedir()) {
   const key = Object.keys(env).find((k) => k.toLowerCase() === 'path');
   const dirs = String((key && env[key]) || '').split(path.delimiter).filter((d) => d && path.isAbsolute(d));
   dirs.push(path.join(home, '.local', 'bin'));
   const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const found = [];
   for (const dir of dirs) {
     for (const name of names) {
       const file = path.join(dir, name);
-      try { if (fs.statSync(file).isFile()) return file; } catch { /* not here */ }
+      try { if (!found.some((f) => f.toLowerCase() === file.toLowerCase()) && fs.statSync(file).isFile()) { found.push(file); break; } } catch { /* not here */ }
     }
   }
-  return null;
+  return found;
+}
+
+function findClaude(env, home) { return claudeCandidates(env, home)[0] || null; }
+
+function claudeVersion(file) {
+  return new Promise((resolve) => {
+    let t;
+    try { t = spawnTarget(file, ['--version']); } catch { resolve(null); return; }
+    execFile(t.command, t.args, { shell: t.shell, windowsHide: true, timeout: 10000 }, (err, out) => {
+      const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(out || ''));
+      resolve(err || !m ? null : m.slice(1).map(Number));
+    });
+  });
+}
+
+// With several installs, the newest one: an old copy knows fewer models. Ties and unreadable
+// versions keep the lookup order.
+async function newestClaude(candidates = claudeCandidates(), version = claudeVersion) {
+  if (candidates.length < 2) return candidates[0] || null;
+  const versions = await Promise.all(candidates.map(version));
+  let best = 0;
+  const newer = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+  versions.forEach((v, i) => { if (v && (!versions[best] || newer(v, versions[best]))) best = i; });
+  return candidates[best];
 }
 
 // Environment for one account: its config folder, no leftovers of a parent Claude Code
@@ -57,4 +84,4 @@ function spawnTarget(file, args) {
   return { command: `"${file}"`, args: quoted, shell: true };
 }
 
-module.exports = { findClaude, cliEnv, outputLimitEnv, spawnTarget };
+module.exports = { findClaude, newestClaude, claudeCandidates, cliEnv, outputLimitEnv, spawnTarget };

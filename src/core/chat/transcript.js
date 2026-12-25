@@ -20,7 +20,7 @@ function userText(content) {
     : Array.isArray(content) ? content.filter((c) => c && c.type === 'text').map((c) => c.text) : [];
   const text = parts.join('\n').trim();
   if (!text) return '';
-  if (/^(<command-|<local-command|<bash-|Caveat:)/.test(text)) return '';
+  if (/^(<command-|<local-command|<bash-|Caveat:|\[Request interrupted by user)/.test(text)) return '';
   return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
 }
 
@@ -64,10 +64,13 @@ function applyRecord(state, o, { keepTools = true } = {}) {
   }
   if (o.type !== 'assistant') return;
   const m = o.message;
+  // Placeholders the CLI writes after a stopped turn; its error texts are kept.
+  const synthetic = m.model === '<synthetic>';
+  if (synthetic && JSON.stringify(m.content).includes('No response requested.')) return;
   const key = m.id || o.uuid;
   let msg = key && state.byMsgId.get(key);
   if (!msg) {
-    msg = { id: key || `a${state.messages.length}`, role: 'assistant', text: '', tools: [], usage: null, at, model: m.model || null };
+    msg = { id: key || `a${state.messages.length}`, role: 'assistant', text: '', tools: [], usage: null, at, model: synthetic ? null : m.model || null };
     state.messages.push(msg);
     if (key) state.byMsgId.set(key, msg);
   }
@@ -79,7 +82,7 @@ function applyRecord(state, o, { keepTools = true } = {}) {
       state.byToolId.set(c.id, tool);
     }
   }
-  if (m.usage) msg.usage = usageOf(m.usage);
+  if (m.usage && !synthetic) msg.usage = usageOf(m.usage);
 }
 
 function newState() {
@@ -107,7 +110,8 @@ async function readMessages(files, { max = MAX_MESSAGES } = {}) {
       }
     } catch { /* unreadable: keep what was read */ }
   }
-  return state.messages.slice(-max);
+  // A message that only held (hidden) thinking has nothing to show.
+  return state.messages.filter((m) => m.role !== 'assistant' || m.text || m.tools.length).slice(-max);
 }
 
 // The current context size: the last assistant message that reported usage.

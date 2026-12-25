@@ -35,6 +35,7 @@ CI runs lint, tests on Windows and Linux, a Windows packaging build, and depende
 | `src/core/monitor.js` | One monitor per account: polling, live activity, snapshots |
 | `src/core/localUsage.js` | Incremental parser for Claude Code transcripts |
 | `src/core/projects.js` | Folders an account has used, for the "Open Claude Code" picker |
+| `src/core/chat/` | Chats inside Tally: the Claude Code and API engines, the model catalogue, budgets and compaction |
 | `src/core/sharing.js` | Shared chat history (junctions, merge, backup) |
 | `src/core/store.js` | Account list, settings and cache |
 | `src/renderer/` | The UI (plain HTML/CSS/JS, no build step) |

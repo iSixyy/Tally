@@ -24,6 +24,8 @@ const usage = (s, w, extra = []) => {
 // ---------- pricing ----------
 test('prices each model by its own row and unknown versions like the family\'s newest', () => {
   assert.equal(pricing.priceFor('claude-opus-5-5').input, 4);
+  assert.equal(pricing.priceFor('claude-opus-5-6').input, 4, 'not priced as Opus 5');
+  assert.equal(pricing.priceFor('claude-sonnet-5-6').cacheRead, 0.1);
   assert.equal(pricing.priceFor('claude-opus-5').input, 5, 'opus-5 is not mistaken for opus-5-5');
   assert.equal(pricing.priceFor('claude-sonnet-4-6').output, 15);
   assert.equal(pricing.priceFor('claude-opus-4-1-20250805').input, 4, 'old opus falls back to the newest opus');
