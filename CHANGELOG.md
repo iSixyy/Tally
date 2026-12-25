@@ -2,6 +2,11 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Liquid glass design system: translucent frosted surfaces with a light edge and specular sheen, soft moving light behind the glass (paused when hidden, off with reduced motion), restyled title bar and sidebar, and reusable `lg-*` classes for the Chat redesign. Blur is limited to a few large layers so the app stays smooth.
+
 ## [1.5.0] - 2026-12-26
 
 Chats inside Tally that save tokens: Tally keeps every chat lean so each message re-reads as little as possible.
