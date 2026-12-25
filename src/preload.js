@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('tally', {
   hub: {
     tools: invoke('hub:tools'),
     guides: invoke('hub:guides'),
+    download: invoke('hub:download'),
     runGuideStep: (id, index) => ipcRenderer.invoke('hub:guide-run', { id, index }),
     open: invoke('hub:open'),
     keys: invoke('hub:keys'),

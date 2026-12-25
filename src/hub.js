@@ -82,6 +82,13 @@ function register({ ipcMain, shell, app, getStore }) {
 
   // Setup guides; only a guide's own fixed commands can be run, looked up here by position.
   ipcMain.handle('hub:guides', () => guides.GUIDES);
+  // Download button: opens the tool's official download page or runs its install command.
+  ipcMain.handle('hub:download', (_e, id) => {
+    const a = guides.downloadAction(String(id));
+    if (!a) return { ok: false, error: 'No download for this one.' };
+    if (a.type === 'url') { shell.openExternal(a.url); return { ok: true, type: 'url' }; }
+    return runInTerminal(a.cmd) ? { ok: true, type: 'run', cmd: a.cmd } : { ok: false, error: 'Running commands is only supported on Windows.' };
+  });
   ipcMain.handle('hub:guide-run', (_e, { id, index }) => {
     const cmd = guides.runnableCommand(String(id), Number(index));
     if (!cmd) return { ok: false, error: 'That step cannot be run from Tally.' };

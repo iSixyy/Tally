@@ -6,6 +6,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ### Added
 - Setup guides on the AI Hub: every tool and provider has a "How to set up" or "How to get a key" button with step-by-step instructions to install and sign in (Codex CLI, Gemini CLI, Cursor, Windsurf, Ollama) or to create the right API key (Anthropic, OpenAI, OpenRouter). Commands can be copied, and the install and sign-in ones can be run in a new terminal with one click.
+- A **Download** button on every AI Hub tool that is not installed: Cursor, Windsurf and Ollama open their official download page, and Codex CLI and Gemini CLI install with npm in a new terminal.
 
 ## [1.4.0] - 2026-12-25
 

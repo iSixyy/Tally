@@ -12,6 +12,7 @@ const NODE_STEP = {
 const GUIDES = {
   codex: {
     title: 'Set up Codex CLI',
+    download: { run: 1, hint: 'Installs it with npm (needs Node.js; see the guide)' },
     intro: 'OpenAI\'s coding agent for the terminal. Tally reads its local session logs once it has been used.',
     steps: [
       NODE_STEP,
@@ -27,6 +28,7 @@ const GUIDES = {
   },
   gemini: {
     title: 'Set up Gemini CLI',
+    download: { run: 1, hint: 'Installs it with npm (needs Node.js; see the guide)' },
     intro: 'Google\'s open-source coding agent for the terminal. Tally reads its local logs once it has been used.',
     steps: [
       NODE_STEP,
@@ -46,6 +48,7 @@ const GUIDES = {
   },
   cursor: {
     title: 'Set up Cursor',
+    download: { url: 'https://cursor.com/download', hint: 'Opens the official download page' },
     intro: 'An AI code editor. Tally shows when it is installed and last used; its usage lives on Cursor\'s servers.',
     steps: [
       { text: 'Download Cursor for Windows and run the installer.' },
@@ -59,6 +62,7 @@ const GUIDES = {
   },
   windsurf: {
     title: 'Set up Windsurf',
+    download: { url: 'https://windsurf.com/download/editor', hint: 'Opens the official download page' },
     intro: 'An AI code editor. Tally shows when it is installed and last used; its usage lives on Windsurf\'s servers.',
     steps: [
       { text: 'Download Windsurf for Windows from its website and run the installer.' },
@@ -66,12 +70,13 @@ const GUIDES = {
       { text: 'See your plan and usage on the Windsurf usage page.' },
     ],
     links: [
-      { label: 'Website', url: 'https://windsurf.com' },
+      { label: 'Download', url: 'https://windsurf.com/download/editor' },
       { label: 'Usage', url: 'https://windsurf.com/subscription/usage' },
     ],
   },
   ollama: {
     title: 'Set up Ollama',
+    download: { url: 'https://ollama.com/download', hint: 'Opens the official download page' },
     intro: 'Runs AI models on this computer. Tally uses it for smart search and weekly summaries without sending anything out.',
     steps: [
       { text: 'Install Ollama (or download OllamaSetup.exe from ollama.com).', cmd: 'winget install --id Ollama.Ollama -e', run: true },
@@ -135,7 +140,20 @@ GUIDES.claudeapi = GUIDES.anthropic;
 const SAFE_CMD = /^[a-z0-9 .@/:=_-]+$/i;
 
 function guideLinks() {
-  return [...new Set(Object.values(GUIDES).flatMap((g) => (g.links || []).map((l) => l.url)))];
+  return [...new Set(Object.values(GUIDES).flatMap((g) => [
+    ...(g.links || []).map((l) => l.url),
+    ...(g.download && g.download.url ? [g.download.url] : []),
+  ]))];
+}
+
+// What the Download button of a tool does: open its official page, or run its install step.
+function downloadAction(id) {
+  const g = Object.prototype.hasOwnProperty.call(GUIDES, id) ? GUIDES[id] : null;
+  const d = g && g.download;
+  if (!d) return null;
+  if (d.url) return { type: 'url', url: d.url };
+  const cmd = runnableCommand(id, d.run);
+  return cmd ? { type: 'run', index: d.run, cmd } : null;
 }
 
 // The command of step `index` in guide `id`, if it may be run; otherwise null.
@@ -145,4 +163,4 @@ function runnableCommand(id, index) {
   return step && step.run && SAFE_CMD.test(step.cmd) ? step.cmd : null;
 }
 
-module.exports = { GUIDES, guideLinks, runnableCommand, SAFE_CMD };
+module.exports = { GUIDES, guideLinks, runnableCommand, downloadAction, SAFE_CMD };

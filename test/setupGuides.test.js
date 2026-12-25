@@ -40,3 +40,15 @@ test('only known guide steps can be run', () => {
   assert.doesNotMatch('npm i x & del /q C:\\', SAFE_CMD);
   assert.doesNotMatch('codex | more', SAFE_CMD);
 });
+
+test('Download opens an official page for apps and runs the install step for CLIs', () => {
+  const { downloadAction } = require('../src/core/setupGuides');
+  assert.deepEqual(downloadAction('cursor'), { type: 'url', url: 'https://cursor.com/download' });
+  assert.deepEqual(downloadAction('windsurf'), { type: 'url', url: 'https://windsurf.com/download/editor' });
+  assert.deepEqual(downloadAction('ollama'), { type: 'url', url: 'https://ollama.com/download' });
+  assert.deepEqual(downloadAction('codex'), { type: 'run', index: 1, cmd: 'npm i -g @openai/codex' });
+  assert.deepEqual(downloadAction('gemini'), { type: 'run', index: 1, cmd: 'npm install -g @google/gemini-cli' });
+  assert.equal(downloadAction('openai'), null, 'providers have no download');
+  assert.equal(downloadAction('__proto__'), null);
+  for (const id of ['cursor', 'windsurf', 'ollama']) assert.ok(guideLinks().includes(downloadAction(id).url), `${id} download page is an allowed link`);
+});
