@@ -222,8 +222,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function view() {
       if (!api()) return 'noengine';
       if (!CH.accountId || !currentAccount()) return 'accounts';
-      if (!CH.model) return 'models';
-      return CH.open ? 'chat' : 'new';
+      // An open chat already has its own model; the default model only matters for new chats.
+      if (CH.open) return 'chat';
+      return CH.model ? 'new' : 'models';
     }
 
     // ---------- loading ----------
@@ -953,9 +954,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     async function onRenderAction(el) {
       const o = CH.open;
       const act = el.dataset.cr;
+      // ChatRender handles some actions itself (copy, toggle); doing them here too would
+      // copy twice or open and close a box in the same click.
+      const R = render();
+      if (R && (Array.isArray(R.HANDLED_ACTIONS) ? R.HANDLED_ACTIONS.includes(act) : (act === 'copy' && R.handlesCopy))) return;
       if (act === 'copy') {
-        const R = render();
-        if (R && R.handlesCopy) return;
         const row = el.closest('.cm-row');
         const src = row && row.querySelector('pre code, .cm-body');
         const text = el.dataset.copy || (src ? src.innerText : '');
@@ -967,7 +970,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (act === 'allow' || act === 'deny') {
         const allow = act === 'allow';
         const p = o.messages.find((x) => x.role === 'permission' && x.requestId === el.dataset.req);
-        if (p) { p.answer = allow ? 'allow' : 'deny'; replaceMessage(o.messages.indexOf(p)); }
+        // ChatRender reads `decision`; `answer` is kept for the built-in fallback rendering.
+        if (p) { p.answer = p.decision = allow ? 'allow' : 'deny'; replaceMessage(o.messages.indexOf(p)); }
         try { await call('permission', { chatId: o.chat.id, requestId: el.dataset.req, allow }); } catch (er) { toast(er.message); }
         return;
       }
