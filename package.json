@@ -1,7 +1,7 @@
 {
   "name": "tally",
   "productName": "Tally",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Desktop monitor for multiple Claude Code subscription accounts: plan detection, live session and weekly usage, shared chat history.",
   "main": "src/main.js",
   "private": true,
