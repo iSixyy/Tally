@@ -34,6 +34,7 @@ function describe(file, size) {
   let folder = null;
   let custom = null;
   let auto = null;
+  let firstPrompt = null; // fallback title: the first thing the user asked
   let ownerUuid = null;
   let copyOf = null;
   const projectDir = path.basename(path.dirname(file)).toLowerCase();
@@ -44,13 +45,18 @@ function describe(file, size) {
     if (String(m.entrypoint || '').startsWith('sdk')) return null; // run by a program
     if (m.type === 'custom-title') custom = m.customTitle || custom;
     if (m.type === 'ai-title') auto = m.aiTitle || auto;
+    if (!firstPrompt && m.type === 'user' && m.message) {
+      const c = m.message.content;
+      const t = typeof c === 'string' ? c : Array.isArray(c) ? (c.find((b) => b && b.type === 'text') || {}).text : null;
+      if (t && !t.startsWith('<')) firstPrompt = t.replace(/s+/g, ' ').trim().slice(0, 60) || null;
+    }
     if (m.type === 'session-owner') ownerUuid = m.accountUuid || ownerUuid;
     // Writing in a chat of another account makes Claude Code continue in a copy.
     if (!copyOf && m.forkedFrom && SESSION_ID.test(m.forkedFrom.sessionId)) copyOf = m.forkedFrom.sessionId;
     // A chat can visit other folders; it can only be resumed from the one it is stored under.
     if (typeof m.cwd === 'string' && (!folder || encodeProjectPath(m.cwd).toLowerCase() === projectDir)) folder = m.cwd;
   }
-  return folder ? { folder: path.resolve(folder), title: custom || auto || null, ownerUuid, copyOf } : null;
+  return folder ? { folder: path.resolve(folder), title: custom || auto || firstPrompt || null, ownerUuid, copyOf } : null;
 }
 
 function isRunning(pid) {

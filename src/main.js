@@ -18,6 +18,7 @@ const aiHub = require('./hub');
 const { loginItem, needsRegistering } = require('./core/loginItem');
 const { createV12 } = require('./v12');
 const { registerV13 } = require('./features/v13');
+const { registerChat } = require('./chat-main');
 
 const captureArg = process.argv.find((a) => a.startsWith('--capture='));
 const CAPTURE = captureArg ? captureArg.slice('--capture='.length) : null;
@@ -34,7 +35,8 @@ let win = null;
 let tray = null;
 let store = null;
 let quitting = false;
-let v12 = null; // v1.2 features (src/v12.js)
+let v12 = null;
+let chatEngine = null; // chats inside Tally (src/chat-main.js) // v1.2 features (src/v12.js)
 let v13 = null; // v1.3 features: Claude Code integration, sync, library, hand-off
 const monitors = new Map();
 const notified = new Map(); // limitKey -> highest level notified
@@ -577,6 +579,8 @@ app.whenReady().then(() => {
   });
   v12.start();
   aiHub.register({ ipcMain, shell, app, getStore: () => store });
+  require('./brain-main').register({ ipcMain, app, dialog, getStore: () => store, getWin: () => win });
+  chatEngine = registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage });
   createWindow();
   if (!CAPTURE) createTray();
   for (const acc of store.accounts) startMonitor(acc);
@@ -585,6 +589,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true;
   if (v12) v12.stop();
+  if (chatEngine) chatEngine.stop();
   for (const m of monitors.values()) m.stop();
   if (store) store.flush();
 });

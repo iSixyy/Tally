@@ -510,13 +510,22 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       o.streamText = '';
       refreshComposer();
       refreshHead();
-      try { await call('send', { chatId: o.chat.id, text }); } catch (e) { onEvent({ chatId: o.chat.id, type: 'error', message: e.message }); }
+      try {
+        const r = await call('send', { chatId: o.chat.id, text });
+        // Writing in a Claude Code chat makes it a Tally chat with a new id.
+        if (r && r.chatId && CH.open === o && o.chat.id !== r.chatId) { o.chat.id = r.chatId; loadProjects(); }
+      } catch (e) { onEvent({ chatId: o.chat.id, type: 'error', message: e.message }); }
     }
 
     // ---------- engine events ----------
     function onEvent(ev) {
       if (!ev || !ev.chatId) return;
       const o = CH.open;
+      if (ev.type === 'adopted') {
+        if (o && o.chat.id === ev.chatId && ev.newChatId) o.chat.id = ev.newChatId;
+        loadProjects();
+        return;
+      }
       const here = o && o.chat.id === ev.chatId && state.view === 'chat';
       if (!o || o.chat.id !== ev.chatId) {
         if (ev.type === 'done' || ev.type === 'compacted') loadProjects();
@@ -731,5 +740,25 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     };
     // Lets chatMock.js (dev only) attach its events after loading.
     window.__chatOnEvent = onEvent;
+
+    // "Open in Chat" from the waste report: find the account that has this chat, then open it.
+    window.addEventListener('tally-chat-open', async (e) => {
+      const sid = e.detail && e.detail.sessionId;
+      if (!sid || !api()) return;
+      const id = 'cc:' + sid;
+      try {
+        if (!CH.accounts) CH.accounts = await call('accounts');
+        for (const a of CH.accounts || []) {
+          if (a.status === 'signed_out') continue;
+          const projects = await call('projects', a.id);
+          if (projects.some((p) => (p.chats || []).some((c) => c.id === id))) {
+            if (CH.accountId !== a.id) await chooseAccount(a.id, true);
+            await openChat(id);
+            return;
+          }
+        }
+        toast('That chat was not found in your linked accounts.');
+      } catch (er) { toast(er.message || 'Could not open that chat.'); }
+    });
   })();
 }

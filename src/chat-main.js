@@ -1,0 +1,51 @@
+'use strict';
+// Main-process side of chats inside Tally: IPC handlers for the chat page and the event
+// stream (channel "chat:event"). Kept apart from main.js; registered with one call.
+
+const path = require('path');
+const { ChatManager } = require('./core/chat/manager');
+const { Secrets } = require('./core/secrets');
+const sessions = require('./core/sessions');
+const { findTranscript } = require('./core/handoff');
+const { real } = require('./core/sharing');
+const ollama = require('./core/ollama');
+
+// deps: { ipcMain, app, store, monitors, send, isDefaultDir, safeStorage }
+function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage }) {
+  const userData = app.getPath('userData');
+  const manager = new ChatManager({
+    userData,
+    store,
+    isDefaultDir,
+    snapshot: (id) => { const m = monitors.get(id); return m ? m.snapshot() : null; },
+    emit: (event) => send('chat:event', event),
+    listSessions: (accounts) => sessions.listSessions(accounts),
+    findTranscript,
+    realProjects: (acc) => real(path.join(acc.configDir, 'projects')),
+    secrets: new Secrets(path.join(userData, 'hub-secrets.json'), safeStorage),
+    ollama,
+    ollamaUrl: () => (store.data.hub && store.data.hub.ollamaUrl) || ollama.DEFAULT_URL,
+  });
+
+  const handle = (channel, fn) => ipcMain.handle(channel, (_e, arg) => fn(arg || {}));
+  handle('chat:accounts', () => manager.accounts());
+  ipcMain.handle('chat:models', (_e, accountId) => manager.models(accountId));
+  ipcMain.handle('chat:projects', (_e, accountId) => manager.projects(accountId));
+  handle('chat:create', (a) => manager.create(a));
+  ipcMain.handle('chat:open', (_e, chatId) => manager.open(chatId));
+  handle('chat:send', (a) => manager.send(a));
+  ipcMain.handle('chat:stop', (_e, chatId) => manager.stop(chatId));
+  ipcMain.handle('chat:compact', (_e, chatId) => manager.compact(chatId));
+  handle('chat:branch', (a) => manager.branch(a));
+  handle('chat:set-model', (a) => manager.setModel(a));
+  handle('chat:rename', (a) => manager.rename(a));
+  ipcMain.handle('chat:remove', (_e, chatId) => manager.remove(chatId));
+  handle('chat:route-suggest', (a) => manager.routeSuggest(a));
+  handle('chat:permission', (a) => manager.permission(a));
+  handle('chat:settings', () => manager.chats.settings());
+  handle('chat:settings-set', (a) => manager.chats.updateSettings(a));
+
+  return { manager, stop: () => manager.closeAll() };
+}
+
+module.exports = { registerChat };
