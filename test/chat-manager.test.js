@@ -591,6 +591,8 @@ test('an edited message keeps all its files, not only the pictures', async (t) =
   await until((e) => e.type === 'done');
   const sent = (await m.open(c.id)).messages.find((x) => x.role === 'user');
   assert.deepEqual(sent.attachments.map((a) => a.name), ['a.txt', 'b.pdf']);
+  const event = events.find((e) => e.type === 'message' && e.message.role === 'user').message;
+  assert.deepEqual(event.sent.map((f) => f.id), files, 'Retry can name the files again');
   events.length = 0;
   await m.edit({ chatId: c.id, messageId: sent.id, text: 'read them again' });
   const again = await until((e) => e.type === 'message' && e.message.role === 'user');

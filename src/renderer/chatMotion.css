@@ -171,6 +171,26 @@
 .iv-strip img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 12px; }
 .iv-strip .pic-play { width: 22px !important; height: 22px !important; }
 
+/* ---------- narrow conversations ---------- */
+.chat-pane { container: chatpane / inline-size; }
+.cp-composer-bar { min-width: 0; }
+.cp-chips { min-width: 0; }
+.cp-est, .cp-kbd { white-space: nowrap; }
+.cp-kbd { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cp-send { margin-left: auto; }
+.cp-kbd + .cp-send { margin-left: 0; }
+.cp-title-box { flex: 1 1 0; }
+@container chatpane (max-width: 720px) { .cp-kbd { display: none; } .cp-kbd + .cp-send { margin-left: auto; } }
+@container chatpane (max-width: 560px) {
+  .cp-head .cp-model { display: none; } /* it is also in the composer */
+  .cp-head .cp-tools { gap: 4px; }
+  .cp-composer-bar { gap: 5px; }
+  .cp-chips { flex: 1 1 0; gap: 4px; }
+  .cp-chips .cp-model { flex: 0 1 auto; min-width: 0; padding: 4px 7px !important; }
+  .cp-chips .cp-model span { overflow: hidden; text-overflow: ellipsis; }
+  .cp-chips .cp-model > svg:last-child, .cp-est { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-root *, .chat-root *::after, .iv, .iv * { animation: none !important; transition: none !important; }
   .cp-status > span { color: var(--text-2); }

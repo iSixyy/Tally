@@ -35,7 +35,7 @@ Pick an account and a folder, and write. Chats are grouped by project folder, an
 ### Model and effort
 
 - **Model:** the menu lists the models Claude Code offers *that account*, by exact version (for example Opus 5.6, Sonnet 5.5 or Haiku 5.5). Tally asks Claude Code for the list, which uses no tokens, so there is no built-in list to go out of date. New chats start with the model set in your Claude Code settings.
-- **Effort:** choose from the levels the model supports, or leave it on Auto for the model's own default. Models without an effort setting, such as Haiku 4.5, don't show the control.
+- **Effort:** choose from the levels the model supports, or leave it on Default for the model's own. Models without an effort setting, such as Haiku 4.5, don't show the control.
 - You can change both in the middle of a chat. What Tally shows is what Claude Code reports it is using, and every answer is labelled with the model that wrote it.
 
 - **Mode:** who approves what. **Ask** checks with you before commands and edits, **Accept edits** only before commands, **Auto** lets Claude Code decide and block risky actions (on models that support it), and **Plan** only reads and proposes a plan for you to approve.

@@ -584,7 +584,7 @@ class ChatManager {
     if (chat.title === 'New chat') this.chats.update(chat.id, { title: (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60) });
     // The API engine's history is saved with the chat, so its pictures travel as thumbnails.
     const files = chat.engine === 'api' ? { attachments: edit ? edit.attachments : attached.map(Tray.meta) } : shownFiles(content, this.images);
-    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString(), images: [], attachments: [], ...files };
+    const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString(), images: [], attachments: [], ...files, ...(attached.length ? { sent: attached.map(Tray.meta) } : {}) }; // sent: for Retry
     if (chat.engine === 'api') {
       this.apiBusy.add(chat.id);
       this.runApi(chat, content, userMsg, ids);

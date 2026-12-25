@@ -239,6 +239,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       error: null,
       bodyKey: '',
       stick: true,
+      lastTop: 0,
       renaming: null, // chat id being renamed inline
     };
 
@@ -392,7 +393,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const m = findModel(CH.model.id, CH.model.engine);
         if (m) saveDefault(m, effort);
       }
-      toast('Effort: ' + (effort ? EFFORT_LABEL[effort] : 'automatic'));
+      toast('Effort: ' + (effort ? EFFORT_LABEL[effort] : 'default'));
       drawAll();
     }
 
@@ -517,7 +518,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function modelChip(cls) {
       const a = active();
-      const eff = a.effort ? EFFORT_LABEL[a.effort] : a.applied ? `Auto (${EFFORT_LABEL[a.applied] || a.applied})` : 'Auto';
+      const eff = a.effort ? EFFORT_LABEL[a.effort] : a.applied ? EFFORT_LABEL[a.applied] || a.applied : 'Default';
       return `<button class="lg-chip cp-model ${cls || ''}" data-chat="modelmenu" title="${CH.open ? 'Model for this chat' : 'Model for new chats'}${a.id ? ' · ' + E(a.id) : ''}">${IC.spark}<span>${E(a.label)}</span>${IC.down}</button>`
         + (cls && a.efforts.length ? `<button class="lg-chip cp-model cp-effort ${cls || ''}" data-chat="effortmenu" title="Effort: how much Claude thinks before answering">${IC.gauge}<span>${E(eff)}</span>${IC.down}</button>` : '');
     }
@@ -808,7 +809,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function onScroll() {
       const box = $('#chatMsgs');
       if (!box) return;
-      CH.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+      // Only scrolling up lets go of the end: a picture that loads also moves it away.
+      const top = box.scrollTop;
+      if (box.scrollHeight - top - box.clientHeight < 120) CH.stick = true;
+      else if (top < CH.lastTop - 1) CH.stick = false;
+      CH.lastTop = top;
       const j = $('#chatJump');
       if (j) j.classList.toggle('is-on', !CH.stick && view() === 'chat');
       if (box.scrollTop < 900) drawOlder();
@@ -893,7 +898,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     };
     function openPic(b) {
       if (!b._pic || !window.ImageViewer) return;
-      const all = [...document.querySelectorAll('#chatMsgs .cr-thumb.is-on')];
+      // The same file named twice shows once, from the thumbnail that was clicked.
+      const same = (x, y) => (x._pic.path ? x._pic.path === y._pic.path : x._pic.url === y._pic.url);
+      const on = [...document.querySelectorAll('#chatMsgs .cr-thumb.is-on')];
+      const all = on.filter((x, i) => x === b || (!same(x, b) && on.findIndex((y) => same(x, y)) === i));
       const chatId = CH.open.chat.id;
       window.ImageViewer.open(all.map(picItem), all.indexOf(b), {
         onToast: toast,
@@ -1322,7 +1330,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const a = active();
       if (!a.efforts.length) return;
       openMenu(anchor, [
-        { icon: IC.gauge, label: 'Auto', sub: "The model's own default" + (!a.effort && a.applied ? ': ' + (EFFORT_LABEL[a.applied] || a.applied) : ''), active: !a.effort, run: () => chooseEffort(null) },
+        { icon: IC.gauge, label: 'Default', sub: "The model's own default" + (!a.effort && a.applied ? ': ' + (EFFORT_LABEL[a.applied] || a.applied) : ''), active: !a.effort, run: () => chooseEffort(null) },
         { divider: true },
         ...a.efforts.map((e) => ({ icon: IC.gauge, label: EFFORT_LABEL[e] || e, sub: EFFORT_HINT[e] || '', active: a.effort === e, run: () => chooseEffort(e) })),
       ], `Effort for ${a.label}`);
@@ -1438,9 +1446,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (act === 'editsend') { sendEdit(); return; }
       if (act === 'retry') {
         const last = [...o.messages].reverse().find((x) => x.role === 'user');
-        const files = (last && last.attachments) || [];
-        // Files of a chat that was opened again are not kept, only shown.
-        if (files.some((f) => !f.id)) { toast('Attach the files again to retry.', 4000); return; }
+        const files = (last && last.sent) || [];
+        // Files of an edited message or a chat that was opened again are only shown.
+        if (last && !files.length && [...(last.images || []), ...(last.attachments || [])].length) { toast('Attach the files again to retry.', 4000); return; }
         if (last && !o.streaming) sendText(last.text, files);
         return;
       }
