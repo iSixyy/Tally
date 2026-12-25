@@ -3,6 +3,7 @@
 // stream (channel "chat:event"). Kept apart from main.js; registered with one call.
 
 const path = require('path');
+const { shell } = require('electron');
 const { ChatManager } = require('./core/chat/manager');
 const { Secrets } = require('./core/secrets');
 const sessions = require('./core/sessions');
@@ -39,6 +40,11 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   handle('chat:branch', (a) => manager.branch(a));
   handle('chat:set-model', (a) => manager.setModel(a));
   handle('chat:set-effort', (a) => manager.setEffort(a));
+  handle('chat:set-mode', (a) => manager.setMode(a));
+  handle('chat:edit', (a) => manager.edit(a));
+  ipcMain.handle('chat:image', (_e, id) => manager.image(id));
+  handle('chat:file-image', (a) => manager.fileImage(a));
+  handle('chat:show-image', async (a) => { const f = await manager.fileImage(a); if (f) shell.showItemInFolder(f.path); return !!f; });
   handle('chat:rename', (a) => manager.rename(a));
   ipcMain.handle('chat:remove', (_e, chatId) => manager.remove(chatId));
   handle('chat:route-suggest', (a) => manager.routeSuggest(a));

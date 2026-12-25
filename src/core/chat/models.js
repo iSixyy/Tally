@@ -39,7 +39,7 @@ function fromCli(list) {
 
 function entry(id, alias, label, m) {
   const efforts = m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? EFFORTS.filter((e) => m.supportedEffortLevels.includes(e)) : [];
-  return { key: 'cli:' + id, id, alias, label: String(label || prettyModel(id)), description: String(m.description || ''), family: familyOf(id), efforts, engine: 'cli', isDefault: false };
+  return { key: 'cli:' + id, id, alias, label: String(label || prettyModel(id)), description: String(m.description || ''), family: familyOf(id), efforts, auto: !!m.supportsAutoMode, engine: 'cli', isDefault: false };
 }
 
 // ModelInfo objects of the Anthropic Models API.

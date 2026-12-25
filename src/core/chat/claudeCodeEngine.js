@@ -10,14 +10,14 @@ const { EventEmitter } = require('events');
 const { spawnTarget } = require('./cli');
 const { applyRecord, newState, usageOf, TOOL_OUTPUT_SHOWN } = require('./transcript');
 
-const PERMISSION_MODES = ['default', 'acceptEdits', 'plan'];
+const PERMISSION_MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 const RESULT_TEXT = {
   error_max_turns: 'Claude reached the turn limit.',
   error_during_execution: 'Claude Code stopped before it finished.',
 };
 
 class ClaudeCodeSession extends EventEmitter {
-  // opts: { claudePath, cwd, env, model, effort, resumeId, fork, appendPromptFile, permissionMode,
+  // opts: { claudePath, cwd, env, model, effort, resumeId, resumeAt, fork, images, appendPromptFile, permissionMode,
   //         probe (only ask what Claude Code offers, never chat), spawnImpl }
   constructor(opts) {
     super();
@@ -25,10 +25,11 @@ class ClaudeCodeSession extends EventEmitter {
     this.sessionId = opts.resumeId || null;
     this.busy = false;
     this.closed = false;
-    this.state = newState();
+    this.state = newState(opts.images || null);
     this.lastUsage = ''; // last usage reported, to skip repeats
     this.turnUsage = null; // { id, usage } of the message being streamed
     this.status = '';
+    this.mode = opts.permissionMode || 'default';
     this.stopping = false;
     this.pending = new Map(); // control request id -> resolver
     this.seq = 0;
@@ -48,6 +49,8 @@ class ClaudeCodeSession extends EventEmitter {
     if (o.resumeId) a.push('--resume', o.resumeId);
     // Continue in a copy with the same history; the original session is left alone.
     if (o.resumeId && o.fork) a.push('--fork-session');
+    // Drop everything after this record: how an earlier message is edited.
+    if (o.resumeId && o.resumeAt) a.push('--resume-session-at', o.resumeAt);
     if (o.appendPromptFile) a.push('--append-system-prompt-file', o.appendPromptFile);
     if (o.permissionMode && o.permissionMode !== 'default' && PERMISSION_MODES.includes(o.permissionMode)) a.push('--permission-mode', o.permissionMode);
     return a;
@@ -96,6 +99,14 @@ class ClaudeCodeSession extends EventEmitter {
     this.emit('status', { state, ...extra });
   }
 
+  // Claude Code changes the mode by itself too, for example when a plan is approved.
+  reportMode(mode) {
+    const m = mode === 'manual' ? 'default' : mode;
+    if (!PERMISSION_MODES.includes(m) || m === this.mode) return;
+    this.mode = m;
+    this.emit('mode', m);
+  }
+
   reportUsage(usage) {
     const key = JSON.stringify(usage);
     if (!usage || !usage.contextTokens || key === this.lastUsage) return;
@@ -107,8 +118,11 @@ class ClaudeCodeSession extends EventEmitter {
     if (o.subtype === 'init' && o.session_id) {
       this.sessionId = o.session_id;
       this.emit('session', { sessionId: o.session_id, model: o.model || null });
-    } else if (o.subtype === 'status' && o.status) this.setStatus(o.status === 'compacting' ? 'compacting' : 'requesting');
-    else if (o.subtype === 'api_retry') this.setStatus('retrying', { attempt: Number(o.attempt) || null, max: Number(o.max_retries) || null });
+      this.reportMode(o.permissionMode);
+    } else if (o.subtype === 'status') {
+      if (o.permissionMode) this.reportMode(o.permissionMode);
+      if (o.status) this.setStatus(o.status === 'compacting' ? 'compacting' : 'requesting');
+    } else if (o.subtype === 'api_retry') this.setStatus('retrying', { attempt: Number(o.attempt) || null, max: Number(o.max_retries) || null });
     else if (o.subtype === 'compact_boundary') this.emit('notice', { text: 'Claude Code compacted its own context.' });
   }
 
@@ -166,7 +180,7 @@ class ClaudeCodeSession extends EventEmitter {
         for (const c of content) {
           if (c && c.type === 'tool_result' && this.state.byToolId.has(c.tool_use_id)) {
             const t = this.state.byToolId.get(c.tool_use_id);
-            this.emit('tool', { id: t.id, name: t.name, input: t.input, output: t.output, truncated: t.truncated, error: !!t.error });
+            this.emit('tool', { id: t.id, name: t.name, input: t.input, output: t.output, truncated: t.truncated, error: !!t.error, ...(t.images ? { images: t.images } : {}) });
           }
         }
         break;
@@ -222,16 +236,22 @@ class ClaudeCodeSession extends EventEmitter {
   // Opens the control channel. Without it Claude Code never asks for permission. Answers
   // with what this account can use (models, effort levels, commands).
   initialize(timeoutMs) {
-    if (!this.ready) this.ready = this.control({ subtype: 'initialize' }, timeoutMs);
+    if (!this.ready) {
+      this.ready = this.control({ subtype: 'initialize' }, timeoutMs);
+      // "Ask" must win over a default mode in the user's own Claude Code settings.
+      if (!this.opts.probe && this.mode === 'default') this.control({ subtype: 'set_permission_mode', mode: 'default' });
+    }
     return this.ready;
   }
 
-  send(text) {
+  // content: text, or content blocks when there are pictures. uuid names the message in
+  // Claude Code's own history, so it can be found again to edit it.
+  send(content, uuid) {
     if (this.closed) return false;
     this.initialize();
     this.busy = true;
     this.stopping = false;
-    return this.write({ type: 'user', message: { role: 'user', content: String(text) } });
+    return this.write({ type: 'user', ...(uuid ? { uuid } : {}), message: { role: 'user', content: Array.isArray(content) ? content : String(content) }, parent_tool_use_id: null });
   }
 
   interrupt() {
@@ -239,10 +259,20 @@ class ClaudeCodeSession extends EventEmitter {
     return this.control({ subtype: 'interrupt' });
   }
 
-  // Both throw with Claude Code's own reason when it refuses the change.
+  // These throw with Claude Code's own reason when it refuses the change.
   async setModel(model) { return this.must(await this.control({ subtype: 'set_model', model })); }
 
   async setEffort(effort) { return this.must(await this.control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort || null } })); }
+
+  async setMode(mode) {
+    const before = this.mode;
+    this.mode = mode; // already now: the first message must not set the old mode again
+    try { this.must(await this.control({ subtype: 'set_permission_mode', mode })); } catch (e) {
+      if (this.mode === mode) this.mode = before;
+      throw e;
+    }
+    this.mode = mode;
+  }
 
   must(r) {
     if (!r) throw new Error('Claude Code did not answer.');

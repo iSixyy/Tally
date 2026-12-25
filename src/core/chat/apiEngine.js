@@ -131,10 +131,26 @@ class ApiChat {
     return open.map((b) => ({ type: 'tool_result', tool_use_id: b.id, content: 'Stopped by the user before this ran.', is_error: true }));
   }
 
+  // Goes back to just before one of the user's messages; fromEnd 0 is the last one.
+  // false when that message is no longer in the context (it was compacted).
+  rewind(fromEnd) {
+    let left = fromEnd;
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.role !== 'user' || !Array.isArray(m.content) || !m.content.some((b) => b.type === 'text' || b.type === 'image')) continue;
+      if (left-- > 0) continue;
+      this.messages = this.messages.slice(0, i);
+      this.files.reset(); // files read after that point are no longer in context
+      return true;
+    }
+    return false;
+  }
+
   async send(text, emit) {
-    const client = this.opts.createClient();
     const stopped = this.repairDangling();
+    // Kept even when the request cannot start, so rewind() counts what the page shows.
     this.messages.push({ role: 'user', content: [...stopped, { type: 'text', text: String(text) }] });
+    const client = this.opts.createClient();
     let last = null;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const model = apiModel(this.model);

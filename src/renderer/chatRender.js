@@ -137,11 +137,25 @@ const ChatRender = (() => {
   }
 
   // ---------------------------------------------------------------- markdown
+  // Files the page can show: pictures and videos.
+  const IMAGE_FILE = /^[^\s<>|?*][^<>|?*\n]{0,400}\.(png|jpe?g|gif|webp|svg|bmp|avif|mp4|webm|mov)$/i;
+
+  // A place for a picture, filled in by the chat page: by id (sent or returned by a tool) or
+  // by the path of a file. Values in `escaped` mode were escaped before.
+  function thumb({ id, path, name }, escaped) {
+    const q = escaped ? (x) => x : esc;
+    return `<button type="button" class="cr-thumb" data-cr="image"${id ? ` data-img="${esc(id)}"` : ` data-img-path="${q(path)}"`} title="${q(name || path || 'Open picture')}"></button>`;
+  }
+  const gallery = (images) => (images && images.length ? `<div class="cr-gallery">${images.map((i) => thumb(i)).join('')}</div>` : '');
+
   // Inline formatting runs on escaped text, so the only markup is the one added here.
   function inline(raw) {
     const codes = [];
     // Inline code is parked behind a private-use placeholder so later rules don't touch it.
-    let s = esc(String(raw).replace(//g, '')).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `${codes.length - 1}`; });
+    const park = (html) => { codes.push(html); return `${codes.length - 1}`; };
+    let s = esc(String(raw).replace(//g, '')).replace(/`([^`\n]+)`/g, (_, c) => park(`<code class="cr-ic"${IMAGE_FILE.test(c) ? ` data-img-path="${c}"` : ''}>${c}</code>`));
+    // A picture on this computer: the page loads it. Addresses on the web stay as text.
+    s = s.replace(/!\[([^\]\n]{0,300})\]\(([^)\n]{1,800})\)/g, (all, alt, file) => (/^(https?:|data:)/i.test(file.trim()) ? all.slice(1) : park(thumb({ path: file.trim(), name: alt }, true))));
     // Links and autolinks become styled text with the address visible; nothing navigates.
     s = s.replace(/\[([^\]\n]{1,300})\]\(([^()\s]{0,800}(?:\([^()\s]{0,200}\)[^()\s]{0,200})*)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, t, u) => `<span class="cr-link">${t}</span> <span class="cr-url">${u}</span>`);
     s = s.replace(/(^|[\s(])((?:https?:\/\/|www\.)[^\s<]{2,800})/g, (_, pre, u) => `${pre}<span class="cr-url">${u}</span>`);
@@ -149,7 +163,7 @@ const ChatRender = (() => {
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>').replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
     s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-    return s.replace(/(\d+)/g, (_, i) => `<code class="cr-ic">${codes[Number(i)]}</code>`);
+    return s.replace(/(\d+)/g, (_, i) => codes[Number(i)]);
   }
 
   const isFence = (l) => /^\s{0,3}(```|~~~)/.test(l);
@@ -168,7 +182,7 @@ const ChatRender = (() => {
       if (!top || it.indent > top.indent) {
         const tag = it.ordered ? 'ol' : 'ul';
         stack.push({ indent: it.indent, tag });
-        html += `<${tag} class="cr-list">`;
+        html += `<${tag} class="cr-list"${it.ordered && it.num > 1 ? ` start="${it.num}"` : ''}>`;
       } else {
         html += '</li>';
       }
@@ -228,7 +242,7 @@ const ChatRender = (() => {
         const items = [];
         while (i < ls.length) {
           const m = listItem(ls[i]);
-          if (m) { items.push({ indent: m[1].replace(/\t/g, '    ').length, ordered: /\d/.test(m[2]), text: m[3] }); i++; continue; }
+          if (m) { items.push({ indent: m[1].replace(/\t/g, '    ').length, ordered: /\d/.test(m[2]), num: parseInt(m[2], 10), text: m[3] }); i++; continue; }
           if (ls[i].trim() && /^\s{2,}/.test(ls[i]) && items.length) { items[items.length - 1].text += ' ' + ls[i].trim(); i++; continue; }
           break;
         }
@@ -242,8 +256,15 @@ const ChatRender = (() => {
     return html;
   }
 
+  // A message is drawn again each time one of its tools moves on; its text rarely changed.
+  let lastText = null;
+  let lastHtml = '';
   function markdown(text) {
     const src = String(text == null ? '' : text);
+    if (src !== lastText) { lastHtml = toHtml(src); lastText = src; }
+    return lastHtml;
+  }
+  function toHtml(src) {
     if (!src.trim()) return '';
     if (src.length <= MAX_INPUT) return `<div class="cr-md">${blocks(src, 0)}</div>`;
     return `<div class="cr-md">${blocks(src.slice(0, MAX_INPUT), 0)}<pre class="cr-pre cr-rest">${esc(src.slice(MAX_INPUT))}</pre></div>`;
@@ -252,7 +273,6 @@ const ChatRender = (() => {
   // ---------------------------------------------------------------- streaming
   // Re-rendering the whole reply every frame gets slow on long answers, so completed blocks
   // (everything before the last blank line outside a code fence) are rendered once and cached.
-  let streamCache = { prefix: '', html: '' };
   function stableCut(text) {
     let open = false;
     let cut = 0;
@@ -264,14 +284,63 @@ const ChatRender = (() => {
     }
     return Math.min(cut, text.length);
   }
-  function streaming(text) {
-    const src = String(text || '');
-    const cut = stableCut(src);
-    const prefix = src.slice(0, cut);
-    if (prefix !== streamCache.prefix) streamCache = { prefix, html: prefix.trim() ? blocks(prefix, 0) : '' };
-    const tail = src.slice(cut);
+  // The row of a reply that is being written. streamInto() fills its .cr-md.
+  function streaming() {
     return `<div class="cr-msg cr-msg--assistant cr-msg--streaming"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>
-<div class="cr-main"><div class="cr-body"><div class="cr-md">${streamCache.html}${tail.trim() ? blocks(tail, 0) : ''}<span class="cr-caret" aria-hidden="true"></span></div></div></div></div>`;
+<div class="cr-main"><div class="cr-body"><div class="cr-md"><div class="cr-tail"></div></div></div></div></div>`;
+  }
+
+  // Shows `text` in that element, which must only grow between calls. Finished blocks are
+  // added once and never touched again; only the last, unfinished one is redrawn.
+  function streamInto(md, text) {
+    if (!md._done || !text.startsWith(md._done)) { md._done = ''; md.innerHTML = '<div class="cr-tail"></div>'; }
+    const tail = md.lastElementChild;
+    const rest = text.slice(md._done.length);
+    const cut = stableCut(rest);
+    if (cut) {
+      const ready = rest.slice(0, cut);
+      if (ready.trim()) tail.insertAdjacentHTML('beforebegin', blocks(ready, 0));
+      md._done += ready;
+    }
+    tail.innerHTML = blocks(rest.slice(cut), 0);
+  }
+
+  // The reply is complete: its last block joins the others, ready for patch().
+  function endStream(md) {
+    const tail = md.querySelector(':scope > .cr-tail');
+    if (tail) tail.replaceWith(...tail.childNodes);
+  }
+
+  // ---------------------------------------------------------------- patching
+  // Changes `el` into `html` touching only the nodes that differ, so a message that grows
+  // keeps its open cards, loaded pictures, text selection and scroll positions.
+  function morph(from, to) {
+    if (from.isEqualNode(to)) return;
+    if (from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
+    if (from.nodeType !== 1) { from.nodeValue = to.nodeValue; return; }
+    if (from.classList.contains('cr-thumb')) {
+      if (from.dataset.img !== to.dataset.img || from.dataset.imgPath !== to.dataset.imgPath) from.replaceWith(to);
+      return;
+    }
+    for (const c of ['cr-open', 'cr-copied']) if (from.classList.contains(c)) to.classList.add(c);
+    if (from.dataset.on && from.dataset.imgPath === to.dataset.imgPath) to.dataset.on = from.dataset.on;
+    for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
+    for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+    if (from.classList.contains('cr-code-more') && from.parentElement.classList.contains('cr-open')) return;
+    morphChildren(from, to);
+  }
+  function morphChildren(from, to) {
+    // What the page added itself (a gallery for files named in the text) is not in the html.
+    const old = [...from.childNodes].filter((n) => !n._own);
+    const own = [...from.childNodes].find((n) => n._own) || null;
+    const fresh = [...to.childNodes];
+    fresh.forEach((n, i) => { if (old[i]) morph(old[i], n); else from.insertBefore(n, own); });
+    old.slice(fresh.length).forEach((n) => n.remove());
+  }
+  function patch(el, html) {
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    morphChildren(el, t.content);
   }
 
   // ---------------------------------------------------------------- messages
@@ -297,10 +366,11 @@ const ChatRender = (() => {
     const at = time(m.at);
     const actions = opts.actions === false ? '' : `<div class="cr-actions">
 <button type="button" class="cr-icon-btn" data-cr="copy" title="Copy message">${ICON.copy}</button>
+${user && opts.canEdit ? `<button type="button" class="cr-icon-btn" data-cr="edit" data-id="${id}" title="Edit and send again from here">${ICON.edit}</button>` : ''}
 ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" data-id="${id}" title="Branch from here">${ICON.branch}</button>` : ''}</div>`;
     const tools = !user && m.tools && m.tools.length ? `<div class="cr-tools">${m.tools.map((t) => tool(t, opts)).join('')}</div>` : '';
     if (user) {
-      return `<div class="cr-msg cr-msg--user" data-id="${id}"><div class="cr-main"><div class="cr-bubble"><div class="cr-body">${markdown(m.text) || '&nbsp;'}</div></div>
+      return `<div class="cr-msg cr-msg--user" data-id="${id}"><div class="cr-main">${gallery(m.images)}${m.text || !(m.images && m.images.length) ? `<div class="cr-bubble"><div class="cr-body">${markdown(m.text) || '&nbsp;'}</div></div>` : ''}
 <div class="cr-foot">${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
     }
     return `<div class="cr-msg cr-msg--assistant" data-id="${id}"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>
@@ -362,12 +432,14 @@ ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" da
     const body = (diff || out)
       ? `<div class="cr-tool-body">${diff}${out ? `<pre class="cr-pre cr-out"><code>${shown.map((l) => `<span class="cr-ln">${esc(l)}</span>`).join('')}</code></pre>${outLines.length > shown.length ? `<div class="cr-more-note">${outLines.length - shown.length} more lines not shown</div>` : ''}` : ''}</div>`
       : '';
+    // A picture file that was just written shows under its card.
+    const made = kind === 'edit' && status === 'done' && IMAGE_FILE.test(input.file_path || '') ? input.file_path : '';
     const open = opts.open || status === 'error' ? ' cr-open' : '';
     return `<div class="cr-tool cr-tool--${kind} cr-tool--${status}${open}">
 <button type="button" class="cr-tool-head" data-cr="toggle"${body ? '' : ' disabled'}><span class="cr-tool-icon">${ICON[kind]}</span>
 <span class="cr-tool-name">${esc(prettyName(t.name))}</span>${arg ? `<span class="cr-tool-arg">${esc(arg)}</span>` : '<span class="cr-tool-arg"></span>'}
 ${t.truncated ? '<span class="cr-badge">trimmed</span>' : ''}<span class="cr-status cr-status--${status}">${status === 'running' ? '<i class="cr-spin"></i>Running' : status === 'error' ? 'Failed' : 'Done'}</span>
-${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</div>`;
+${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</div>${gallery(t.images)}${made ? `<div class="cr-gallery">${thumb({ path: made })}</div>` : ''}`;
   }
 
   // ---------------------------------------------------------------- permission
@@ -380,12 +452,22 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
       : (Object.keys(input).length ? `<pre class="cr-pre cr-perm-preview"><code>${esc(shorten(JSON.stringify(input, null, 2), 2000))}</code></pre>` : '');
     const req = esc(p.requestId || '');
     const decided = ['allow', 'deny', 'cancelled'].includes(p.decision);
+    if (p.tool === 'ExitPlanMode' && input.plan) return plan(p, input.plan, req, decided);
     const verb = toolKind(p.tool) === 'bash' ? 'run a command' : toolKind(p.tool) === 'edit' ? 'change a file' : toolKind(p.tool) === 'read' ? 'read a file' : `use ${esc(prettyName(p.tool))}`;
     return `<div class="cr-perm${decided ? ' cr-perm--' + p.decision : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
 <div><b>Claude wants to ${verb}</b><span class="cr-perm-tool">${esc(prettyName(p.tool))}</span></div></div>${preview}
 <div class="cr-perm-actions">${decided
     ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: 'Allowed', deny: 'Denied', cancelled: 'Not answered' }[p.decision]}</span>`
     : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Allow</button><button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
+  }
+
+  // The plan Claude wrote in plan mode, waiting for a yes.
+  function plan(p, text, req, decided) {
+    return `<div class="cr-perm cr-plan${decided ? ' cr-perm--' + p.decision : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
+<div><b>Claude's plan</b><span class="cr-perm-tool">Nothing changes until you approve it</span></div></div><div class="cr-plan-body">${markdown(text)}</div>
+<div class="cr-perm-actions">${decided
+    ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: 'Approved', deny: 'Keep planning', cancelled: 'Not answered' }[p.decision]}</span>`
+    : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Approve and start</button><button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Keep planning</button>`}</div></div>`;
   }
 
   // ---------------------------------------------------------------- summary & error
@@ -438,7 +520,7 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
   }
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', onClick);
 
-  return { markdown, codeBlock, highlight, message, tool, permission, summary, error, streaming, usageLine, toolKind, HANDLED_ACTIONS: ['copy', 'toggle'] };
+  return { markdown, codeBlock, highlight, message, tool, permission, summary, error, streaming, streamInto, endStream, patch, usageLine, toolKind, HANDLED_ACTIONS: ['copy', 'toggle'] };
 })();
 // A top-level const is not a property of window, where the chat page looks for it.
 if (typeof window !== 'undefined') window.ChatRender = ChatRender;

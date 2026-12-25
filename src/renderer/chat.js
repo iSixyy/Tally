@@ -105,18 +105,26 @@ const ChatUI = (() => {
   }
 
   // Puts a message in the list, or replaces the one with the same id: the engine sends a
-  // message again as it grows. Tool rows shown on their own move into it.
+  // message again as it grows. Tool rows shown on their own move into it; `gone` lists where
+  // they were, last one first.
   function upsertMessage(messages, msg) {
     const ids = new Set((msg.tools || []).map((t) => t.id).filter(Boolean));
-    let removed = false;
+    const gone = [];
     for (let i = messages.length - 1; i >= 0 && ids.size; i--) {
       const m = messages[i];
-      if (m.role === 'tool' && m.tools && m.tools[0] && ids.has(m.tools[0].id)) { messages.splice(i, 1); removed = true; }
+      if (m.role === 'tool' && m.tools && m.tools[0] && ids.has(m.tools[0].id)) { messages.splice(i, 1); gone.push(i); }
     }
     const at = msg.id ? messages.findIndex((m) => m.id === msg.id) : -1;
-    if (at >= 0) { messages[at] = msg; return { index: at, added: false, removed }; }
+    if (at >= 0) { messages[at] = msg; return { index: at, added: false, gone }; }
     messages.push(msg);
-    return { index: messages.length - 1, added: true, removed };
+    return { index: messages.length - 1, added: true, gone };
+  }
+
+  // The row drawn when the user pressed Send, once the engine confirms that message with its
+  // real id. Null when the message is already in the list, or was sent from somewhere else.
+  function localRow(messages, msg) {
+    if (messages.some((m) => msg.id && m.id === msg.id)) return null;
+    return messages.findLast((m) => m.role === 'user' && String(m.id).startsWith('local-')) || null;
   }
 
   const EFFORT_LABEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
@@ -147,7 +155,7 @@ const ChatUI = (() => {
       for (let i = list.length - 1; i >= 0; i--) {
         const t = (list[i].tools || []).find((x) => x.id === ev.id);
         if (!t) continue;
-        if (ev.output != null) Object.assign(t, { output: ev.output, truncated: !!ev.truncated, error: !!ev.error });
+        if (ev.output != null) Object.assign(t, { output: ev.output, truncated: !!ev.truncated, error: !!ev.error }, ev.images ? { images: ev.images } : null);
         return { index: i, added: false };
       }
     }
@@ -161,7 +169,7 @@ const ChatUI = (() => {
         return { index: i, added: false };
       }
     }
-    list.push({ id: 'tool-' + list.length + '-' + Date.now(), role: 'tool', text: '', tools: [{ id: ev.id, name: ev.name, input: ev.input, output: ev.output == null ? null : ev.output, truncated: !!ev.truncated, error: !!ev.error }] });
+    list.push({ id: 'tool-' + list.length + '-' + Date.now(), role: 'tool', text: '', tools: [{ id: ev.id, name: ev.name, input: ev.input, output: ev.output == null ? null : ev.output, truncated: !!ev.truncated, error: !!ev.error, ...(ev.images ? { images: ev.images } : {}) }] });
     return { index: list.length - 1, added: true };
   }
 
@@ -198,7 +206,7 @@ const ChatUI = (() => {
     return t || null;
   }
 
-  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle };
+  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle };
 })();
 
 
@@ -208,12 +216,12 @@ const ChatUI = (() => {
 // (menus and a welcome card inside the right pane), never on a separate screen.
 if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
   (() => {
-    const { md, groupProjects, applyTool, upsertMessage, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle } = ChatUI;
+    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle } = ChatUI;
     // window.__chatMock only exists when a developer loads chatMock.js by hand.
     const api = () => window.__chatMock || (window.tally && window.tally.chat) || null;
     const brain = () => (window.tally && window.tally.brain) || null;
     const render = () => (window.ChatRender && typeof window.ChatRender.message === 'function' ? window.ChatRender : null);
-    const LS = { account: 'tally.chat.account', model: 'tally.chat.model', collapsed: 'tally.chat.collapsed', folder: 'tally.chat.folder' };
+    const LS = { account: 'tally.chat.account', model: 'tally.chat.model', collapsed: 'tally.chat.collapsed', mode: 'tally.chat.mode', folder: 'tally.chat.folder' };
 
     const CH = {
       accounts: null,
@@ -221,6 +229,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       models: null,
       modelsError: null,
       model: (() => { try { return JSON.parse(localStorage.getItem(LS.model) || 'null'); } catch { return null; } })(), // default for new chats: { id, key, label, engine, effort }
+      mode: localStorage.getItem(LS.mode) || 'default', // permission mode for new chats
       projects: null,
       query: '',
       collapsed: new Set((() => { try { return JSON.parse(localStorage.getItem(LS.collapsed) || '[]'); } catch { return []; } })()),
@@ -244,6 +253,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       brain: '<svg viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a2 2 0 0 0-3-1zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/></svg>',
       compact: '<svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M9 4l3 3 3-3M9 20l3-3 3 3"/></svg>',
       gauge: '<svg viewBox="0 0 24 24"><path d="M4 17a8.5 8.5 0 1 1 16 0M12 15l4-5"/><circle cx="12" cy="15.5" r="1.4"/></svg>',
+      shield: '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
+      bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
       fresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>',
       branch: '<svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-10 6"/></svg>',
       search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
@@ -387,7 +398,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function takeChat(o, chat) {
       if (!chat) return;
-      Object.assign(o.chat, { id: chat.id, model: chat.model, effort: chat.effort || null, source: 'tally' });
+      Object.assign(o.chat, { id: chat.id, model: chat.model, effort: chat.effort || null, mode: chat.mode, source: 'tally' });
     }
 
     const errText = (e) => String((e && e.message) || e || 'Something went wrong.').replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
@@ -398,6 +409,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         main._html = null;
         main.dataset.ids = '';
         CH.bodyKey = '';
+        CH.composer = null;
         main.innerHTML = `<div class="chat-root lg-surface ${ANIM}" id="chatRoot">
           <aside class="chat-side lg-panel" id="chatSide">
             <div class="cs-acct" id="chatAcct"></div>
@@ -412,7 +424,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
             <header class="cp-head" id="chatHead"></header>
             <div class="cp-body">
               <div class="cp-msgs lg-scroll" id="chatMsgs"></div>
-              <button class="cp-jump lg-chip" id="chatJump" data-chat="jump" hidden>${IC.down}Jump to latest</button>
+              <button class="cp-jump lg-chip" id="chatJump" data-chat="jump">${IC.down}Jump to latest</button>
             </div>
             <div class="cp-status" id="chatStatus" role="status" hidden></div>
             <footer class="cp-foot" id="chatComposer"></footer>
@@ -420,6 +432,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         </div>`;
         $('#chatSearch').value = CH.query;
         $('#chatMsgs').addEventListener('scroll', onScroll, { passive: true });
+        // The status line, a long draft or a smaller window take room from the conversation.
+        new ResizeObserver(() => { if (view() === 'chat') scrollDown(); }).observe($('#chatMsgs'));
       }
       drawAll();
     }
@@ -508,6 +522,41 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         + (cls && a.efforts.length ? `<button class="lg-chip cp-model cp-effort ${cls || ''}" data-chat="effortmenu" title="Effort: how much Claude thinks before answering">${IC.gauge}<span>${E(eff)}</span>${IC.down}</button>` : '');
     }
 
+    // Who approves what Claude does. Auto needs a model that supports it.
+    const MODES = {
+      default: { label: 'Ask', sub: 'Asks before running commands or changing files', icon: 'shield' },
+      acceptEdits: { label: 'Accept edits', sub: 'Changes files freely, asks before commands', icon: 'compact' },
+      auto: { label: 'Auto', sub: 'Works on its own; Claude Code blocks risky actions', icon: 'bolt' },
+      plan: { label: 'Plan', sub: 'Only reads and proposes a plan first', icon: 'branch' },
+    };
+    const autoOk = () => { const a = active(); const m = (CH.models || []).find((x) => x.key === a.key); return !m || !!m.auto; };
+    function modeChip() {
+      if ((CH.open ? CH.open.chat.engine : CH.model && CH.model.engine) === 'api') return '';
+      let id = (CH.open ? CH.open.chat.mode : CH.mode) || 'default';
+      if (id === 'auto' && !autoOk()) id = 'default';
+      const m = MODES[id] || MODES.default;
+      return `<button class="lg-chip cp-model small cp-mode is-${id}" data-chat="modemenu" title="${E(m.sub)}">${IC[m.icon]}<span>${m.label}</span>${IC.down}</button>`;
+    }
+
+    function modeMenu(anchor) {
+      const cur = (CH.open ? CH.open.chat.mode : CH.mode) || 'default';
+      openMenu(anchor, Object.entries(MODES).map(([id, m]) => {
+        const off = id === 'auto' && !autoOk();
+        return { icon: IC[m.icon], label: m.label, sub: off ? `${active().label} does not support it` : m.sub, active: id === cur, disabled: off, run: () => chooseMode(id) };
+      }), 'What Claude may do');
+    }
+
+    async function chooseMode(mode) {
+      const o = CH.open;
+      if (o) {
+        try { takeChat(o, await call('setMode', { chatId: o.chat.id, mode })); } catch (er) { toast(errText(er), 5000); return; }
+      }
+      // The last choice is also the default for new chats, except plan, which is per task.
+      if (!o || mode !== 'plan') { CH.mode = mode; localStorage.setItem(LS.mode, mode); }
+      toast('Mode: ' + MODES[mode].label);
+      drawAll();
+    }
+
     // The line above the composer: what Claude is doing while it answers.
     function drawStatus() {
       const el = $('#chatStatus');
@@ -565,14 +614,40 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       CH.bodyKey = key;
       if (v === 'chat') {
         const o = CH.open;
-        el.innerHTML = o.messages.map(rowMsg).join('') || '<div class="cp-hello lg-card"><b>Say hello.</b><span>The first message sets up the context. Keep it focused: every later message re-reads it.</span></div>';
+        CH.editing = null;
+        o.from = Math.max(0, o.messages.length - PAGE);
+        el.innerHTML = o.messages.slice(o.from).map((m, i) => rowMsg(m, o.from + i)).join('') || '<div class="cp-hello lg-card"><b>Say hello.</b><span>The first message sets up the context. Keep it focused: every later message re-reads it.</span></div>';
+        hydrate(el);
+        settle(el);
         CH.stick = true;
         scrollDown(true);
         return;
       }
       el.innerHTML = `<div class="cp-welcome">${welcomeHtml(v)}</div>`;
       fillTimes(el);
+      settle(el);
       drawSuggestion();
+    }
+
+    const PAGE = 30; // rows drawn at once; a long chat opens as fast as a short one
+    const motion = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const settle = (el) => { if (motion()) el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }); };
+
+    // Draws the rows above the ones on screen, without moving what the user is reading.
+    function drawOlder() {
+      const o = CH.open;
+      const box = $('#chatMsgs');
+      if (!o || !box || !o.from || view() !== 'chat') return;
+      const first = box.querySelector('.cm-row');
+      const before = first ? first.getBoundingClientRect().top : 0;
+      const start = Math.max(0, o.from - PAGE);
+      box.style.overflowAnchor = 'none'; // this step is measured here; the browser handles the rest
+      const html = o.messages.slice(start, o.from).map((m, i) => rowMsg(m, start + i)).join('');
+      o.from = start;
+      box.insertAdjacentHTML('afterbegin', html);
+      hydrate(box);
+      if (first) box.scrollTop += first.getBoundingClientRect().top - before;
+      box.style.overflowAnchor = '';
     }
 
     function welcomeHtml(v) {
@@ -626,27 +701,32 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const c = $('#chatComposer');
       if (!c) return;
       const v = view();
-      const t = $('#chatInput');
-      const keep = t ? t.value : '';
       const busy = !!(CH.open && CH.open.streaming);
       const ready = (v === 'chat' || v === 'new') && !(v === 'new' && !CH.newFolder);
       const placeholder = v === 'chat' ? 'Message…' : v === 'new' ? (CH.newFolder ? 'Ask anything about ' + folderName(CH.newFolder) + '…' : 'Choose a folder first') : v === 'models' ? 'Pick a model to start' : 'Choose an account to start';
-      const html = `<div class="cp-composer lg-input ${ready ? '' : 'is-disabled'} ${busy ? 'busy' : ''}">
-          <textarea id="chatInput" rows="1" placeholder="${E(placeholder)}" spellcheck="true" ${ready ? '' : 'disabled'}></textarea>
-          <div class="cp-composer-bar"><span class="cp-chips">${v === 'chat' || v === 'new' ? modelChip('small') : ''}</span><span class="cp-est" id="chatEst"></span><span class="cp-kbd">Enter to send · Shift+Enter for a new line</span>
-            ${busy ? `<button class="cp-send stop" data-chat="stop" title="Stop">${IC.stop}</button>` : `<button class="cp-send" data-chat="send" title="Send (Enter)" ${ready ? '' : 'disabled'}>${IC.send}</button>`}</div></div>`;
-      const focused = document.activeElement && document.activeElement.id === 'chatInput';
-      c.innerHTML = html;
-      const n = $('#chatInput');
+      if (!$('#chatInput')) {
+        c.innerHTML = `<div class="cp-composer lg-input"><textarea id="chatInput" rows="1" spellcheck="true"></textarea>
+          <div class="cp-composer-bar"><span class="cp-chips"></span><span class="cp-est" id="chatEst"></span><span class="cp-kbd">Enter to send · Shift+Enter for a new line</span>
+            <button class="cp-send" id="chatSend"><span class="cp-send-i">${IC.send}</span><span class="cp-stop-i">${IC.stop}</span></button></div></div>`;
+      }
+      const box = c.firstElementChild;
+      box.classList.toggle('is-disabled', !ready);
+      box.classList.toggle('busy', busy);
+      const t = $('#chatInput');
+      if (t.placeholder !== placeholder) t.placeholder = placeholder;
+      const wasOff = t.disabled;
+      t.disabled = !ready;
+      const b = $('#chatSend');
+      b.classList.toggle('stop', busy);
+      b.dataset.chat = busy ? 'stop' : 'send';
+      b.title = busy ? 'Stop' : 'Send (Enter)';
+      b.disabled = !busy && !ready;
+      refreshChips();
       drawStatus();
-      if (n) { n.value = keep; grow(n); updateEstimate(); if (ready && (focused || v === 'chat' || v === 'new')) n.focus(); }
-    }
-
-    function grow(t) {
-      t.style.height = 'auto';
-      const max = 8 * 21 + 14;
-      t.style.height = Math.min(max, Math.max(22, t.scrollHeight)) + 'px';
-      t.style.overflowY = t.scrollHeight > max ? 'auto' : 'hidden';
+      updateEstimate();
+      const key = v + ':' + (CH.open ? CH.open.chat.id : CH.newFolder);
+      if (ready && (wasOff || CH.composer !== key)) t.focus();
+      CH.composer = key;
     }
 
     function updateEstimate() {
@@ -667,9 +747,20 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         if (m.role === 'permission' && R.permission) return R.permission(m);
         if (m.role === 'error' && R.error) return R.error(m);
         if (m.role === 'notice') return `<div class="cm-notice">${E(m.text)}</div>`;
-        if (m.role === 'user' || m.role === 'assistant') return R.message(m, { index: i, canBranch });
+        if (m.role === 'user' || m.role === 'assistant') return R.message(m, { index: i, canBranch, canEdit: canEdit(m) });
       }
       return fallbackMsg(m, canBranch);
+    }
+
+    // The user's own messages after the last compaction: what came before is only a summary.
+    function canEdit(m) {
+      const o = CH.open;
+      if (!o || m.role !== 'user' || !m.id || String(m.id).startsWith('local-')) return false;
+      for (let i = o.messages.length - 1; i >= 0; i--) {
+        if (o.messages[i] === m) return true;
+        if (o.messages[i].role === 'summary') return o.chat.engine !== 'api';
+      }
+      return false;
     }
 
     function fallbackMsg(m, canBranch) {
@@ -706,15 +797,95 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!box) return;
       CH.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
       const j = $('#chatJump');
-      if (j) j.hidden = CH.stick || view() !== 'chat';
+      if (j) j.classList.toggle('is-on', !CH.stick && view() === 'chat');
+      if (box.scrollTop < 900) drawOlder();
     }
 
-    function scrollDown(force) {
+    // Past the end on purpose: the browser stops at the bottom, and nothing is measured.
+    function scrollDown(force, smooth) {
       const box = $('#chatMsgs');
-      if (!box) return;
-      if (force || CH.stick) box.scrollTop = box.scrollHeight;
+      if (!box || !(force || CH.stick)) return;
+      if (smooth && motion()) box.scrollTo({ top: 1e9, behavior: 'smooth' }); else box.scrollTop = 1e9;
       const j = $('#chatJump');
-      if (j) j.hidden = !!force || CH.stick || view() !== 'chat';
+      if (j) j.classList.remove('is-on');
+    }
+
+    // ---------- pictures ----------
+    // Rows are drawn with empty places for pictures; this asks for each one and fades it in.
+    // A path that is not a picture on this computer leaves no trace.
+    const pics = new Map(); // key -> promise of { url, kind, path, name }
+    function loadPic(key, get) {
+      if (!pics.has(key)) {
+        const p = get().catch(() => null);
+        pics.set(key, p);
+        p.then((r) => { if (!r) pics.delete(key); }); // the file may exist later
+        if (pics.size > 300) pics.delete(pics.keys().next().value);
+      }
+      return pics.get(key);
+    }
+    function hydrate(root) {
+      const o = CH.open;
+      if (!o) return;
+      const chatId = o.chat.id;
+      const fromFile = (file) => loadPic(chatId + '|' + file, () => call('fileImage', { chatId, file }));
+      root.querySelectorAll('.cr-thumb:not([data-on])').forEach(async (b) => {
+        b.dataset.on = '1';
+        const r = b.dataset.img
+          ? await loadPic(b.dataset.img, async () => { const url = await call('image', b.dataset.img); return url && { url, name: 'Picture' }; })
+          : await fromFile(b.dataset.imgPath);
+        if (r) showPic(b, r, o); else b.hidden = true;
+      });
+      // Picture files named in an answer show under it.
+      root.querySelectorAll('.cr-msg--assistant code[data-img-path]:not([data-on])').forEach(async (c) => {
+        c.dataset.on = '1';
+        const r = await fromFile(c.dataset.imgPath);
+        const body = c.closest('.cr-body');
+        if (!r) delete c.dataset.on; // Claude may still be about to make it
+        if (!r || !body || [...body.querySelectorAll('.cr-thumb')].some((t) => t._pic && t._pic.path === r.path)) return;
+        let g = body.querySelector(':scope > .cr-gallery');
+        if (!g) { g = document.createElement('div'); g.className = 'cr-gallery'; g._own = true; body.appendChild(g); }
+        const b = document.createElement('button');
+        Object.assign(b, { type: 'button', className: 'cr-thumb', title: r.name });
+        Object.assign(b.dataset, { cr: 'image', imgPath: c.dataset.imgPath, on: '1' });
+        g.appendChild(b);
+        showPic(b, r, o);
+      });
+    }
+    function showPic(b, r, o) {
+      b._pic = r;
+      const done = (el) => { b.appendChild(el); b.classList.add('is-on'); if (CH.open === o) scrollDown(); };
+      if (r.kind === 'video') { showVideo(b, r, done); return; }
+      const img = new Image();
+      img.alt = r.name || '';
+      img.decoding = 'async';
+      img.src = r.url;
+      img.decode().then(() => done(img), () => { b.hidden = true; });
+    }
+    // A still frame with a play button; it plays in the preview.
+    function showVideo(b, r, done) {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.preload = 'metadata';
+      v.tabIndex = -1;
+      b.classList.add('is-video');
+      b.insertAdjacentHTML('beforeend', window.ImageViewer ? window.ImageViewer.PLAY : '');
+      v.addEventListener('loadedmetadata', () => done(v), { once: true });
+      // A format this app cannot play still has a card, to find the file.
+      v.addEventListener('error', () => { const n = document.createElement('span'); n.className = 'cr-thumb-n'; n.textContent = r.name || 'Video'; done(n); }, { once: true });
+      v.src = r.url;
+    }
+    const picItem = (el) => {
+      const media = el.querySelector('img, video');
+      return { src: el._pic.url, kind: el._pic.kind, name: el._pic.name, path: el._pic.path, el, media, width: media && (media.naturalWidth || media.videoWidth), height: media && (media.naturalHeight || media.videoHeight) };
+    };
+    function openPic(b) {
+      if (!b._pic || !window.ImageViewer) return;
+      const all = [...document.querySelectorAll('#chatMsgs .cr-thumb.is-on')];
+      const chatId = CH.open.chat.id;
+      window.ImageViewer.open(all.map(picItem), all.indexOf(b), {
+        onToast: toast,
+        onReveal: (it) => { call('showImage', { chatId, file: it.path }).catch((er) => toast(errText(er))); },
+      });
     }
 
     function appendMessage(m) {
@@ -723,52 +894,92 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const hello = box.querySelector('.cp-hello');
       if (hello) hello.remove();
       const stream = box.querySelector('.cm-row.streaming');
-      const html = rowMsg(m, CH.open.messages.indexOf(m));
-      if (stream) stream.insertAdjacentHTML('beforebegin', html); else box.insertAdjacentHTML('beforeend', html);
-      scrollDown();
+      const at = CH.open.messages.indexOf(m);
+      if (stream && m.role === 'assistant' && m.text) {
+        // The finished message takes the place of the one being written, without a jump.
+        stream.className = 'cm-row cm-row--assistant';
+        stream.dataset.i = at;
+        render().endStream(stream.querySelector('.cr-md'));
+        fillRow(stream, m, at);
+      } else {
+        const html = rowMsg(m, at);
+        if (stream) stream.insertAdjacentHTML('beforebegin', html); else box.insertAdjacentHTML('beforeend', html);
+        const row = stream ? stream.previousElementSibling : box.lastElementChild;
+        row.classList.add('enter');
+        hydrate(row);
+      }
+      scrollDown(false, m.role === 'user');
     }
 
-    function redrawMessages() { CH.bodyKey = ''; drawBody(); }
+    // Redraws a row in place, and only if it changed. Cards the user opened stay open.
+    function fillRow(el, m, i) {
+      const html = innerMsg(m, i);
+      if (el._html === html) return;
+      el._html = html;
+      const R = render();
+      if (R) R.patch(el, html); else el.innerHTML = html;
+      hydrate(el);
+    }
+
+    // Tool rows that moved into a message: they go, and the rows after them count one less.
+    function dropRows(gone) {
+      const o = CH.open;
+      for (const at of gone) {
+        document.querySelectorAll('#chatMsgs > .cm-row[data-i]').forEach((r) => {
+          const i = Number(r.dataset.i);
+          if (i === at) r.remove(); else if (i > at) r.dataset.i = i - 1;
+        });
+        if (at < o.from) o.from--;
+      }
+    }
 
     // The chips in the composer, without touching what the user is typing.
     function refreshChips() {
       const bar = document.querySelector('#chatComposer .cp-chips');
-      if (bar) bar.innerHTML = modelChip('small');
+      const v = view();
+      if (bar) setHTML(bar, v === 'chat' || v === 'new' ? modelChip('small') + modeChip() : '');
     }
 
     function replaceMessage(i) {
       const box = $('#chatMsgs');
       const el = box && box.querySelector(`.cm-row[data-i="${i}"]`);
-      if (!el) return appendMessage(CH.open.messages[i]);
-      el.outerHTML = rowMsg(CH.open.messages[i], i);
+      if (!el) { if (i >= CH.open.from) appendMessage(CH.open.messages[i]); return; }
+      fillRow(el, CH.open.messages[i], i);
     }
 
-    // Streaming: only the growing message is touched, at most once per frame.
-    function paintStream() {
+    // Streaming: text arrives in bursts, so it is shown at a steady pace that catches up with
+    // what is waiting. Only the last unfinished block is redrawn, at most 60 times a second.
+    function paintStream(now) {
       const o = CH.open;
       if (!o) return;
       o.pendingFrame = 0;
       if (!o.streamText) return; // the finished message is already on the page
       const box = $('#chatMsgs');
-      if (!box || view() !== 'chat') return;
-      let el = box.querySelector('.cm-row.streaming');
       const R = render();
+      if (!box || view() !== 'chat' || !R) return;
+      if (now - (o.paintedAt || 0) < 15) { o.pendingFrame = requestAnimationFrame(paintStream); return; }
+      o.paintedAt = now;
+      let el = box.querySelector('.cm-row.streaming');
       if (!el) {
         const hello = box.querySelector('.cp-hello');
         if (hello) hello.remove();
-        box.insertAdjacentHTML('beforeend', '<div class="cm-row cm-row--assistant streaming"></div>');
-        el = box.querySelector('.cm-row.streaming');
+        box.insertAdjacentHTML('beforeend', `<div class="cm-row cm-row--assistant streaming enter">${R.streaming()}</div>`);
+        el = box.lastElementChild;
+        o.shown = 0;
       }
-      el.innerHTML = R && R.streaming ? R.streaming(o.streamText)
-        : `<div class="cm-msg ai"><div class="cm-body">${md(o.streamText)}</div><div class="cm-meta"><span class="cm-typing">writing…</span></div></div>`;
+      const waiting = o.streamText.length - o.shown;
+      o.shown += motion() ? Math.min(waiting, Math.max(2, Math.ceil(waiting * 0.14))) : waiting;
+      R.streamInto(el.querySelector('.cr-md'), o.streamText.slice(0, o.shown));
       scrollDown();
+      if (o.shown < o.streamText.length) o.pendingFrame = requestAnimationFrame(paintStream);
     }
 
-    function endStream() {
+    // keepRow: the finished message is about to take over the row.
+    function endStream(keepRow) {
       const box = $('#chatMsgs');
       const el = box && box.querySelector('.cm-row.streaming');
-      if (el) el.remove();
-      if (CH.open) CH.open.streamText = '';
+      if (el && !keepRow) el.remove();
+      if (CH.open) { CH.open.streamText = ''; CH.open.shown = 0; }
     }
 
     // ---------- chats ----------
@@ -781,6 +992,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const last = [...CH.open.messages].reverse().find((m) => m.usage);
         if (last) CH.open.usage = { ...last.usage, budget: (r.context && r.context.budget) || last.usage.budget };
         if (r.chat && r.chat.folder) CH.newFolder = r.chat.folder;
+        CH.bodyKey = ''; // also when it is the chat already on screen
         drawAll();
       } catch (e) { toast(errText(e), 4000); }
     }
@@ -807,7 +1019,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!folder) { toast('Choose a folder first.'); return false; }
       if (!CH.model) { drawAll(); return false; }
       try {
-        const chat = await call('create', { accountId: CH.accountId, folder, model: CH.model.id, effort: CH.model.effort || null, engine: CH.model.engine });
+        const chat = await call('create', { accountId: CH.accountId, folder, model: CH.model.id, effort: CH.model.effort || null, mode: CH.mode === 'auto' && !autoOk() ? 'default' : CH.mode, engine: CH.model.engine });
         await openChat(chatIdOf(chat));
         if (text) await sendText(text);
         loadProjects();
@@ -831,7 +1043,36 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const r = await call('send', { chatId: o.chat.id, text });
         // Writing in a Claude Code chat makes it a Tally chat with a new id.
         if (r && r.chatId && CH.open === o && o.chat.id !== r.chatId) { o.chat.id = r.chatId; loadProjects(); }
-      } catch (e) { onEvent({ chatId: o.chat.id, type: 'error', message: errText(e) }); }
+      } catch (e) {
+        // Nothing was sent: the text goes back to where it was written.
+        const at = o.messages.indexOf(m);
+        if (at >= 0) o.messages.splice(at, 1);
+        o.streaming = false;
+        if (CH.open === o && state.view === 'chat') { if (at >= 0) dropRows([at]); drawComposer(); refreshHead(); }
+        putBack(text);
+        toast(errText(e), 6000);
+      }
+    }
+
+    function putBack(text) {
+      const t = $('#chatInput');
+      if (!t) return;
+      t.value = text + (t.value.trim() ? '\n' + t.value : '');
+      updateEstimate();
+    }
+
+    // Shows a chat as it was before an edit that did not go through, with the new text ready
+    // to send again.
+    async function undoEdit(id, edit) {
+      await openChat(id);
+      const o = CH.open;
+      if (!edit || !o || o.chat.id !== id) return;
+      const at = o.messages.findIndex((m) => m.id === edit.id);
+      while (at >= 0 && o.from > at) drawOlder();
+      const row = at >= 0 && document.querySelector(`#chatMsgs > .cm-row[data-i="${at}"]`);
+      if (!row) { putBack(edit.text); return; }
+      openEdit(row, edit.text);
+      row.scrollIntoView({ block: 'center' });
     }
 
     // Inline rename, in the header or in the list. Enter saves, Esc cancels, empty restores.
@@ -888,6 +1129,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         loadProjects();
         return;
       }
+      // The chat is being read again: what happens meanwhile is shown on top of that.
+      if (CH.reopening && CH.reopening.id === ev.chatId) { CH.reopening.then.push(ev); return; }
       const here = o && o.chat.id === ev.chatId && state.view === 'chat';
       if (!o || o.chat.id !== ev.chatId) {
         if (ev.type === 'done' || ev.type === 'compacted') loadProjects();
@@ -895,7 +1138,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
       switch (ev.type) {
         case 'delta':
-          o.streaming = true;
+          if (!o.streaming) { o.streaming = true; if (here) drawComposer(); }
           o.streamText += ev.text || '';
           if (here && !o.pendingFrame) o.pendingFrame = requestAnimationFrame(paintStream);
           break;
@@ -906,6 +1149,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'model':
           Object.assign(o.chat, { model: ev.model, effort: ev.effort, applied: ev.applied });
           if (here) { refreshHead(); refreshChips(); }
+          break;
+        case 'mode':
+          o.chat.mode = ev.mode;
+          if (here) refreshChips();
           break;
         case 'notice': {
           const n = { id: 'note-' + Date.now(), role: 'notice', text: ev.text };
@@ -921,12 +1168,13 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'message': {
           const msg = ev.message || {};
           if (msg.role === 'user') {
-            const local = [...o.messages].reverse().find((x) => x.role === 'user' && String(x.id).startsWith('local-'));
+            const local = localRow(o.messages, msg);
             if (local) { Object.assign(local, msg); if (here) replaceMessage(o.messages.indexOf(local)); break; }
           }
-          if (msg.text) endStream();
+          const known = msg.id && o.messages.some((x) => x.id === msg.id);
+          if (msg.text) endStream(!known);
           const r = upsertMessage(o.messages, msg);
-          if (here) { if (r.removed) redrawMessages(); else if (r.added) appendMessage(msg); else replaceMessage(r.index); }
+          if (here) { dropRows(r.gone); if (r.added) appendMessage(msg); else replaceMessage(r.index); }
           break;
         }
         case 'usage':
@@ -955,8 +1203,15 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           loadProjects();
           break;
         }
+        // An edit was accepted, but Claude Code closed before saving it, so it was undone.
+        case 'restored': {
+          const again = CH.reopening = { id: ev.chatId, then: o.messages.filter((m, i) => m.role === 'error' && i === o.messages.length - 1).map((m) => ({ chatId: ev.chatId, type: 'error', message: m.text })) };
+          undoEdit(ev.chatId, o.edit).finally(() => { CH.reopening = null; again.then.forEach(onEvent); });
+          break;
+        }
         case 'done':
-          if (o.streamText) { const msg = { id: 'local-ai-' + Date.now(), role: 'assistant', text: o.streamText }; endStream(); o.messages.push(msg); if (here) appendMessage(msg); }
+          o.edit = null;
+          if (o.streamText) { const msg = { id: 'local-ai-' + Date.now(), role: 'assistant', text: o.streamText }; endStream(true); o.messages.push(msg); if (here) appendMessage(msg); }
           o.streaming = false;
           closePermissions(o);
           if (ev.stopped) { const n = { id: 'note-' + Date.now(), role: 'notice', text: 'Stopped' }; o.messages.push(n); if (here) appendMessage(n); }
@@ -976,7 +1231,12 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     }
 
     // ---------- menus (account, model, folder) ----------
-    function closeMenu() { const m = document.querySelector('#chatRoot .cp-menu'); if (m) m.remove(); }
+    function closeMenu() {
+      const m = document.querySelector('#chatRoot .cp-menu:not(.is-out)');
+      if (!m) return;
+      m.classList.add('is-out');
+      setTimeout(() => m.remove(), 130);
+    }
 
     function openMenu(anchor, items, heading) {
       closeMenu();
@@ -997,7 +1257,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       menu.style.left = left + 'px';
       menu.style.top = (r.bottom - rr.top + 6) + 'px';
       const mh = menu.getBoundingClientRect().height;
-      if (r.bottom + mh + 8 > window.innerHeight) menu.style.top = Math.max(8, r.top - rr.top - mh - 6) + 'px';
+      if (r.bottom + mh + 8 > window.innerHeight) { menu.style.top = Math.max(8, r.top - rr.top - mh - 6) + 'px'; menu.classList.add('is-up'); }
       menu.addEventListener('click', (e) => {
         const b = e.target.closest('[data-mi]');
         if (!b) return;
@@ -1082,6 +1342,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'acctmenu': accountMenu(b); break;
         case 'modelmenu': modelMenu(b); break;
         case 'effortmenu': effortMenu(b); break;
+        case 'modemenu': modeMenu(b); break;
         case 'reloadmodels': loadModels().then(drawAll); drawAll(); break;
         case 'foldermenu': folderMenu(b); break;
         case 'account': chooseAccount(b.dataset.id); break;
@@ -1090,14 +1351,15 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           const f = b.dataset.folder;
           if (!CH.collapsed.delete(f)) CH.collapsed.add(f);
           localStorage.setItem(LS.collapsed, JSON.stringify([...CH.collapsed]));
-          drawSide();
+          b.closest('.cf').classList.toggle('shut', CH.collapsed.has(f));
+          $('#chatSideList')._html = null;
           break;
         }
         case 'openchat': if (!CH.renaming && e.detail < 2) openChat(b.dataset.id); break;
         case 'new': newChat((o && o.chat.folder) || CH.newFolder); break;
         case 'newin': newChat(b.dataset.folder); break;
         case 'newother': pickFolder(); break;
-        case 'jump': CH.stick = true; scrollDown(true); break;
+        case 'jump': CH.stick = true; scrollDown(true, true); break;
         case 'send': submit(); break;
         case 'stop': if (o) { try { await call('stop', o.chat.id); } catch (er) { toast(errText(er)); } } break;
         case 'compact':
@@ -1156,6 +1418,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         drawStatus();
         return;
       }
+      if (act === 'image') { openPic(el); return; }
+      if (act === 'edit') { startEdit(el); return; }
+      if (act === 'editcancel') { cancelEdit(); return; }
+      if (act === 'editsend') { sendEdit(); return; }
       if (act === 'retry') {
         const last = [...o.messages].reverse().find((x) => x.role === 'user');
         if (last && !o.streaming) sendText(last.text);
@@ -1170,6 +1436,78 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           const id = chatIdOf(r);
           if (id) openChat(id);
         } catch (er) { toast(errText(er), 5000); }
+      }
+    }
+
+    // ---------- editing a sent message ----------
+    function startEdit(el) {
+      const row = el.closest('.cm-row');
+      if (row) openEdit(row);
+    }
+
+    function openEdit(row, text) {
+      cancelEdit();
+      const m = CH.open.messages[Number(row.dataset.i)];
+      if (!m) return;
+      const main_ = row.querySelector('.cr-main');
+      const box = document.createElement('div');
+      box.className = 'cr-edit';
+      box._own = true;
+      box.innerHTML = `<textarea aria-label="Edit message"></textarea><div class="cr-edit-bar"><span>The chat continues from here. Files already changed stay as they are.</span>
+        <button type="button" class="lg-btn lg-btn--ghost" data-cr="editcancel">Cancel</button><button type="button" class="lg-btn lg-btn--primary" data-cr="editsend">Send</button></div>`;
+      main_.appendChild(box);
+      row.classList.add('is-editing');
+      CH.editing = { id: m.id, row, box };
+      const t = box.querySelector('textarea');
+      t.value = text == null ? m.text : text;
+      t.focus();
+      t.setSelectionRange(t.value.length, t.value.length);
+      t.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendEdit(); }
+      });
+    }
+
+    function cancelEdit() {
+      if (!CH.editing) return;
+      CH.editing.row.classList.remove('is-editing');
+      CH.editing.box.remove();
+      CH.editing = null;
+    }
+
+    async function sendEdit() {
+      const o = CH.open;
+      const ed = CH.editing;
+      if (!o || !ed) return;
+      const text = ed.box.querySelector('textarea').value;
+      if (!text.trim()) return;
+      if (o.streaming) {
+        // Editing while Claude answers stops that answer first.
+        try { await call('stop', o.chat.id); } catch { /* it may have just finished */ }
+        for (let i = 0; i < 60 && o.streaming; i++) await new Promise((r) => { setTimeout(r, 100); });
+        if (CH.open !== o) return;
+        if (o.streaming) { toast('Claude is still stopping. Try again in a moment.'); return; }
+      }
+      const at = o.messages.findIndex((m) => m.id === ed.id);
+      if (at < 0) { cancelEdit(); return; }
+      const old = o.messages[at];
+      cancelEdit();
+      o.messages.length = at;
+      o.from = Math.min(o.from, at);
+      document.querySelectorAll('#chatMsgs .cm-row').forEach((r) => { if (Number(r.dataset.i) >= at) r.remove(); });
+      const m = { id: 'local-' + Date.now(), role: 'user', text, at: Date.now(), images: old.images };
+      o.messages.push(m);
+      Object.assign(o, { streaming: true, status: null, streamText: '', usage: null, edit: { id: old.id, text } });
+      CH.stick = true;
+      appendMessage(m);
+      drawComposer();
+      try {
+        const r = await call('edit', { chatId: o.chat.id, messageId: old.id, text });
+        if (r && r.chatId && CH.open === o) o.chat.id = r.chatId;
+      } catch (er) {
+        toast(errText(er), 5000);
+        if (CH.open === o) await undoEdit(o.chat.id, o.edit); else putBack(text);
       }
     }
 
@@ -1198,17 +1536,16 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (v !== 'chat' && v !== 'new') return;
       if (CH.open && CH.open.streaming) return;
       t.value = '';
-      grow(t);
       updateEstimate();
       if (v === 'new') {
         const ok = await startChat(text);
-        if (!ok) { const n = $('#chatInput'); if (n) { n.value = text; grow(n); updateEstimate(); } }
+        if (!ok) { const n = $('#chatInput'); if (n) { n.value = text; updateEstimate(); } }
       } else sendText(text);
     }
 
     document.addEventListener('input', (e) => {
       if (e.target.id === 'chatSearch') { CH.query = e.target.value; drawSide(); }
-      if (e.target.id === 'chatInput') { grow(e.target); updateEstimate(); if (view() === 'new') suggest(e.target.value); }
+      if (e.target.id === 'chatInput') { updateEstimate(); if (view() === 'new') suggest(e.target.value); }
     });
 
     document.addEventListener('keydown', (e) => {

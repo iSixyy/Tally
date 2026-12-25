@@ -16,7 +16,7 @@ test('the page can reach the renderer through window', () => { assert.equal(page
 // our attributes. Text from the input can contain "<img onerror=…>" only in escaped form.
 const TAGS = new Set(['div', 'span', 'p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
   'blockquote', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'button', 'b', 'i', 'svg', 'path', 'rect', 'circle']);
-const ATTRS = /^(class|title|type|disabled|aria-hidden|data-cr|data-id|data-req|data-lang|viewBox|x|y|width|height|rx|r|cx|cy|d|style)$/;
+const ATTRS = /^(class|title|type|disabled|aria-hidden|data-cr|data-id|data-req|data-lang|data-img|data-img-path|start|viewBox|x|y|width|height|rx|r|cx|cy|d|style)$/;
 function assertSafe(html) {
   for (const m of html.matchAll(/<([a-zA-Z][\w-]*)([^>]*)>/g)) {
     assert.ok(TAGS.has(m[1].toLowerCase()), `unexpected tag <${m[1]}>`);
@@ -152,16 +152,50 @@ test('permission card asks clearly, then shows the decision', () => {
 test('summary divider and streaming caret', () => {
   assert.match(R.summary({ from: 152000, to: 6000, summary: 'Goal: **fix**' }), /Context compacted · 152K → 6K/);
   assert.match(R.summary({ text: 'Context compacted: 152K → 6K' }), /Context compacted · 152K → 6K/);
-  const s1 = R.streaming('First paragraph.\n\nSecond, in progress');
-  assert.match(s1, /cr-caret/);
-  assert.match(s1, /<p>First paragraph\.<\/p><p>Second, in progress<\/p>/);
-  const s2 = R.streaming('First paragraph.\n\nSecond, in progress and more');
-  assert.match(s2, /Second, in progress and more/);
-  const fence = R.streaming('```js\nconst a = 1;\n\nconst b');
-  assert.match(fence, /cr-code/, 'an open fence keeps streaming as code');
-  assertSafe(R.streaming('<script>x</script>\n\n<img src=x onerror=1>'));
+  assertSafe(R.streaming());
+  // Just enough of an element for streamInto: finished blocks, then the unfinished one.
+  const tail = { innerHTML: '', insertAdjacentHTML: (_, html) => { md.done.push(html); } };
+  const md = { done: [], lastElementChild: tail, set innerHTML(_) { this.done = []; tail.innerHTML = ''; } };
+  const nl = String.fromCharCode(10);
+  const text = ['First paragraph.', '', 'Second, in progress', '', '```js', 'const a = 1;', '', 'const b'].join(nl);
+  for (let i = 1; i <= text.length; i++) R.streamInto(md, text.slice(0, i));
+  assert.deepEqual(md.done, ['<p>First paragraph.</p>', '<p>Second, in progress</p>'], 'each finished block is added once');
+  assert.match(tail.innerHTML, /cr-code/, 'an open fence keeps streaming as code');
+  R.streamInto(md, 'Another reply');
+  assert.deepEqual([md.done, tail.innerHTML], [[], '<p>Another reply</p>']);
+  R.streamInto(md, ['<script>x</script>', '', '<img src=x onerror=1>'].join(nl));
+  assertSafe(md.done.join('') + tail.innerHTML);
 });
 
 test('only copy and toggle are handled by the renderer', () => {
   assert.deepEqual([...R.HANDLED_ACTIONS], ['copy', 'toggle']);
+});
+
+test('pictures become places the page fills in, never image tags with an address', () => {
+  const nl = String.fromCharCode(10);
+  const html = R.message({ id: 'a', role: 'assistant', text: ['See ![the _new_ logo](out/my_logo_v2.png) and `shots/a_b.PNG`, not `a.js`.', '', '![x](https://example.com/t.png)', '', '![e](a" onload="x.png)'].join(nl) });
+  assertSafe(html);
+  assert.match(html, /data-cr="image" data-img-path="out\/my_logo_v2\.png" title="the _new_ logo"/);
+  assert.match(html, /<code class="cr-ic" data-img-path="shots\/a_b\.PNG">/);
+  assert.match(html, /<code class="cr-ic">a\.js</);
+  assert.doesNotMatch(html, /data-img-path="https/, 'nothing is loaded from the web');
+  assert.match(R.message({ id: 'u', role: 'user', text: '', images: [{ id: 'abc' }] }), /data-img="abc"/);
+  assert.match(R.tool({ name: 'Write', input: { file_path: 'chart.svg', content: 'x' }, output: 'ok' }), /data-img-path="chart\.svg"/);
+  assert.match(R.message({ id: 'u', role: 'user', text: 'hi' }, { canEdit: true }), /data-cr="edit"/);
+  assert.doesNotMatch(R.message({ id: 'u', role: 'user', text: 'hi' }), /data-cr="edit"/);
+});
+
+test('a plan shows as a document to approve, and lists keep their numbers', () => {
+  const nl = String.fromCharCode(10);
+  const html = R.permission({ tool: 'ExitPlanMode', requestId: 'r', input: { plan: ['# Plan', '', '1. one', '', '2. two'].join(nl) } });
+  assertSafe(html);
+  assert.match(html, /Approve and start/);
+  assert.match(html, /<ol class="cr-list" start="2"><li>two/);
+});
+
+test('videos get a place like pictures do', () => {
+  const html = R.message({ id: 'a', role: 'assistant', text: 'Saved `out/demo.mp4` and `out/clip.MOV`, not `demo.mp3`.' });
+  assertSafe(html);
+  assert.deepEqual([...html.matchAll(/data-img-path="([^"]+)"/g)].map((m) => m[1]), ['out/demo.mp4', 'out/clip.MOV']);
+  assert.match(R.tool({ name: 'Write', input: { file_path: 'a.webm' }, output: 'ok' }), /cr-thumb" data-cr="image" data-img-path="a\.webm"/);
 });

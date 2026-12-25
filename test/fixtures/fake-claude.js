@@ -4,10 +4,14 @@
 // and the one-shot `--output-format json` mode. It never calls any service.
 //
 // env: FAKE_LOG (file to append the argv to), FAKE_CONTEXT (cache-read tokens to report),
-//      FAKE_NEW_SESSION (session id for a fresh session), FAKE_NO_MODELS (an old CLI)
+//      FAKE_NEW_SESSION (session id for a fresh session), FAKE_NO_MODELS (an old CLI),
+//      FAKE_PROJECTS (folder where sessions are saved and resumed from, as <id>.jsonl),
+//      FAKE_REFUSE (a permission mode it refuses to switch to)
 // The shapes and answers copy what Claude Code 2.1.330 really sends.
 
 const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const readline = require('readline');
 
 const args = process.argv.slice(2);
@@ -26,15 +30,46 @@ if (flag('--output-format') === 'json') {
   return;
 }
 
-const sessionId = (args.includes('--fork-session') ? 'ffffffff-0000-4000-8000-000000000001' : flag('--resume')) || flag('--session-id') || process.env.FAKE_NEW_SESSION || '11111111-2222-3333-4444-555555555555';
+const DIR = process.env.FAKE_PROJECTS;
+const fileOf = (id) => path.join(DIR, id + '.jsonl');
+// Every copy gets its own id.
+function forkId() {
+  let n = 1;
+  while (DIR && fs.existsSync(fileOf('ffffffff-0000-4000-8000-00000000000' + n))) n++;
+  return 'ffffffff-0000-4000-8000-00000000000' + n;
+}
+const sessionId = (args.includes('--fork-session') ? forkId() : flag('--resume')) || flag('--session-id') || process.env.FAKE_NEW_SESSION || '11111111-2222-3333-4444-555555555555';
 const context = Number(process.env.FAKE_CONTEXT || 1000);
 let initSent = false;
 let pendingPerm = null;
 let msgN = 0;
 let initialized = false;
 let slow = false;
+// The history a resumed session starts with, cut after --resume-session-at.
+let history = [];
+if (DIR && flag('--resume')) {
+  history = fs.readFileSync(fileOf(flag('--resume')), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const at = flag('--resume-session-at');
+  if (at) {
+    const i = history.findIndex((r) => r.uuid === at);
+    if (i < 0) { process.stderr.write('No message found with message.uuid of: ' + at + '\n'); process.exit(1); }
+    history = history.slice(0, i + 1);
+  }
+}
+let parentUuid = history.length ? history[history.length - 1].uuid : null;
+let copied = !args.includes('--fork-session');
+// Like the real one: a copy is written whole with its first new record, and an attachment
+// record can sit between two messages.
+function save(type, message, uuid = crypto.randomUUID()) {
+  if (!DIR) return;
+  if (!copied) { fs.writeFileSync(fileOf(sessionId), history.map((r) => JSON.stringify({ ...r, sessionId }) + '\n').join('')); copied = true; }
+  fs.appendFileSync(fileOf(sessionId), JSON.stringify({ type, uuid, parentUuid, sessionId, ...(message ? { message } : {}) }) + '\n');
+  parentUuid = uuid;
+}
+let mode = flag('--permission-mode') || 'default';
+const PNG = 'iVBORw0KGgo=';
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const model = (value, resolvedModel, displayName, levels = LEVELS) => ({ value, resolvedModel, displayName, description: `About ${displayName}`, supportsEffort: levels.length > 0, supportedEffortLevels: levels });
+const model = (value, resolvedModel, displayName, levels = LEVELS) => ({ value, resolvedModel, displayName, description: `About ${displayName}`, supportsEffort: levels.length > 0, supportedEffortLevels: levels, supportsAutoMode: value !== 'claude-haiku-4-5-20251001' });
 const MODELS = [
   model('default', 'claude-opus-5-5', 'Default (recommended)'),
   model('opus', 'claude-opus-5-5', 'Opus 5.5'),
@@ -49,7 +84,7 @@ const current = { model: (known(flag('--model') || 'default') || {}).resolvedMod
 function init() {
   if (initSent) return;
   initSent = true;
-  out({ type: 'system', subtype: 'init', session_id: sessionId, model: current.model });
+  out({ type: 'system', subtype: 'init', session_id: sessionId, model: current.model, permissionMode: mode });
 }
 
 function finish() {
@@ -66,6 +101,7 @@ function reply(text) {
   out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(0, 2) } } });
   out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(2) } } });
   out({ type: 'assistant', message: { id, model: current.model, role: 'assistant', content: [{ type: 'text', text }], usage } });
+  save('assistant', { id: `${sessionId}-${id}-${process.pid}`, model: current.model, role: 'assistant', content: [{ type: 'text', text }], usage });
   out({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5, input_tokens: null } } });
 }
 
@@ -82,6 +118,12 @@ rl.on('line', (line) => {
       if (!found) { out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `Model '${m.request.model}' not found` } }); return; }
       current.model = found.resolvedModel;
       ok({ model: current.model });
+      return;
+    }
+    if (sub === 'set_permission_mode') {
+      if (m.request.mode === process.env.FAKE_REFUSE) { out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Cannot set permission mode to ' + m.request.mode } }); return; }
+      mode = m.request.mode === 'manual' ? 'default' : m.request.mode;
+      ok({ mode });
       return;
     }
     if (sub === 'apply_flag_settings') { current.effort = m.request.settings.effortLevel; ok(); return; }
@@ -107,7 +149,13 @@ rl.on('line', (line) => {
   }
   if (m.type !== 'user') return;
   init();
-  const text = String(m.message && m.message.content);
+  const content = m.message && m.message.content;
+  const pictures = Array.isArray(content) ? content.filter((c) => c.type === 'image').length : 0;
+  const text = (Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)) + (pictures ? ` +${pictures} picture` : '');
+  if (text.includes('EARLYEND')) { process.stderr.write('died early\n'); process.exitCode = 1; rl.close(); return; }
+  save('attachment');
+  save('user', m.message, m.uuid);
+  if (text.includes('PLANOK')) { mode = 'acceptEdits'; out({ type: 'system', subtype: 'status', status: 'requesting', permissionMode: mode }); }
   if (text.includes('SLOW')) { slow = true; return; }
   if (text.includes('CRASH')) { process.stderr.write('it broke\n'); process.exit(1); }
   if (text.includes('QUIT')) process.exit(0);
@@ -126,11 +174,11 @@ rl.on('line', (line) => {
   if (text.includes('TOOL')) {
     const id = `msg_${++msgN}`;
     out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'a.js' } }], usage: { input_tokens: 5, cache_read_input_tokens: context, cache_creation_input_tokens: 0, output_tokens: 3 } } });
-    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'file body' }] } });
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: text.includes('PICTURE') ? [{ type: 'text', text: 'file body' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } }] : 'file body' }] } });
     // A subagent's own message must not reach the chat.
     out({ type: 'assistant', parent_tool_use_id: 'tu1', message: { id: 'sub1', role: 'assistant', content: [{ type: 'text', text: 'SUBAGENT' }], usage: { input_tokens: 999999 } } });
   }
   reply(`Echo: ${text}`);
   finish();
 });
-rl.on('close', () => process.exit(0));
+rl.on('close', () => process.exit(process.exitCode || 0));
