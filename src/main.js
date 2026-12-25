@@ -577,6 +577,7 @@ app.whenReady().then(() => {
   });
   v12.start();
   aiHub.register({ ipcMain, shell, app, getStore: () => store });
+  require('./brain-main').register({ ipcMain, app, dialog, getStore: () => store, getWin: () => win });
   createWindow();
   if (!CAPTURE) createTray();
   for (const acc of store.accounts) startMonitor(acc);
