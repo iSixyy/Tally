@@ -39,6 +39,30 @@ contextBridge.exposeInMainWorld('tally', {
     invoke: (ch, payload) => (/^[a-z-]+$/.test(ch) ? ipcRenderer.invoke('x:' + ch, payload) : Promise.reject(new Error('bad channel'))),
     on: (ch, fn) => { if (/^[a-z-]+$/.test(ch)) ipcRenderer.on('x:' + ch, (_e, d) => fn(d)); },
   },
+  // Token-saving brain (src/brain-main.js): project memory, code index, model router, waste report.
+  brain: {
+    memory: invoke('brain:memory'),
+    saveMemory: (folder, text) => ipcRenderer.invoke('brain:memory-save', { folder, text }),
+    resetMemory: invoke('brain:memory-reset'),
+    refreshMemory: (folder, provider, accountId) => ipcRenderer.invoke('brain:memory-refresh', { folder, provider, accountId }),
+    exportMemory: invoke('brain:memory-export'),
+    memories: invoke('brain:memory-list'),
+    indexStatus: invoke('brain:index-status'),
+    indexes: invoke('brain:index-list'),
+    buildIndex: invoke('brain:index-build'),
+    cancelIndex: invoke('brain:index-cancel'),
+    removeIndex: invoke('brain:index-remove'),
+    searchIndex: (folder, query, k) => ipcRenderer.invoke('brain:index-search', { folder, query, k }),
+    pickFolder: invoke('brain:pick-folder'),
+    waste: invoke('brain:waste'),
+    routerSettings: invoke('brain:router-settings'),
+    saveRouterSettings: invoke('brain:router-save'),
+    route: invoke('brain:route'),
+    // Opens the memory editor in the window (handled by src/renderer/brain.js).
+    // eslint-disable-next-line no-undef -- preload runs in the page, which has window and CustomEvent
+    openMemory: (folder) => window.dispatchEvent(new CustomEvent('tally-open-memory', { detail: String(folder || '') })),
+    onIndexProgress: (fn) => ipcRenderer.on('brain:index-progress', (_e, p) => fn(p)),
+  },
   // Chats inside Tally (src/chat-main.js). Events arrive on "chat:event".
   chat: {
     accounts: invoke('chat:accounts'),

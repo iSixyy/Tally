@@ -4,9 +4,11 @@
 // Claude Code see your plan limits, saved sessions and token activity from Tally.
 // Run by Claude Code with Tally.exe in Node mode (ELECTRON_RUN_AS_NODE=1).
 
+const path = require('path');
 const { readSnapshot, currentAccount, duration, live } = require('./integration-data');
+const codeIndex = require('./code-index-reader');
 
-const VERSION = '1.3.0';
+const VERSION = '1.5.0';
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const accountArg = {
@@ -29,6 +31,35 @@ const TOOLS = [
         query: { type: 'string', description: 'Only chats whose name or folder contains this text.' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'How many to return (default 20).' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'search_code',
+    description: 'Search the local code index that Tally keeps for this project and get the few most relevant snippets (file, line range, text). Use it before opening whole files: it saves tokens. Only folders indexed in Tally are searchable.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What you are looking for: symbol names, words, or a short description.' },
+        folder: { type: 'string', description: 'Project folder. Defaults to the folder this session runs in.' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: 'How many snippets (default 6).' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'read_snippet',
+    description: 'Read a line range of a file from the Tally code index (at most 200 lines). Use it to look around a search_code result instead of reading the whole file.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'File path relative to the project folder, as search_code returns it.' },
+        start: { type: 'integer', minimum: 1, description: 'First line (default 1).' },
+        end: { type: 'integer', minimum: 1, description: 'Last line (default start + 79, at most start + 199).' },
+        folder: { type: 'string', description: 'Project folder. Defaults to the folder this session runs in.' },
+      },
+      required: ['file'],
       additionalProperties: false,
     },
   },
@@ -110,9 +141,42 @@ function getActivity(snap, args) {
   };
 }
 
+// The code index lives next to the snapshot, in Tally's data folder.
+function indexDir(env = process.env) {
+  if (!env.TALLY_INTEGRATION) throw new Error('TALLY_INTEGRATION is not set');
+  return path.join(path.dirname(env.TALLY_INTEGRATION), 'code-index');
+}
+
+function projectFolder(dir, args, cwd = process.cwd()) {
+  const folder = codeIndex.indexedFolderFor(dir, args.folder || cwd);
+  if (!folder) throw new Error('This folder is not indexed in Tally. Open Tally → Settings → Token saving and build its code index.');
+  return folder;
+}
+
+function searchCode(args, { dir = indexDir(), cwd } = {}) {
+  if (!args.query || !String(args.query).trim()) throw new Error('query is required');
+  const folder = projectFolder(dir, args, cwd);
+  const limit = Math.min(20, Math.max(1, Number(args.limit) || 6));
+  const results = codeIndex.search(dir, folder, String(args.query).slice(0, 500), limit);
+  return { folder, results: results.map((r) => ({ file: r.file, lines: `${r.start}-${r.end}`, score: r.score, text: r.text })), hint: results.length ? 'Use read_snippet to see more around a result.' : 'No matches: try symbol names or fewer words.' };
+}
+
+function readSnippetTool(args, { dir = indexDir(), cwd } = {}) {
+  const folder = projectFolder(dir, args, cwd);
+  return codeIndex.readSnippet(dir, folder, String(args.file || ''), args.start, args.end);
+}
+
 const HANDLERS = { get_usage: getUsage, list_sessions: listSessions, get_activity: getActivity };
+const CODE_HANDLERS = { search_code: searchCode, read_snippet: readSnippetTool };
 
 function callTool(name, args) {
+  if (CODE_HANDLERS[name]) {
+    try {
+      return { content: [{ type: 'text', text: JSON.stringify(CODE_HANDLERS[name](args || {}), null, 2) }] };
+    } catch (e) {
+      return { content: [{ type: 'text', text: 'Tally: ' + e.message }], isError: true };
+    }
+  }
   const fn = HANDLERS[name];
   if (!fn) return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
   try {
@@ -133,7 +197,7 @@ function handle(msg) {
         protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'tally', version: VERSION },
-        instructions: 'Read-only data from Tally: Claude Code plan limits, saved sessions and token activity.',
+        instructions: 'Read-only data from Tally: Claude Code plan limits, saved sessions and token activity. For code questions in an indexed project, call search_code and read_snippet before opening whole files: it saves tokens.',
       });
     }
     case 'ping': return reply({});
@@ -169,4 +233,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { handle, getUsage, listSessions, getActivity, TOOLS };
+module.exports = { handle, getUsage, listSessions, getActivity, searchCode, readSnippetTool, TOOLS };

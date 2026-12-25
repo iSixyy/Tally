@@ -64,7 +64,7 @@ test('the MCP server answers initialize, lists its tools and calls them', async 
   assert.equal(replies.length, 6, 'the notification gets no answer');
   assert.equal(byId[1].result.protocolVersion, '2025-06-18');
   assert.equal(byId[1].result.serverInfo.name, 'tally');
-  assert.deepEqual(byId[2].result.tools.map((t) => t.name), ['get_usage', 'list_sessions', 'get_activity']);
+  assert.deepEqual(byId[2].result.tools.map((t) => t.name), ['get_usage', 'list_sessions', 'search_code', 'read_snippet', 'get_activity']);
   const usage = JSON.parse(byId[3].result.content[0].text);
   assert.equal(usage.accounts[0].current, true);
   assert.equal(usage.accounts[0].session.percent, 42.4);

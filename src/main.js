@@ -579,6 +579,7 @@ app.whenReady().then(() => {
   });
   v12.start();
   aiHub.register({ ipcMain, shell, app, getStore: () => store });
+  require('./brain-main').register({ ipcMain, app, dialog, getStore: () => store, getWin: () => win });
   chatEngine = registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage });
   createWindow();
   if (!CAPTURE) createTray();
