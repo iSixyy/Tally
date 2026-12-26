@@ -1,3 +1,5 @@
+<img src="build/logo.svg" alt="" width="96" height="96">
+
 # Tally
 
 [![CI](https://github.com/iSixyy/tally/actions/workflows/ci.yml/badge.svg)](https://github.com/iSixyy/tally/actions/workflows/ci.yml)
