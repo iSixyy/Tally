@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const logo = require('./core/logo');
+const { Presence } = require('./core/discord');
 const { duration } = require('./core/duration');
 const { spawn } = require('child_process');
 const { Store, motionSwitch, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR } = require('./core/store');
@@ -42,6 +43,7 @@ let tray = null;
 let store = null;
 let quitting = false;
 let v12 = null;
+let discord = null;
 let chatEngine = null; // chats inside Tally (src/chat-main.js) // v1.2 features (src/v12.js)
 let v13 = null; // v1.3 features: Claude Code integration, sync, library, hand-off
 const monitors = new Map();
@@ -209,6 +211,7 @@ function fullState() {
     version: app.getVersion(),
     platform: process.platform,
     hub: DEFAULT_DIR,
+    discord: discord.available,
   };
 }
 
@@ -385,7 +388,7 @@ function registerIpc() {
   ipcMain.handle('state:get', () => fullState());
 
   ipcMain.handle('settings:update', (_e, patch) => {
-    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations'];
+    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'discordPresence'];
     const clean = {};
     for (const k of allowed) if (k in patch) clean[k] = patch[k];
     if ('interval' in clean) clean.interval = clampInterval(clean.interval);
@@ -396,6 +399,7 @@ function registerIpc() {
       app.setLoginItemSettings(loginItem(s.launchAtLogin));
     }
     if ('alwaysOnTop' in clean && win) win.setAlwaysOnTop(!!s.alwaysOnTop);
+    if ('discordPresence' in clean) discord.setEnabled(!!s.discordPresence);
     if ('interval' in clean) for (const m of monitors.values()) m.schedule();
     return s;
   });
@@ -599,7 +603,9 @@ app.whenReady().then(() => {
   aiHub.register({ ipcMain, shell, app, getStore: () => store });
   require('./brain-main').register({ ipcMain, app, dialog, getStore: () => store, getWin: () => win });
   chatEngine = registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage });
+  discord = new Presence({ getState: () => ({ working: chatEngine.manager.workingModel(), visible: !!win && !win.isDestroyed() && win.isVisible() }) });
   createWindow();
+  if (!CAPTURE) discord.setEnabled(store.settings.discordPresence);
   if (!CAPTURE) createTray();
   for (const acc of store.accounts) startMonitor(acc);
 });
@@ -607,6 +613,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true;
   if (v12) v12.stop();
+  if (discord) discord.stop();
   if (chatEngine) chatEngine.stop();
   for (const m of monitors.values()) m.stop();
   if (store) store.flush();
