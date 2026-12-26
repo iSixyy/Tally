@@ -10,7 +10,7 @@ const path = require('path');
 
 // The Application ID of "Tally" in https://discord.com/developers/applications. It is public
 // (every Discord app ships its own), and the same for every user. Empty = the feature is hidden.
-const APP_ID = '';
+const APP_ID = '1586330779724685335';
 
 const PIPES = 10; // discord-ipc-0 to 9: one per running Discord (stable, PTB, Canary)
 const TICK_MS = 15000; // Discord accepts about five updates every 20 seconds
@@ -56,8 +56,11 @@ function activityFor({ working, visible }) {
   return {
     details: 'Tally AI Account Manager',
     state: working ? `Working with ${working}` : 'Idle',
-    assets: { large_image: 'logo', large_text: 'Tally' }, // "logo" is the Art Asset's name in the portal
-    buttons: [{ label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' }], // hidden on your own profile
+    assets: { large_image: 'logo', large_text: 'I hate losing my tokens' }, // "logo" is the Art Asset's name in the portal
+    buttons: [ // two at most; hidden on your own profile
+      { label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' },
+      { label: 'Support', url: 'https://discord.gg/w58phCWuZn' },
+    ],
   };
 }
 
@@ -153,4 +156,4 @@ class Presence {
   }
 }
 
-module.exports = { Presence, activityFor, validAppId, pipePath, encode, decoder };
+module.exports = { APP_ID, Presence, activityFor, validAppId, pipePath, encode, decoder };

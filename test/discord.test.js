@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const net = require('net');
 const path = require('path');
 const { tmpDir } = require('./helpers');
-const { Presence, activityFor, validAppId, pipePath, encode, decoder } = require('../src/core/discord');
+const { APP_ID, Presence, activityFor, validAppId, pipePath, encode, decoder } = require('../src/core/discord');
 
 const APP = '123456789012345678';
 let n = 0;
@@ -51,8 +51,11 @@ test('frames survive being split and joined', () => {
 test('the activity says only whether Claude works and with which model', () => {
   const fixed = {
     details: 'Tally AI Account Manager',
-    assets: { large_image: 'logo', large_text: 'Tally' },
-    buttons: [{ label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' }],
+    assets: { large_image: 'logo', large_text: 'I hate losing my tokens' },
+    buttons: [
+      { label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' },
+      { label: 'Support', url: 'https://discord.gg/w58phCWuZn' },
+    ],
   };
   assert.deepEqual(activityFor({ working: 'Opus 5.6 (high)', visible: false }), { ...fixed, state: 'Working with Opus 5.6 (high)' });
   assert.deepEqual(activityFor({ working: null, visible: true }), { ...fixed, state: 'Idle' });
@@ -60,6 +63,7 @@ test('the activity says only whether Claude works and with which model', () => {
 });
 
 test('without a valid application ID it is unavailable and never connects', async (t) => {
+  assert.ok(validAppId(APP_ID), 'the ID Tally ships');
   assert.ok(validAppId(APP) && !validAppId('') && !validAppId('abc'));
   const d = await fakeDiscord(t);
   const p = presence(t, { appId: '', pipes: [d.pipe], getState: () => ({ visible: true }) });
