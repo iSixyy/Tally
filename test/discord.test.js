@@ -49,8 +49,13 @@ test('frames survive being split and joined', () => {
 });
 
 test('the activity says only whether Claude works and with which model', () => {
-  assert.deepEqual(activityFor({ working: 'Opus 5.6', visible: false }), { details: 'Working with Claude', state: 'Opus 5.6' });
-  assert.deepEqual(activityFor({ working: null, visible: true }), { details: 'Idle' });
+  const fixed = {
+    details: 'Tally AI Account Manager',
+    assets: { large_image: 'logo', large_text: 'Tally' },
+    buttons: [{ label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' }],
+  };
+  assert.deepEqual(activityFor({ working: 'Opus 5.6', visible: false }), { ...fixed, state: 'Working with Opus 5.6' });
+  assert.deepEqual(activityFor({ working: null, visible: true }), { ...fixed, state: 'Idle' });
   assert.equal(activityFor({ working: null, visible: false }), null);
 });
 
@@ -71,13 +76,13 @@ test('shakes hands, skips missing pipes, and sends only real changes', async (t)
   p.setEnabled(true);
   await until(() => d.activities().length === 1);
   assert.deepEqual(d.got[0], { op: 0, data: { v: 1, client_id: APP } });
-  assert.equal(d.activities()[0].details, 'Idle');
+  assert.equal(d.activities()[0].state, 'Idle');
   assert.equal(typeof d.activities()[0].timestamps.start, 'number');
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(d.activities().length, 1, 'the same state is not sent again');
   state = { working: 'Opus 5.6', visible: false };
   await until(() => d.activities().length === 2);
-  assert.equal(d.activities()[1].state, 'Opus 5.6');
+  assert.equal(d.activities()[1].state, 'Working with Opus 5.6');
   state = { working: null, visible: false };
   await until(() => d.activities().length === 3);
   assert.equal(d.activities()[2], null, 'cleared while Tally waits in the tray');

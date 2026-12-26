@@ -52,8 +52,13 @@ function decoder() {
 
 // state: { working: model name | null, visible: is the window open }. null = show nothing.
 function activityFor({ working, visible }) {
-  if (working) return { details: 'Working with Claude', state: working };
-  return visible ? { details: 'Idle' } : null;
+  if (!working && !visible) return null;
+  return {
+    details: 'Tally AI Account Manager',
+    state: working ? `Working with ${working}` : 'Idle',
+    assets: { large_image: 'logo', large_text: 'Tally' }, // "logo" is the Art Asset's name in the portal
+    buttons: [{ label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' }], // hidden on your own profile
+  };
 }
 
 class Presence {
