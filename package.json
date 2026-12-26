@@ -1,7 +1,7 @@
 {
   "name": "tally",
   "productName": "Tally",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Windows desktop app for Claude Code: live usage of all your accounts, and chats with the model and effort you pick that re-read as little as possible.",
   "main": "src/main.js",
   "private": true,
@@ -88,5 +88,15 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "overrides": {
+    "tar": "^8.2.1",
+    "app-builder-lib": {
+      "minimatch": "^11.0.8",
+      "semver": "^7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.8"
+    }
   }
 }

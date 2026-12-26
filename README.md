@@ -59,6 +59,7 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 - **Queue:** a message written while Claude answers waits in a queue and is sent in order when the answer ends. **Send now** sends the queue at once, and **Discard** drops it. If you press **Stop**, the queue waits for you.
 - **Cold cache:** after about five minutes without a message, Claude's prompt cache has expired and the next message costs much more. Tally asks first, with **Compact first**, **Send anyway** or **Cancel**.
 - **Stop** ends the answer and keeps what was written.
+- **Subagents:** when Claude hands work to subagents, the chat header shows how many, next to the context meter. Click it to see what each one spent (tokens, tool calls, time, model and the API-equivalent cost), how it worked step by step, the task it was given and its answer. Subagents also show up when a chat is opened again.
 
 ### Finding and exporting
 

@@ -172,6 +172,20 @@ rl.on('line', (line) => {
     out({ type: 'control_request', request_id: 'perm1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } });
     return;
   }
+  // An Agent call. Its subagent's records carry parent_tool_use_id: they count for the subagents
+  // panel and must never reach the chat as messages.
+  if (text.includes('SPAWN')) {
+    const id = `msg_${++msgN}`;
+    out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'tool_use', id: 'agent1', name: 'Agent', input: { description: 'Find configs', subagent_type: 'Explore', prompt: 'List the config files' } }], usage: { input_tokens: 5, cache_read_input_tokens: context, cache_creation_input_tokens: 0, output_tokens: 3 } } });
+    out({ type: 'user', parent_tool_use_id: 'agent1', message: { role: 'user', content: 'List the config files' } });
+    out({ type: 'assistant', parent_tool_use_id: 'agent1', message: { id: 'sub_m1', model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'tool_use', id: 'sub_t1', name: 'Glob', input: { pattern: '**/*.json' } }], usage: { input_tokens: 100, cache_read_input_tokens: 4000, cache_creation_input_tokens: 0, output_tokens: 20 }, stop_reason: 'tool_use' } });
+    out({ type: 'user', parent_tool_use_id: 'agent1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'sub_t1', content: 'no match', is_error: true }] } });
+    out({ type: 'assistant', parent_tool_use_id: 'agent1', message: { id: 'sub_m2', model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'text', text: 'Found nothing' }], usage: { input_tokens: 150, cache_read_input_tokens: 4100, cache_creation_input_tokens: 0, output_tokens: 12 }, stop_reason: 'end_turn' } });
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent1', content: 'Found nothing' }] } });
+    reply(`Spawned: ${text}`);
+    finish();
+    return;
+  }
   if (text.includes('TOOL')) {
     const id = `msg_${++msgN}`;
     out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'a.js' } }], usage: { input_tokens: 5, cache_read_input_tokens: context, cache_creation_input_tokens: 0, output_tokens: 3 } } });

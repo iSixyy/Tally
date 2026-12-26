@@ -353,3 +353,32 @@
 
 /* The answers chip is a plain chip; its label can be long. */
 .cp-answers span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Subagents: a chip next to the context meter; a panel with what each one spent and how it worked. */
+.cp-subs-wrap:empty { display: none; }
+.cp-subs { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 999px; background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-2); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.cp-subs:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.18); }
+.cp-subs > svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cp-subs b { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 650; }
+.cp-subs.is-running { border-color: rgba(61, 214, 181, 0.35); }
+.cp-subs-dot { width: 6px; height: 6px; border-radius: 50%; background: #3DD6B5; animation: cp-subs-pulse 1.2s ease-in-out infinite; }
+@keyframes cp-subs-pulse { 50% { opacity: 0.25; } }
+.cp-subs-panel.cp-menu { width: 400px; max-width: min(420px, calc(100% - 16px)); max-height: min(70vh, 560px); padding: 6px; }
+.cp-sub { display: grid; gap: 6px; padding: 10px 9px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.cp-sub > header { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cp-sub-type { font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-2); flex-shrink: 0; }
+.cp-sub-desc { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-sub > header em { font-style: normal; font-size: 10.5px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--text-2); flex-shrink: 0; }
+.cp-sub.is-running > header em { color: #3DD6B5; }
+.cp-sub.is-failed > header em { color: var(--crit); }
+.cp-sub-facts { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.cp-sub-split { width: 100%; }
+.cp-sub details > summary { cursor: pointer; font-size: 11.5px; color: var(--text-2); }
+.cp-sub-steps { margin: 6px 0 0; padding: 0 0 0 18px; display: grid; gap: 3px; font-size: 11.5px; color: var(--text-2); }
+.cp-sub-steps li { min-width: 0; overflow-wrap: anywhere; }
+.cp-sub-steps b { font-weight: 600; color: var(--text); margin-right: 6px; }
+.cp-sub-steps span { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-3); }
+.cp-sub-steps .is-err { color: var(--crit); }
+.cp-sub .cp-sub-more { margin: 6px 0 0; font-size: 11px; color: var(--text-3); font-style: italic; }
+.cp-sub-text { margin-top: 6px; max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.5; color: var(--text-2); }
+.cp-sub-foot { margin: 0; padding: 10px 9px 6px; font-size: 11px; color: var(--text-3); border-top: 1px solid rgba(255, 255, 255, 0.06); }

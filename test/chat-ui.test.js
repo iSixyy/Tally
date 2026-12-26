@@ -167,3 +167,20 @@ test('the answers chip names the style, and says when a rule is set', () => {
   assert.equal(ChatUI.answersLabel(undefined, undefined), 'Normal', 'chats saved before the option');
   assert.equal(ChatUI.answersLabel('something else', ''), 'Normal');
 });
+
+test('the subagents chip adds up tokens, re-read share, tool calls and cost; the durations and prices read well', () => {
+  const list = [
+    { status: 'done', tokens: { total: 1000, cacheRead: 800 }, toolCount: 3, cost: 0.25 },
+    { status: 'running', tokens: { total: 3000, cacheRead: 1000 }, toolCount: 1, cost: 0.5 },
+  ];
+  const s = plain(ChatUI.subagentsSummary(list));
+  assert.deepEqual(s, { count: 2, running: 1, tokens: 4000, rereadShare: 0.45, toolCount: 4, cost: 0.75 });
+  assert.deepEqual(plain(ChatUI.subagentsSummary([])), { count: 0, running: 0, tokens: 0, rereadShare: 0, toolCount: 0, cost: 0 });
+  assert.equal(ChatUI.durationText(42000), '42s');
+  assert.equal(ChatUI.durationText(65000), '1m 05s');
+  assert.equal(ChatUI.durationText(0), '');
+  assert.equal(ChatUI.usdText(0.004), '< $0.01');
+  assert.equal(ChatUI.usdText(0.42), '$0.42');
+  assert.equal(ChatUI.usdText(12.6), '$13');
+  assert.equal(ChatUI.usdText(0), '$0.00');
+});
