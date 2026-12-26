@@ -37,13 +37,19 @@ const TABLE = [
 // Longest prefix first, so "claude-opus-5-5" wins over "claude-opus-5".
 const BY_PREFIX = [...TABLE].sort((a, b) => b.prefix.length - a.prefix.length);
 
+// The one place that names the current model of each family. The API engine, the weekly
+// summary, the hub's labels and the price lookups all read it, so a new model is one edit.
+const CURRENT_MODELS = Object.freeze({
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
+  haiku: 'claude-haiku-5-5',
+});
+
 // Unknown versions of a family are priced like its newest model.
 const FAMILY_DEFAULT = {
   fable: 'claude-fable-5-2',
   mythos: 'claude-mythos-5-2',
-  opus: 'claude-opus-5-6',
-  sonnet: 'claude-sonnet-5-6',
-  haiku: 'claude-haiku-5-5',
+  ...CURRENT_MODELS,
 };
 
 const known = new Map(); // model -> price: this runs for every request of the week
@@ -91,4 +97,4 @@ function costsSince(records, starts) {
   return out;
 }
 
-module.exports = { PRICES_AS_OF, TABLE, priceFor, recordCost, cacheSaving, costsSince };
+module.exports = { PRICES_AS_OF, TABLE, CURRENT_MODELS, priceFor, recordCost, cacheSaving, costsSince };

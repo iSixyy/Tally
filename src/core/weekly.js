@@ -6,13 +6,14 @@
 const fs = require('fs');
 const path = require('path');
 const { userPrompts } = require('./semantic');
+const { CURRENT_MODELS } = require('./pricing');
 
 const WEEK = 7 * 24 * 3600 * 1000;
 const END = 128 * 1024;
 const MAX_CHATS = 40;
 const PROMPT_CHARS = 160;
 const DIGEST_CHARS = 12000;
-const ANTHROPIC_MODEL = 'claude-opus-5-5';
+const ANTHROPIC_MODEL = CURRENT_MODELS.opus;
 
 function readEnds(file, size) {
   let fd;

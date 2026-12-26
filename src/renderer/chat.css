@@ -325,3 +325,31 @@
 .cm-row > .cr-msg { width: 100%; }
 .cm-row .cr-msg--user .cr-bubble { max-width: 100%; }
 .cm-row .cr-msg--user .cr-body { overflow-wrap: break-word; }
+
+/* ---------- find in this chat ---------- */
+.cp-find { position: absolute; top: 10px; right: 18px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; border-radius: 14px; background: var(--surface-2, rgba(30, 30, 36, 0.92)); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); backdrop-filter: blur(14px); }
+.cp-find[hidden] { display: none; }
+.cp-find-box { display: flex; align-items: center; gap: 6px; width: 260px; padding: 4px 8px; }
+.cp-find-box svg { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.cp-find-box input { width: 100%; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 13px; }
+.cp-find-n { min-width: 64px; font-size: 12px; color: var(--text-3, #66666f); text-align: center; font-variant-numeric: tabular-nums; }
+.cp-find .cp-act svg { width: 14px; height: 14px; }
+::highlight(chat-find) { background-color: rgba(255, 184, 77, 0.45); color: inherit; }
+
+/* ---------- messages waiting to be sent ---------- */
+.cp-queue { display: flex; flex-direction: column; gap: 4px; padding: 2px 2px 6px; }
+.cp-queue[hidden] { display: none; }
+.cp-queue-h { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3, #66666f); }
+.cp-queue-h span { flex: 1; }
+.cp-queue-i { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px dashed rgba(255, 255, 255, 0.1); font-size: 12.5px; color: var(--text-2, #a1a1aa); }
+.cp-queue-i span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-queue-x { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 7px; background: none; color: inherit; cursor: pointer; }
+.cp-queue-x svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.cp-queue-x:hover { background: rgba(255, 255, 255, 0.08); }
+
+/* ---------- reviewing a summary ---------- */
+.cr-summary-review { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 680px; margin: 10px auto 0; padding: 10px 14px; border-radius: 12px; background: rgba(255, 184, 77, 0.07); border: 1px solid rgba(255, 184, 77, 0.2); font-size: 12.5px; color: var(--text-2, #a1a1aa); }
+.cr-summary-review span { flex: 1; min-width: 220px; }
+
+/* The answers chip is a plain chip; its label can be long. */
+.cp-answers span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

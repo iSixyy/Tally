@@ -464,11 +464,13 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
     const decided = ['allow', 'deny', 'cancelled'].includes(p.decision);
     if (p.tool === 'ExitPlanMode' && input.plan) return plan(p, input.plan, req, decided);
     const verb = toolKind(p.tool) === 'bash' ? 'run a command' : toolKind(p.tool) === 'edit' ? 'change a file' : toolKind(p.tool) === 'read' ? 'read a file' : `use ${esc(prettyName(p.tool))}`;
+    // A plan is approved each time; every other tool can be allowed for the rest of this chat.
+    const canAlways = p.tool !== 'ExitPlanMode';
     return `<div class="cr-perm${decided ? ' cr-perm--' + p.decision : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
 <div><b>Claude wants to ${verb}</b><span class="cr-perm-tool">${esc(prettyName(p.tool))}</span></div></div>${preview}
 <div class="cr-perm-actions">${decided
-    ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: 'Allowed', deny: 'Denied', cancelled: 'Not answered' }[p.decision]}</span>`
-    : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Allow</button><button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
+    ? `<span class="cr-badge cr-badge--${p.decision}">${p.always ? 'Allowed for this chat' : { allow: 'Allowed', deny: 'Denied', cancelled: 'Not answered' }[p.decision]}</span>`
+    : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Allow</button>${canAlways ? `<button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="allowchat" data-req="${req}" title="Runs ${esc(prettyName(p.tool))} without asking for the rest of this chat only. Take it back from the mode menu.">Allow in this chat</button>` : ''}<button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
   }
 
   // The plan Claude wrote in plan mode, waiting for a yes.
@@ -487,9 +489,11 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
     const to = m.to != null ? tokens(m.to) : null;
     const label = from && to ? `Context compacted · ${from} → ${to}` : text.replace(/:\s*/, ' · ');
     const kept = m.summary ? `<div class="cr-summary-body">${markdown(m.summary)}</div>` : '';
+    // A summary the next message has not used yet: the user can check it and correct it.
+    const review = m.editable ? `<div class="cr-summary-review"><span>Claude continues from this summary. Check it, and fix anything it got wrong before you send the next message.</span><button type="button" class="lg-btn cr-btn" data-cr="editsummary" data-id="${esc(m.id || '')}">Review summary</button></div>` : '';
     return `<div class="cr-summary"><div class="cr-summary-line"><span class="cr-rule"></span>
 <button type="button" class="cr-summary-pill" data-cr="toggle"${kept ? '' : ' disabled'}>${ICON.compact}<span>${esc(label)}</span>${kept ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>
-<span class="cr-rule"></span></div>${kept}</div>`;
+<span class="cr-rule"></span></div>${kept}${review}</div>`;
   }
 
   function error(m) {

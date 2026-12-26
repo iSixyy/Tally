@@ -176,3 +176,6 @@
 }
 :where(.cr-error-icon) { color: #ff9aa4; display: grid; }
 :where(.cr-error-text) { flex: 1; font-size: 13px; color: #ffd0d5; user-select: text; }
+
+/* A permission that was allowed for the whole chat says so. */
+:where(.cr-badge--allow) { white-space: nowrap; }

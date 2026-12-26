@@ -2,6 +2,30 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.9.0] - 2026-12-26
+
+Find, export, answers, a queue and clearer limits in chat.
+
+### Added
+- **Find in this chat** (Ctrl+F): the newest match first, with arrows to step through the others.
+- **Export** a chat from its header as a Markdown file: your messages, Claude's answers with the model that wrote them, and the tools by name.
+- **Answers:** Normal, Brief or Thorough for each chat. Brief gives short answers and diffs and filters command output; in Claude Code chats it also asks for subagents on broad searches. **Custom rule** adds one rule of your own, which takes priority.
+- **Queue:** a message written while Claude answers waits and is sent in order. Send now or discard it.
+- **Cold-cache warning:** after about five minutes idle, Tally asks before sending a long chat again at full price: Compact first, Send anyway or Cancel.
+- **Allow in this chat** for a permission request, for that tool and that chat only. Take it back from the mode menu. Plan approvals are never allowed this way.
+- **Review summary:** a compaction summary can be corrected until the next message uses it.
+- **Warning at 80%** of the context budget, once, before the chat compacts.
+- **Local summaries and titles:** with the summarizer on Ollama, a model on this computer writes them. If Ollama does not answer, Claude writes the summary and the chat says so.
+- **Effort suggested with the model:** "Use it" applies both.
+- **Ways to save tokens** on the Activity page: six methods, each with what Tally does for it, and the local summaries switch.
+
+### Changed
+- One list of current model ids (`core/pricing.js`) is used by the API engine, the weekly model and the AI Hub label.
+- Pictures are resized to 1568 px on the long edge before sending (was 2000 px). The token estimate uses the image formula: about one token per 28 × 28 pixels, at most 4,784 per picture.
+
+### Fixed
+- Reopened chats showed compaction summaries empty, or with the whole summary as their label.
+
 ## [1.8.1] - 2026-12-25
 
 ### Fixed

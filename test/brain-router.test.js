@@ -16,7 +16,9 @@ test('suggests the cheapest model that fits, with a reason', () => {
 });
 
 test('is safe with no input and respects the settings', () => {
-  assert.deepEqual(Object.keys(router.suggest()).sort(), ['model', 'reason']);
+  assert.deepEqual(Object.keys(router.suggest()).sort(), ['effort', 'model', 'reason']);
+  assert.deepEqual([router.suggest({ text: 'fix typo' }).model, router.suggest({ text: 'fix typo' }).effort], ['haiku', null], 'Haiku has no effort setting');
+  assert.equal(router.suggest({ text: 'design the architecture of the billing service' }).effort, 'high', 'a hard task gets a higher effort with Opus');
   assert.equal(router.suggest({ text: 'fix typo' }, { ...router.DEFAULTS, enabled: false, defaultModel: 'opus' }).model, 'opus');
   router.setSettings({ defaultModel: 'haiku' });
   assert.equal(router.suggest({ text: 'implement feature X with tests please' }).model, 'sonnet', 'a coding task never drops to Haiku just because it is the default');

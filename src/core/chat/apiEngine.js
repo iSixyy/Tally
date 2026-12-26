@@ -12,13 +12,10 @@ const { trimOutput } = require('./trim');
 const { usageOf } = require('./transcript');
 const { attachedBlocks } = require('./attachments');
 const { walk } = require('./intel');
+const { CURRENT_MODELS } = require('../pricing');
 
-const API_MODELS = {
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  haiku: 'claude-haiku-5-5',
-};
-const FALLBACK_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
+const API_MODELS = { ...CURRENT_MODELS };
+const FALLBACK_MODELS = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5']);
 const MAX_TOOL_ROUNDS = 12;
 const TOOL_OUTPUT_MAX = 12000;
 

@@ -60,18 +60,54 @@ const SavingsUI = (() => {
       <div class="hint" style="margin:12px 0 0">What the same work would have cost at Anthropic's API list prices without them. Your plan is not billed per token, so this is not money back: read it as extra room in your limits. <b>Prompt cache</b> is Claude Code's own cache, from the tokens in your chat history on this computer. <b>Compaction and branches</b> is what Tally avoided sending again in its own chats: a careful estimate, less what the summaries cost.</div>`;
   }
 
+  // Ways to save tokens on purpose. Each says what Tally does for it; only the last has a switch.
+  const METHODS = [
+    { title: 'Plan before editing', text: 'Let Claude read and propose a plan before it changes anything. A wrong direction then costs a short reply, not a long edit.', tally: 'Mode menu → Plan: only reads and proposes a plan first.' },
+    { title: 'Search with subagents', text: 'A subagent searches many files in its own context and returns only its answer, so the main chat stays small.', tally: 'Brief answers in Claude Code chats tell Claude to use subagents for broad searches.' },
+    { title: 'Send pictures at the size the model reads', text: 'Pictures are resized to 1568 px on the long edge. On models with high-resolution images a bigger picture costs more tokens; on other models the resize mainly makes the upload smaller.', tally: 'Done for every picture you attach, and the token estimate uses the same size.' },
+    { title: 'Ask for brief answers and diffs', text: 'Short answers, only the changed lines instead of whole files, and filtered command output.', tally: 'Answers → Brief. Add a Custom rule for exceptions, such as "brief, but full code for new files".' },
+    { title: 'Filter tool output', text: 'Command output stays in the chat and is read again on every later message, so a test run that prints thousands of lines costs on each turn. Ask for the failing lines only.', tally: 'Included in Brief answers.' },
+    { title: 'Write summaries and titles locally', text: 'Compaction summaries and chat titles do not need the big model. A local Ollama model can write them without using your Claude limits.', tally: null },
+  ];
+
+  function methodsHtml(cfg) {
+    const local = !!cfg && cfg.summarizer === 'ollama';
+    const rows = METHODS.map((m, i) => {
+      const status = m.tally
+        ? `<em>In Tally: ${E(m.tally)}</em>`
+        : `<em>${local ? 'On: Ollama writes them. If Ollama does not answer, Claude does and the chat says so.' : 'Off: Claude writes them with Haiku. Turn this on to use a model on this computer.'}</em>
+           <button class="btn" data-sv="local" style="margin-top:8px">${local ? 'Use Claude' : 'Use Ollama'}</button>`;
+      return `<li><span class="sv-n">${i + 1}</span><div><b>${E(m.title)}</b><p>${E(m.text)}</p>${status}</div></li>`;
+    }).join('');
+    return `<h3 style="margin-top:20px">Ways to save tokens</h3>
+      <div class="hint" style="margin:0 0 8px">What you can do on purpose to spend fewer tokens, and what Tally already does for each.</div>
+      <ol class="sv-methods">${rows}</ol>`;
+  }
+
+  // HTML escaping for the method text, which is plain text written here.
+  function E(v) { return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
   let own = null;
   let at = 0;
+  let cfg = null;
   // Draws with what is known and asks again for Tally's own count, at most every 10 seconds.
   function draw(box, locals) {
-    const put = () => { if (box.isConnected) setHTML(box, html(compute(locals, own), own && own.since)); };
+    const put = () => { if (box.isConnected) setHTML(box, html(compute(locals, own), own && own.since) + methodsHtml(cfg)); };
+    box.onclick = async (e) => {
+      const b = e.target && e.target.closest && e.target.closest('[data-sv="local"]');
+      if (!b || typeof tally === 'undefined' || !tally.chat) return;
+      const next = await tally.chat.setSettings({ summarizer: cfg && cfg.summarizer === 'ollama' ? 'claude' : 'ollama' });
+      if (next && next.summarizer) { cfg = next; put(); }
+    };
     put();
-    const api = typeof tally !== 'undefined' && tally.chat && tally.chat.savings;
+    const chat = typeof tally !== 'undefined' && tally.chat;
+    if (chat && !cfg) chat.settings().then((s) => { cfg = s; put(); }, () => { /* the switch shows as off */ });
+    const api = chat && chat.savings;
     if (!api || Date.now() - at < 10000) return;
     at = Date.now();
     api().then((r) => { own = r; put(); }, () => { /* the cache part is still right */ });
   }
 
-  return { compute, html, draw, money };
+  return { compute, html, methodsHtml, METHODS, draw, money };
 })();
 if (typeof window !== 'undefined') window.SavingsUI = SavingsUI;

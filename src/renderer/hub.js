@@ -254,7 +254,7 @@ const Hub = (() => {
     const keyOk = st.keys && st.keys.saved && st.keys.saved['anthropic-api'];
     const chatModels = ((st.ollama && st.ollama.models) || []).filter((m) => !m.embedding).map((m) => m.name);
     const modelPick = anthropic
-      ? `<span class="hint" style="margin:0">Model: claude-opus-5-5 · ${keyOk ? 'key saved' : 'no key yet'}</span><button class="btn hub-dash" data-act="hubkey" data-id="claudeapi">${keyOk ? 'Change key' : 'Add key'}</button>`
+      ? `<span class="hint" style="margin:0">Model: ${E((window.tally && window.tally.currentModels && window.tally.currentModels.opus) || 'the current Opus')} · ${keyOk ? 'key saved' : 'no key yet'}</span><button class="btn hub-dash" data-act="hubkey" data-id="claudeapi">${keyOk ? 'Change key' : 'Add key'}</button>`
       : `<select class="input" id="hubSumModel" style="max-width:240px">${['', ...chatModels].map((m) => `<option value="${E(m)}" ${m === cfg.summaryModel ? 'selected' : ''}>${m ? E(m) : 'First installed chat model'}</option>`).join('')}</select>`;
     const privacy = anthropic
       ? 'Sends a short digest (folder names, chat names and a few of your prompts from this week) to Anthropic.'

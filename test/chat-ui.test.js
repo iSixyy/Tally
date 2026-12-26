@@ -135,3 +135,35 @@ test('a message that grows stays one message and takes in its tool rows', () => 
   ChatUI.applyTool(msgs, { id: 't2', name: 'Bash', output: 'ok', images: [{ id: 'pic' }] });
   assert.deepEqual(plain(msgs[2].tools[0].images), [{ id: 'pic' }], 'pictures a tool returns are kept');
 });
+
+test('a chat that has been idle over five minutes is flagged, a small one is not', () => {
+  const now = Date.parse('2026-12-26T12:00:00Z');
+  const messages = [{ role: 'user', at: '2026-12-26T11:30:00Z' }, { role: 'assistant', text: 'ok' }];
+  assert.equal(ChatUI.lastActivity(messages), Date.parse('2026-12-26T11:30:00Z'));
+  assert.deepEqual(plain(ChatUI.coldCache(ChatUI.lastActivity(messages), 150000, now)), { idleMinutes: 30, tokens: 150000 });
+  assert.equal(ChatUI.coldCache(now - 4 * 60 * 1000, 150000, now), null, 'four minutes: the cache is still warm');
+  assert.equal(ChatUI.coldCache(now - 30 * 60 * 1000, 5000, now), null, 'a small context is not worth a warning');
+  assert.equal(ChatUI.coldCache(0, 150000, now), null, 'a chat with no messages yet');
+  assert.equal(ChatUI.lastActivity([{ role: 'user', at: 1700000000000 }, { role: 'local', at: 'not a date' }]), 1700000000000);
+});
+
+test('find lists the messages that contain the text, ignoring case, summaries included', () => {
+  const messages = [
+    { role: 'user', text: 'Fix the LOGIN redirect' },
+    { role: 'assistant', text: 'Done.' },
+    { role: 'summary', text: 'Context compacted', summary: 'Goal: login' },
+    { role: 'tool', text: '' },
+    { role: 'assistant', text: 'The login now works' },
+  ];
+  assert.deepEqual(plain(ChatUI.findHits(messages, 'login')), [0, 2, 4]);
+  assert.deepEqual(plain(ChatUI.findHits(messages, '  ')), [], 'an empty search finds nothing');
+  assert.deepEqual(plain(ChatUI.findHits(messages, 'nothing here')), []);
+  assert.deepEqual(plain(ChatUI.findHits(null, 'x')), []);
+});
+
+test('the answers chip names the style, and says when a rule is set', () => {
+  assert.equal(ChatUI.answersLabel('brief', ''), 'Brief');
+  assert.equal(ChatUI.answersLabel('thorough', ' do not touch the API '), 'Thorough + rule');
+  assert.equal(ChatUI.answersLabel(undefined, undefined), 'Normal', 'chats saved before the option');
+  assert.equal(ChatUI.answersLabel('something else', ''), 'Normal');
+});

@@ -46,16 +46,31 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 - **Pictures and videos** that Claude makes or names show in the chat. Click one to see it full size, zoom, copy it or show it in its folder.
 - **Edit** a message you sent to go back to that point and continue from there. Files Claude already changed are not undone.
 
+### How Claude answers
+
+- **Answers** (in the composer, and per chat): **Normal** leaves the length to Claude. **Brief** asks for short answers, only the changed lines of a file as a diff, and filtered command output. **Thorough** asks for the reasoning and the trade-offs, and whole changed files.
+- **Custom rule…** adds one rule to the start of a chat, for example "refactor it, but do not touch the API". It takes priority over the style. Remove it from the same menu.
+- In Claude Code chats, Brief answers also ask Claude to hand broad searches to a subagent and keep only its short answer.
+
 ### While Claude works
 
 - A status line says what is happening: waiting, thinking, writing, using a tool, or retrying when the service is busy.
-- When Claude needs permission to run a command or change a file, the chat asks you: **Allow** or **Deny**. Requests wait for you even if you open another chat meanwhile.
+- When Claude needs permission to run a command or change a file, the chat asks you: **Allow**, **Allow in this chat** or **Deny**. **Allow in this chat** runs that one tool without asking again, in that chat only. Take it back with **Ask again for these tools** in the mode menu. Plan approvals are never allowed this way.
+- **Queue:** a message written while Claude answers waits in a queue and is sent in order when the answer ends. **Send now** sends the queue at once, and **Discard** drops it. If you press **Stop**, the queue waits for you.
+- **Cold cache:** after about five minutes without a message, Claude's prompt cache has expired and the next message costs much more. Tally asks first, with **Compact first**, **Send anyway** or **Cancel**.
 - **Stop** ends the answer and keeps what was written.
+
+### Finding and exporting
+
+- **Find in this chat** (Ctrl+F, or the search button in the header): the newest match is shown first, with arrows to step through the others. Esc closes it.
+- **Export** (the download button in the header) saves the chat as a Markdown file: your messages, Claude's answers with the model that wrote them, and the tools it used by name.
 
 ### Keeping context small
 
 - **Context meter:** each reply shows how much was new and how much was re-read, against a budget of 120K tokens.
-- **Compaction:** past the budget, or when you press Compact, a cheap model writes a summary and the chat continues in a fresh session that starts from it.
+- **Warning at 80%:** the chat says once that it is near its budget, before it compacts.
+- **Compaction:** past the budget, or when you press Compact, a cheap model writes a summary and the chat continues in a fresh session that starts from it. The summary stays editable: **Review summary** lets you correct it until your next message uses it.
+- **Local summaries and titles:** with the summarizer set to Ollama, a model on this computer writes the summaries and the titles of new chats, so they use none of your Claude limits. If Ollama does not answer, Claude writes the summary and the chat says so.
 - **Branch:** ask a side question from any answer in a new chat that carries only a short summary and that message.
 
 ### Engines
@@ -92,9 +107,13 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 
 - **Project memory:** a short note per project, sent at the start of each Tally chat so Claude doesn't re-read the repository.
 - **Code index:** a local index of a project that Claude Code searches through the Tally MCP server, getting snippets instead of whole files. It skips `.gitignore`d, binary, large and private files such as `.env` and keys.
-- **Model suggestion:** while you write the first message, Tally suggests a lighter or stronger model from simple rules. It never changes your choice.
+- **Model suggestion:** while you write the first message, Tally suggests a lighter or stronger model, and the effort that fits it, from simple rules. It never changes your choice unless you press **Use it**.
+- **Brief answers and diffs:** see [How Claude answers](#how-claude-answers).
+- **Pictures at 1568 px:** Tally resizes each picture you attach to 1568 px on its long edge before sending. On models that read high-resolution images, a bigger picture costs more tokens (up to 4,784 per picture); on other models the resize mainly makes the upload smaller.
+- **Local summaries and titles:** see [Keeping context small](#keeping-context-small).
 - **Savings** (Activity page): what the prompt cache saved, and an estimate of what compaction and branches avoided.
 - **Waste report** (Activity page): how much of your recent chats was old context read again, and what to do about it.
+- **Ways to save tokens** (Activity page): six things you can do on purpose, each with what Tally already does for it. Its switch turns local summaries on or off.
 
 ## AI Hub
 

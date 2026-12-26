@@ -206,7 +206,47 @@ const ChatUI = (() => {
     return t || null;
   }
 
-  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle };
+  // Claude's prompt cache lasts about five minutes without use. After that the next message writes
+  // the whole context again, which costs much more than reading it from the cache. A small chat
+  // is not worth a warning.
+  const CACHE_TTL_MS = 5 * 60 * 1000;
+  const COLD_MIN_TOKENS = 20000;
+  // When the chat last did anything: the newest message time (ms; `at` is a number or an ISO string).
+  function lastActivity(messages) {
+    let last = 0;
+    for (const m of messages || []) {
+      const t = m && m.at ? (typeof m.at === 'number' ? m.at : Date.parse(m.at)) : NaN;
+      if (Number.isFinite(t) && t > last) last = t;
+    }
+    return last;
+  }
+  // { idleMinutes, tokens } when the cache has most likely expired, else null.
+  function coldCache(lastAt, contextTokens, now = Date.now()) {
+    const tokens = Number(contextTokens) || 0;
+    if (!lastAt || tokens < COLD_MIN_TOKENS) return null;
+    const idle = now - lastAt;
+    return idle > CACHE_TTL_MS ? { idleMinutes: Math.floor(idle / 60000), tokens } : null;
+  }
+
+  // Indexes of the messages whose text (or summary) contains the query, ignoring case.
+  function findHits(messages, query) {
+    const q = String(query == null ? '' : query).trim().toLowerCase();
+    if (!q) return [];
+    const hits = [];
+    (messages || []).forEach((m, i) => {
+      const text = `${(m && m.text) || ''}\n${(m && m.summary) || ''}`.toLowerCase();
+      if (text.includes(q)) hits.push(i);
+    });
+    return hits;
+  }
+
+  // The label of the answers chip: the style, and "+ rule" when the user wrote one.
+  function answersLabel(answers, rule) {
+    const names = { normal: 'Normal', brief: 'Brief', thorough: 'Thorough' };
+    return (names[answers] || 'Normal') + (String(rule || '').trim() ? ' + rule' : '');
+  }
+
+  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, findHits, answersLabel };
 })();
 
 
@@ -216,12 +256,14 @@ const ChatUI = (() => {
 // (menus and a welcome card inside the right pane), never on a separate screen.
 if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
   (() => {
-    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle } = ChatUI;
+    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, findHits, answersLabel } = ChatUI;
     // window.__chatMock only exists when a developer loads chatMock.js by hand.
     const api = () => window.__chatMock || (window.tally && window.tally.chat) || null;
     const brain = () => (window.tally && window.tally.brain) || null;
     const render = () => (window.ChatRender && typeof window.ChatRender.message === 'function' ? window.ChatRender : null);
-    const LS = { account: 'tally.chat.account', model: 'tally.chat.model', collapsed: 'tally.chat.collapsed', mode: 'tally.chat.mode', folder: 'tally.chat.folder' };
+    const LS = { account: 'tally.chat.account', model: 'tally.chat.model', collapsed: 'tally.chat.collapsed', mode: 'tally.chat.mode', folder: 'tally.chat.folder', answers: 'tally.chat.answers' };
+    // How Claude answers (answers.js): the styles come from the engine, so the page lists what it knows.
+    const answerStyles = () => (window.tally && window.tally.answerStyles) || {};
 
     const CH = {
       accounts: null,
@@ -235,12 +277,16 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       collapsed: new Set((() => { try { return JSON.parse(localStorage.getItem(LS.collapsed) || '[]'); } catch { return []; } })()),
       newFolder: localStorage.getItem(LS.folder) || null,
       suggestion: null,
-      open: null, // { chat, messages, context, usage, streaming, streamText, pendingFrame }
+      open: null, // { chat, messages, context, usage, streaming, streamText, pendingFrame, doneAt }
       error: null,
       bodyKey: '',
       stick: true,
       lastTop: 0,
       renaming: null, // chat id being renamed inline
+      answers: localStorage.getItem(LS.answers) || 'normal', // how Claude answers, for new chats
+      rule: '', // the rule typed for a chat that is not started yet
+      queues: new Map(), // chat id -> { items: [{ text, files }], paused, tries }: written while Claude answers
+      find: null, // { q, hits, at } while the find bar is open
     };
 
     const MARK = '<svg class="cm-mark" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="19" height="19" rx="6"/><path d="M7.5 9l3 3-3 3M12.5 15.5h4"/></svg>';
@@ -260,6 +306,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       branch: '<svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-10 6"/></svg>',
       search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
       spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
+      export: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+      answers: '<svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h9M5 18h6"/></svg>',
+      up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     };
 
     const accountLive = (id) => (typeof state !== 'undefined' && state.accounts ? state.accounts.find((a) => a.id === id) : null);
@@ -437,6 +486,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           <section class="chat-pane" id="chatPane">
             <header class="cp-head" id="chatHead"></header>
             <div class="cp-body">
+              <div class="cp-find" id="chatFind" hidden></div>
               <div class="cp-msgs lg-scroll" id="chatMsgs"></div>
               <button class="cp-jump lg-chip" id="chatJump" data-chat="jump">${IC.down}Jump to latest</button>
             </div>
@@ -554,10 +604,24 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function modeMenu(anchor) {
       const cur = (CH.open ? CH.open.chat.mode : CH.mode) || 'default';
-      openMenu(anchor, Object.entries(MODES).map(([id, m]) => {
+      const items = Object.entries(MODES).map(([id, m]) => {
         const off = id === 'auto' && !autoOk();
         return { icon: IC[m.icon], label: m.label, sub: off ? `${active().label} does not support it` : m.sub, active: id === cur, disabled: off, run: () => chooseMode(id) };
-      }), 'What Claude may do');
+      });
+      // Tools allowed for this chat with "Allow in this chat": taken back all at once.
+      const allowed = (CH.open && CH.open.chat.allowed) || [];
+      if (allowed.length) items.push({ divider: true }, { icon: IC.x, label: 'Ask again for these tools', sub: allowed.join(', ') + ' · allowed in this chat', run: forgetAllowed });
+      openMenu(anchor, items, 'What Claude may do');
+    }
+
+    async function forgetAllowed() {
+      const o = CH.open;
+      if (!o) return;
+      try {
+        await call('forgetTools', { chatId: o.chat.id });
+        o.chat.allowed = [];
+        toast('Claude asks again in this chat');
+      } catch (er) { toast(errText(er), 5000); }
     }
 
     async function chooseMode(mode) {
@@ -605,6 +669,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         <div class="cp-tools">${modelChip()}<div id="chatMeter">${meterHtml()}</div>
           <div class="cp-acts">
             ${b && typeof b.openMemory === 'function' ? `<button class="lg-btn lg-btn--ghost cp-act" data-chat="memory" title="Project memory">${IC.brain}</button>` : ''}
+            <button class="lg-btn lg-btn--ghost cp-act" data-chat="find" title="Find in this chat (Ctrl+F)">${IC.search}</button>
+            <button class="lg-btn lg-btn--ghost cp-act" data-chat="export" title="Save this chat as Markdown">${IC.export}</button>
             <button class="lg-btn lg-btn--ghost cp-act" data-chat="compact" title="Compact: summarise and continue with a small context" ${o.streaming ? 'disabled' : ''}>${IC.compact}</button>
             <button class="lg-btn lg-btn--ghost cp-act" data-chat="fresh" title="Start fresh in this folder">${IC.fresh}</button>
           </div></div>`;
@@ -707,7 +773,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const box = $('#chatSuggest');
       if (!box) return;
       const differs = s && s.model && active().key !== s.key;
-      box.innerHTML = s && s.model ? `<div class="cw-suggest lg-chip">${IC.spark}<span>Suggested: <b>${E(s.label || prettyModel(s.model))}</b>${s.reason ? ' — ' + E(s.reason) : ''}</span>${differs && view() !== 'models' ? `<button class="lg-btn lg-btn--ghost" data-chat="model" data-id="${E(s.key)}">Use it</button>` : ''}</div>` : '';
+      box.innerHTML = s && s.model ? `<div class="cw-suggest lg-chip">${IC.spark}<span>Suggested: <b>${E(s.label || prettyModel(s.model))}</b>${s.reason ? ' — ' + E(s.reason) : ''}</span>${differs && view() !== 'models' ? `<button class="lg-btn lg-btn--ghost" data-chat="model" data-id="${E(s.key)}" data-effort="${E(s.effort || '')}">Use it</button>` : ''}</div>` : '';
     }
 
     // ---------- attached files ----------
@@ -729,9 +795,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const v = view();
       const busy = !!(CH.open && CH.open.streaming);
       const ready = (v === 'chat' || v === 'new') && !(v === 'new' && !CH.newFolder);
-      const placeholder = v === 'chat' ? 'Message…' : v === 'new' ? (CH.newFolder ? 'Ask anything about ' + folderName(CH.newFolder) + '…' : 'Choose a folder first') : v === 'models' ? 'Pick a model to start' : 'Choose an account to start';
+      const placeholder = v === 'chat' ? (busy ? 'Claude is answering. Your message waits and is sent after it…' : 'Message…') : v === 'new' ? (CH.newFolder ? 'Ask anything about ' + folderName(CH.newFolder) + '…' : 'Choose a folder first') : v === 'models' ? 'Pick a model to start' : 'Choose an account to start';
       if (!$('#chatInput')) {
-        c.innerHTML = `<div class="cp-composer lg-input"><textarea id="chatInput" rows="1" spellcheck="true"></textarea>
+        c.innerHTML = `<div class="cp-composer lg-input"><div class="cp-queue" id="chatQueue" hidden></div><textarea id="chatInput" rows="1" spellcheck="true"></textarea>
           <div class="cp-composer-bar"><span class="cp-chips"></span><span class="cp-est" id="chatEst"></span><span class="cp-kbd">Enter to send · Shift+Enter for a new line</span>
             <button class="cp-send" id="chatSend"><span class="cp-send-i">${IC.send}</span><span class="cp-stop-i">${IC.stop}</span></button></div></div>`;
       }
@@ -750,6 +816,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       refreshChips();
       drawStatus();
       attached.draw();
+      drawQueue();
       updateEstimate();
       const key = v + ':' + (CH.open ? CH.open.chat.id : CH.newFolder);
       if (ready && (wasOff || CH.composer !== key)) t.focus();
@@ -971,7 +1038,53 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function refreshChips() {
       const bar = document.querySelector('#chatComposer .cp-chips');
       const v = view();
-      if (bar) setHTML(bar, v === 'chat' || v === 'new' ? modelChip('small') + modeChip() : '');
+      if (bar) setHTML(bar, v === 'chat' || v === 'new' ? modelChip('small') + answersChip() + modeChip() : '');
+    }
+
+    // How Claude answers: Normal, Brief or Thorough, and the user's own rule (answers.js).
+    function answersChip() {
+      const o = CH.open;
+      const style = (o ? o.chat.answers : CH.answers) || 'normal';
+      const rule = (o ? o.chat.rule : CH.rule) || '';
+      return `<button class="lg-chip cp-model small cp-answers" data-chat="answersmenu" title="How long and how detailed Claude's answers are${rule ? '. Your rule: ' + E(rule) : ''}">${IC.answers}<span>${E(answersLabel(style, rule))}</span>${IC.down}</button>`;
+    }
+
+    function answersMenu(anchor) {
+      const o = CH.open;
+      const style = (o ? o.chat.answers : CH.answers) || 'normal';
+      const rule = (o ? o.chat.rule : CH.rule) || '';
+      const items = Object.entries(answerStyles()).map(([id, s]) => ({ icon: IC.answers, label: s.label, sub: s.sub, active: id === style, run: () => saveAnswers(id, rule) }));
+      items.push({ divider: true }, { icon: ICONS.edit, label: 'Custom rule…', sub: rule || 'One rule for this chat, e.g. "refactor it, but do not touch the API"', run: editRule });
+      if (rule) items.push({ icon: IC.x, label: 'Remove the rule', run: () => saveAnswers(style, '') });
+      openMenu(anchor, items, 'How Claude answers');
+    }
+
+    // Changes the style and rule of the open chat, or the draft for the next new chat.
+    async function saveAnswers(answers, rule) {
+      const o = CH.open;
+      if (o) {
+        try {
+          const saved = await call('setAnswers', { chatId: o.chat.id, answers, rule });
+          takeChat(o, saved);
+          Object.assign(o.chat, { answers: saved.answers, rule: saved.rule });
+        } catch (er) { toast(errText(er), 5000); return; }
+      } else {
+        CH.answers = answers;
+        localStorage.setItem(LS.answers, answers);
+        CH.rule = rule;
+      }
+      const label = (answerStyles()[answers] || {}).label || answers;
+      toast(rule ? `Answers: ${label}, with your rule` : `Answers: ${label}`);
+      refreshChips();
+    }
+
+    async function editRule() {
+      const o = CH.open;
+      const style = (o ? o.chat.answers : CH.answers) || 'normal';
+      const current = (o ? o.chat.rule : CH.rule) || '';
+      const text = await textModal({ title: 'Custom rule', text: 'One rule for this chat, added to the instructions it starts with. Say what to do and what not to do, for example: "refactor it, but do not touch the API".', value: current, placeholder: 'Your rule', ok: 'Save rule' });
+      if (text == null) return;
+      await saveAnswers(style, text.replace(/\s+/g, ' ').trim());
     }
 
     function replaceMessage(i) {
@@ -1021,7 +1134,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!id) return;
       try {
         const r = await call('open', id);
-        CH.open = { chat: r.chat, messages: r.messages || [], context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0 };
+        closeFind();
+        CH.rule = '';
+        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0, doneAt: 0 };
         for (const p of r.pending || []) CH.open.messages.push(permMessage(p));
         const last = [...CH.open.messages].reverse().find((m) => m.usage);
         if (last) CH.open.usage = { ...last.usage, budget: (r.context && r.context.budget) || last.usage.budget };
@@ -1044,6 +1159,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function newChat(folder) {
       CH.open = null;
+      CH.rule = '';
+      closeFind();
       if (folder) { CH.newFolder = folder; localStorage.setItem(LS.folder, folder); }
       drawAll();
     }
@@ -1053,7 +1170,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!folder) { toast('Choose a folder first.'); return false; }
       if (!CH.model) { drawAll(); return false; }
       try {
-        const chat = await call('create', { accountId: CH.accountId, folder, model: CH.model.id, effort: CH.model.effort || null, mode: CH.mode === 'auto' && !autoOk() ? 'default' : CH.mode, engine: CH.model.engine });
+        const chat = await call('create', { accountId: CH.accountId, folder, model: CH.model.id, effort: CH.model.effort || null, mode: CH.mode === 'auto' && !autoOk() ? 'default' : CH.mode, engine: CH.model.engine, answers: CH.answers, rule: CH.rule });
+        CH.rule = ''; // the rule belongs to this chat now
         await openChat(chatIdOf(chat));
         if (!CH.open) return false; // it could not be opened, and already said why
         await sendText(text, files);
@@ -1062,13 +1180,17 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       } catch (e) { toast(errText(e), 5000); return false; }
     }
 
-    async function sendText(text, files = []) {
+    // queued: the message came from the queue. A failure that only means "not yet" keeps it in the
+    // queue; any other failure pauses the queue, so nothing is sent without the user's say-so.
+    async function sendText(text, files = [], queued = false) {
       const o = CH.open;
-      if (!o || (!text.trim() && !files.length) || o.streaming) return;
+      if (!o || (!text.trim() && !files.length) || o.streaming) return false;
       const m = { id: 'local-' + Date.now(), role: 'user', text, at: Date.now(), ...(files.length ? { attachments: files } : {}) };
       o.messages.push(m);
       CH.stick = true;
       appendMessage(m);
+      // The message sent now uses the latest summary, so that summary can no longer be corrected here.
+      o.messages.forEach((x, i) => { if (x.editable) { x.editable = false; replaceMessage(i); } });
       o.streaming = true;
       o.status = null;
       o.streamText = '';
@@ -1078,15 +1200,206 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const r = await call('send', { chatId: o.chat.id, text, files: files.map((f) => f.id) });
         // Writing in a Claude Code chat makes it a Tally chat with a new id.
         if (r && r.chatId && CH.open === o && o.chat.id !== r.chatId) { o.chat.id = r.chatId; loadProjects(); }
+        return true;
       } catch (e) {
-        // Nothing was sent: the text goes back to where it was written.
+        // Nothing was sent: the text and files go back to where they were written.
         const at = o.messages.indexOf(m);
         if (at >= 0) o.messages.splice(at, 1);
         o.streaming = false;
         if (CH.open === o && state.view === 'chat') { if (at >= 0) dropRows([at]); drawComposer(); refreshHead(); }
+        const msg = errText(e);
+        if (queued) {
+          const q = queueOf(o.chat.id);
+          q.items.unshift({ text, files });
+          if (BUSY.test(msg) && q.tries < 40) { q.tries += 1; setTimeout(() => drainQueue(o.chat.id), 1500); } else { q.paused = true; toast(msg, 6000); }
+          drawQueue();
+          return false;
+        }
         putBack(text);
-        toast(errText(e), 6000);
+        attached.giveBack(files);
+        toast(msg, 6000);
+        return false;
       }
+    }
+
+    // ---------- messages written while Claude answers ----------
+    // Claude may still be answering or compacting when a message comes in: those are not errors,
+    // only "not yet".
+    const BUSY = /being compacted|still being sent|still answering|Wait until Claude finishes/;
+    const queueOf = (id) => { if (!CH.queues.has(id)) CH.queues.set(id, { items: [], paused: false, tries: 0 }); return CH.queues.get(id); };
+
+    function queueText(text, files) {
+      queueOf(CH.open.chat.id).items.push({ text, files });
+      drawQueue();
+    }
+
+    // The next queued message goes once the answer before it has ended.
+    function drainQueue(chatId) {
+      const o = CH.open;
+      const q = CH.queues.get(chatId);
+      if (!q || !q.items.length || q.paused || !o || o.chat.id !== chatId || o.streaming || view() !== 'chat') { drawQueue(); return; }
+      const next = q.items.shift();
+      q.tries = 0;
+      drawQueue();
+      sendText(next.text, next.files, true);
+    }
+
+    function drawQueue() {
+      const box = $('#chatQueue');
+      if (!box) return;
+      const o = CH.open;
+      const q = o && CH.queues.get(o.chat.id);
+      const items = q ? q.items : [];
+      box.hidden = !items.length;
+      if (!items.length) { box.innerHTML = ''; return; }
+      const n = items.length;
+      box.innerHTML = `<div class="cp-queue-h"><span>${q.paused ? 'Paused · ' : ''}${n} message${n === 1 ? '' : 's'} waiting${q.paused ? '' : ', sent when Claude finishes'}</span>
+        ${q.paused ? '<button class="lg-btn lg-btn--ghost" data-chat="queuego">Send now</button>' : ''}<button class="lg-btn lg-btn--ghost" data-chat="queueclear">Discard</button></div>`
+        + items.map((it, i) => `<div class="cp-queue-i"><span>${E(String(it.text || '').replace(/\s+/g, ' ').slice(0, 140) || 'Attached files')}</span><button class="cp-queue-x" data-chat="queuedrop" data-i="${i}" title="Remove from the queue">${IC.x}</button></div>`).join('');
+    }
+
+    // ---------- a cold cache: ask before a long chat is written again at full price ----------
+    function choiceModal({ title, text, choices }) {
+      return new Promise((resolve) => {
+        const m = $('#modal');
+        const close = (v) => { m.hidden = true; m.innerHTML = ''; m.onclick = null; resolve(v); };
+        m.innerHTML = `<div class="modal"><h2>${E(title)}</h2><p>${E(text)}</p>
+          <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button>${choices.map(([k, l], i) => `<button class="btn ${i === 0 ? 'primary' : ''}" data-choice="${E(k)}">${E(l)}</button>`).join('')}</div></div>`;
+        m.hidden = false;
+        m.onclick = (e) => {
+          if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(null); return; }
+          const b = e.target.closest('[data-choice]');
+          if (b) close(b.dataset.choice);
+        };
+      });
+    }
+
+    async function compactFirst() {
+      const o = CH.open;
+      toast('Compacting…');
+      try { await call('compact', o.chat.id); toast('Compacted. Check the summary, then send your message.', 5000); } catch (er) { toast(errText(er), 5000); }
+    }
+
+    // ---------- export ----------
+    async function exportChat() {
+      const o = CH.open;
+      if (!o) return;
+      try {
+        const r = await call('exportMarkdown', { chatId: o.chat.id });
+        if (r && r.ok) toast('Saved ' + String(r.file).split(/[\\/]/).pop());
+      } catch (er) { toast(errText(er), 5000); }
+    }
+
+    // Summary rows read back from a chat keep their summary in `summary`, as the ones made now do.
+    function normalizeSummaries(messages) {
+      for (const m of messages) {
+        if (m.role === 'summary' && m.summary == null) {
+          m.summary = m.text;
+          m.text = String(m.id || '').startsWith('seed-') ? 'Carried over from another chat' : 'Context compacted';
+        }
+      }
+      return messages;
+    }
+
+    // Corrects the summary the next message will start from, while it is still unused.
+    async function reviewSummary(id) {
+      const o = CH.open;
+      const i = o ? o.messages.findIndex((m) => m.id === id) : -1;
+      if (i < 0 || !o.messages[i].editable) return;
+      const row = o.messages[i];
+      const text = await textModal({ title: 'Review the summary', text: 'This is what Claude knows about the chat from now on. Fix anything it got wrong or left out: the next message starts from this text.', value: row.summary || '', rows: 14, ok: 'Save summary' });
+      if (text == null || !text.trim()) return;
+      try {
+        const r = await call('editSummary', { chatId: o.chat.id, summary: text });
+        row.summary = (r && r.summary) || text.trim();
+        replaceMessage(i);
+        toast('Summary saved. Claude continues from it.');
+      } catch (er) { toast(errText(er), 6000); }
+    }
+
+    // ---------- find in this chat ----------
+    function openFind() {
+      const o = CH.open;
+      const bar = $('#chatFind');
+      if (!o || !bar || view() !== 'chat') return;
+      if (bar.hidden) {
+        CH.find = CH.find || { q: '', hits: [], at: -1 };
+        bar.hidden = false;
+        bar.innerHTML = `<label class="cp-find-box lg-input">${IC.search}<input id="chatFindIn" placeholder="Find in this chat" spellcheck="false"/></label>
+          <span class="cp-find-n" id="chatFindN"></span>
+          <button class="lg-btn lg-btn--ghost cp-act" data-chat="findprev" title="Previous (Shift+Enter)">${IC.up}</button>
+          <button class="lg-btn lg-btn--ghost cp-act" data-chat="findnext" title="Next (Enter)">${IC.down}</button>
+          <button class="lg-btn lg-btn--ghost cp-act" data-chat="findclose" title="Close (Esc)">${IC.x}</button>`;
+        $('#chatFindIn').value = CH.find.q;
+      }
+      $('#chatFindIn').focus();
+      $('#chatFindIn').select();
+      runFind($('#chatFindIn').value);
+    }
+
+    // The newest hit is shown first; the count tells how many there are.
+    function runFind(q) {
+      const o = CH.open;
+      const f = CH.find;
+      if (!o || !f) return;
+      f.q = String(q || '');
+      f.hits = findHits(o.messages, f.q);
+      f.at = f.hits.length - 1;
+      if (f.hits.length) showHit(f.hits[f.at]); else clearHighlight();
+      findCount();
+    }
+
+    function goFind(step) {
+      const f = CH.find;
+      if (!f || !f.hits.length) return;
+      f.at = (f.at + step + f.hits.length) % f.hits.length;
+      showHit(f.hits[f.at]);
+      findCount();
+    }
+
+    function showHit(i) {
+      const o = CH.open;
+      while (o.from > i) drawOlder(); // the rows above the ones on screen are drawn on demand
+      const row = document.querySelector(`#chatMsgs > .cm-row[data-i="${i}"]`);
+      CH.stick = false; // the view stays on the hit, even when an answer arrives
+      if (row) row.scrollIntoView({ block: 'center' });
+      highlightIn(row, CH.find.q);
+    }
+
+    function highlightIn(row, q) {
+      clearHighlight();
+      if (!row || !q || !window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+      const needle = q.toLowerCase();
+      const ranges = [];
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const s = n.data.toLowerCase();
+        for (let k = s.indexOf(needle); k >= 0; k = s.indexOf(needle, k + needle.length)) {
+          const r = document.createRange();
+          r.setStart(n, k);
+          r.setEnd(n, k + needle.length);
+          ranges.push(r);
+        }
+      }
+      if (ranges.length) CSS.highlights.set('chat-find', new Highlight(...ranges));
+    }
+
+    function clearHighlight() {
+      if (window.CSS && CSS.highlights) CSS.highlights.delete('chat-find');
+    }
+
+    function findCount() {
+      const n = $('#chatFindN');
+      const f = CH.find;
+      if (!n || !f) return;
+      n.textContent = f.hits.length ? `${f.at + 1} of ${f.hits.length}` : (f.q ? 'No matches' : '');
+    }
+
+    function closeFind() {
+      const bar = $('#chatFind');
+      clearHighlight();
+      CH.find = null;
+      if (bar) { bar.hidden = true; bar.innerHTML = ''; }
     }
 
     function putBack(text) {
@@ -1168,7 +1481,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (CH.reopening && CH.reopening.id === ev.chatId) { CH.reopening.then.push(ev); return; }
       const here = o && o.chat.id === ev.chatId && state.view === 'chat';
       if (!o || o.chat.id !== ev.chatId) {
-        if (ev.type === 'done' || ev.type === 'compacted') loadProjects();
+        if (ev.type === 'done' || ev.type === 'compacted' || ev.type === 'title') loadProjects();
         return;
       }
       switch (ev.type) {
@@ -1232,7 +1545,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'compacted': {
           const before = meterView(o.usage, o.context).ctx;
           const after = Math.round(String(ev.summary || '').length / 4);
-          const d = { id: 'sum-' + Date.now(), role: 'summary', text: `Context compacted: ${tokens(before)} → ${tokens(after)}`, summary: ev.summary || '', before, after };
+          // editable: the next message starts from this summary, so it can be checked first.
+          const d = { id: 'sum-' + Date.now(), role: 'summary', text: `Context compacted: ${tokens(before)} → ${tokens(after)}`, summary: ev.summary || '', before, after, editable: true };
           o.messages.push(d);
           o.usage = null;
           o.context = { ...(o.context || {}), tokens: after };
@@ -1247,24 +1561,39 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           undoEdit(ev.chatId, o.edit).finally(() => { CH.reopening = null; again.then.forEach(onEvent); });
           break;
         }
-        case 'done':
+        case 'done': {
           o.edit = null;
+          o.doneAt = Date.now();
           if (o.streamText) { const msg = { id: 'local-ai-' + Date.now(), role: 'assistant', text: o.streamText }; endStream(true); o.messages.push(msg); if (here) appendMessage(msg); }
           o.streaming = false;
           closePermissions(o);
           if (ev.stopped) { const n = { id: 'note-' + Date.now(), role: 'notice', text: 'Stopped' }; o.messages.push(n); if (here) appendMessage(n); }
+          // Stopping keeps the queue for the user to send; a finished answer sends the next one.
+          const q = CH.queues.get(o.chat.id);
+          if (q && ev.stopped) q.paused = true;
           if (here) { drawComposer(); refreshHead(); }
           loadProjects();
+          if (!ev.stopped) drainQueue(o.chat.id); // waits for the chat page if another page is open
           break;
+        }
         case 'error': {
           endStream();
           o.streaming = false;
+          o.doneAt = Date.now();
           closePermissions(o);
           const er = { id: 'err-' + Date.now(), role: 'error', text: ev.message || 'Something went wrong.' };
           o.messages.push(er);
+          // A failed answer pauses the queue: the messages wait until the user sends them.
+          const q = CH.queues.get(o.chat.id);
+          if (q && q.items.length) q.paused = true;
           if (here) { appendMessage(er); drawComposer(); refreshHead(); }
           break;
         }
+        case 'title':
+          o.chat.title = ev.title;
+          if (here) refreshHead();
+          loadProjects();
+          break;
       }
     }
 
@@ -1384,7 +1713,24 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'reloadmodels': loadModels().then(drawAll); drawAll(); break;
         case 'foldermenu': folderMenu(b); break;
         case 'account': chooseAccount(b.dataset.id); break;
-        case 'model': chooseModel(b.dataset.id); break;
+        case 'model':
+          // "Use it" on a suggestion takes its effort too, when the model has that level.
+          chooseModel(b.dataset.id).then(() => { if (b.dataset.effort) return chooseEffort(b.dataset.effort); });
+          break;
+        case 'find': openFind(); break;
+        case 'export': exportChat(); break;
+        case 'answersmenu': answersMenu(b); break;
+        case 'findprev': goFind(-1); break;
+        case 'findnext': goFind(1); break;
+        case 'findclose': closeFind(); { const t = $('#chatInput'); if (t) t.focus(); } break;
+        case 'queuego': {
+          const q = o && CH.queues.get(o.chat.id);
+          if (q) { q.paused = false; q.tries = 0; drainQueue(o.chat.id); }
+          drawQueue();
+          break;
+        }
+        case 'queueclear': { const q = o && CH.queues.get(o.chat.id); if (q) q.items = []; drawQueue(); break; }
+        case 'queuedrop': { const q = o && CH.queues.get(o.chat.id); if (q) q.items.splice(Number(b.dataset.i), 1); drawQueue(); break; }
         case 'fold': {
           const f = b.dataset.folder;
           if (!CH.collapsed.delete(f)) CH.collapsed.add(f);
@@ -1447,15 +1793,22 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
       if (act === 'toggle') { const box = el.closest('[data-cr-box]') || el.parentElement; if (box) box.classList.toggle('is-open'); return; }
       if (!o) return;
-      if (act === 'allow' || act === 'deny') {
-        const allow = act === 'allow';
+      if (act === 'allow' || act === 'deny' || act === 'allowchat') {
+        const allow = act !== 'deny';
+        const always = act === 'allowchat'; // this tool, for the rest of this chat only
         const p = o.messages.find((x) => x.role === 'permission' && x.requestId === el.dataset.req);
         let ok = false;
-        try { ok = await call('permission', { chatId: o.chat.id, requestId: el.dataset.req, allow }); } catch (er) { toast(errText(er)); }
-        if (p) { p.decision = ok === false ? 'cancelled' : allow ? 'allow' : 'deny'; replaceMessage(o.messages.indexOf(p)); }
+        try { ok = await call('permission', { chatId: o.chat.id, requestId: el.dataset.req, allow, always }); } catch (er) { toast(errText(er)); }
+        const applied = ok !== false && allow;
+        if (p) { p.decision = ok === false ? 'cancelled' : allow ? 'allow' : 'deny'; p.always = always && applied; replaceMessage(o.messages.indexOf(p)); }
+        if (always && applied && p) {
+          o.chat.allowed = [...new Set([...(o.chat.allowed || []), p.tool])];
+          toast(`${p.tool} runs without asking in this chat. Take it back from the mode menu.`, 5000);
+        }
         drawStatus();
         return;
       }
+      if (act === 'editsummary') { reviewSummary(el.dataset.id); return; }
       if (act === 'image') { openPic(el); return; }
       if (act === 'edit') { startEdit(el); return; }
       if (act === 'editcancel') { cancelEdit(); return; }
@@ -1552,12 +1905,12 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
     }
 
-    function textModal({ title, text, placeholder, ok = 'Save' }) {
+    function textModal({ title, text, placeholder, value = '', rows = 4, ok = 'Save' }) {
       return new Promise((resolve) => {
         const m = $('#modal');
         const close = (v) => { m.hidden = true; m.innerHTML = ''; m.onclick = null; resolve(v); };
         m.innerHTML = `<div class="modal"><h2>${E(title)}</h2>${text ? `<p>${E(text)}</p>` : ''}
-          <div class="field"><textarea class="input" id="chatModalIn" rows="4" placeholder="${E(placeholder || '')}"></textarea></div>
+          <div class="field"><textarea class="input" id="chatModalIn" rows="${Number(rows) || 4}" placeholder="${E(placeholder || '')}">${E(value)}</textarea></div>
           <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo">${E(ok)}</button></div></div>`;
         m.hidden = false;
         const input = $('#chatModalIn');
@@ -1575,9 +1928,29 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!text.trim() && !attached.count()) return;
       const v = view();
       if (v !== 'chat' && v !== 'new') return;
-      if (CH.open && CH.open.streaming) return;
       const wait = attached.blocked();
       if (wait) { toast(wait, 5000); return; }
+      // Written while Claude answers: it waits its turn, in order, and goes when the answer ends.
+      if (v === 'chat' && CH.open && CH.open.streaming) {
+        const files = attached.take();
+        t.value = '';
+        updateEstimate();
+        queueText(text, files);
+        return;
+      }
+      if (v === 'chat' && CH.open) {
+        const o = CH.open;
+        const cold = coldCache(Math.max(lastActivity(o.messages), o.doneAt || 0), (o.usage && o.usage.contextTokens) || (o.context && o.context.tokens) || 0);
+        if (cold) {
+          const choice = await choiceModal({
+            title: 'This chat has gone cold',
+            text: `Your last message was ${cold.idleMinutes} minutes ago. The prompt cache of a chat lasts about five minutes, so this message writes its ${tokens(cold.tokens)} tokens again at the full price instead of reading them from the cache. Compact first to send a much smaller context, then review the summary before you send.`,
+            choices: [['compact', 'Compact first'], ['send', 'Send anyway']],
+          });
+          if (!choice) return; // the text stays in the box
+          if (choice === 'compact') { await compactFirst(); return; }
+        }
+      }
       const files = attached.take();
       t.value = '';
       updateEstimate();
@@ -1590,10 +1963,17 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     document.addEventListener('input', (e) => {
       if (e.target.id === 'chatSearch') { CH.query = e.target.value; drawSide(); }
       if (e.target.id === 'chatInput') { updateEstimate(); if (view() === 'new') suggest(e.target.value); }
+      if (e.target.id === 'chatFindIn') runFind(e.target.value);
     });
 
     document.addEventListener('keydown', (e) => {
       if (!$('#chatRoot') || state.view !== 'chat') return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === 'f' && CH.open) { e.preventDefault(); openFind(); return; }
+      if (e.target.id === 'chatFindIn') {
+        if (e.key === 'Enter') { e.preventDefault(); goFind(e.shiftKey ? -1 : 1); }
+        if (e.key === 'Escape') { e.preventDefault(); closeFind(); const t = $('#chatInput'); if (t) t.focus(); }
+        return;
+      }
       if (e.key === 'Escape') closeMenu();
       if (e.key === 'F2' && CH.open && !e.target.closest('input, textarea')) { e.preventDefault(); startRename(CH.open.chat.id); return; }
       if (e.target.id !== 'chatInput' || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
@@ -1615,6 +1995,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (full || !$('#chatRoot')) {
         draw(true);
         if (CH.accountId && !CH.projects) loadProjects();
+        if (CH.open) drainQueue(CH.open.chat.id); // messages that waited while another page was open
         return;
       }
       // Live account updates (usage %) only touch the account chip; the conversation is left alone.

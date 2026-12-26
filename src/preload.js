@@ -1,9 +1,15 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// Shared constants come from the main process (core/pricing.js: current model ids;
+// core/chat/answers.js: answer styles). A sandboxed preload cannot require app files.
+const shared = ipcRenderer.sendSync('app:shared');
+
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 
 contextBridge.exposeInMainWorld('tally', {
+  currentModels: shared.currentModels,
+  answerStyles: shared.answerStyles,
   getState: invoke('state:get'),
   updateSettings: invoke('settings:update'),
   setSharedHistory: invoke('history:set-shared'),
@@ -86,6 +92,10 @@ contextBridge.exposeInMainWorld('tally', {
     remove: invoke('chat:remove'),
     routeSuggest: invoke('chat:route-suggest'),
     permission: invoke('chat:permission'),
+    forgetTools: invoke('chat:forget-tools'),
+    setAnswers: invoke('chat:set-answers'),
+    editSummary: invoke('chat:edit-summary'),
+    exportMarkdown: invoke('chat:export'),
     // Files attached to a message; the path lets Claude Code read a long file in parts.
     attach: invoke('chat:attach'),
     detach: invoke('chat:detach'),

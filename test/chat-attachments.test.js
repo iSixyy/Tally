@@ -95,8 +95,15 @@ test('the page warns when the chosen model changes', () => {
   assert.match(A.problem({ kind: 'text', byPath: true }, model), /Too long/);
   assert.equal(A.problem({ loading: true }, model), null);
   assert.equal(A.problem({ kind: 'image' }, null), null, 'the engine checks when the model is not known');
-  assert.deepEqual({ ...A.fit(4000, 1000) }, { width: 2000, height: 500, scale: 0.5 });
+  assert.deepEqual({ ...A.fit(4000, 1000) }, { width: 1568, height: 392, scale: 0.392 }, 'the long edge is at most 1568 px');
   assert.deepEqual({ ...A.fit(300, 200) }, { width: 300, height: 200, scale: 1 });
   assert.equal(A.detail({ size: 2 * 1048576 }), '2.0 MB');
   assert.equal(A.detail({ size: 5, byPath: true }), 'Long file: Claude reads it in parts');
+});
+
+test('an image costs one token per 28 x 28 patch, up to the high-resolution cap', () => {
+  const { imageTokens } = require('../src/core/chat/attachments');
+  assert.equal(imageTokens(1568, 1176), 56 * 42);
+  assert.equal(imageTokens(1920, 1080), 2691, 'the same figure Anthropic gives for a 1920x1080 screenshot');
+  assert.equal(imageTokens(10000, 10000), 4784);
 });

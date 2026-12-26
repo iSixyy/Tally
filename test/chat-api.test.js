@@ -1,4 +1,5 @@
 'use strict';
+const { CURRENT_MODELS } = require('../src/core/pricing');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -45,7 +46,7 @@ test('runs the read-only tool loop with a cached prefix and reports usage', asyn
   const usage = await chat.send('what is a?', (type, p) => events.push({ type, p }));
   assert.equal(calls.length, 2);
   const first = calls[0];
-  assert.equal(first.model, 'claude-opus-5-5');
+  assert.equal(first.model, CURRENT_MODELS.opus);
   assert.deepEqual(first.cache_control, { type: 'ephemeral' });
   assert.equal(first.system[1].cache_control.type, 'ephemeral');
   assert.match(first.system[1].text, /MEMORY/);
@@ -87,8 +88,8 @@ test('invalid tool input and paths outside the folder are refused as tool errors
   assert.ok(results.every((r) => r.is_error));
   assert.equal(validInput('search_code', { query: 'x', limit: 3 }), true);
   assert.equal(validInput('nope', {}), false);
-  assert.equal(apiModel('opus'), 'claude-opus-5-5');
-  assert.equal(apiModel('rm -rf'), 'claude-sonnet-5-5');
+  assert.equal(apiModel('opus'), CURRENT_MODELS.opus);
+  assert.equal(apiModel('rm -rf'), CURRENT_MODELS.sonnet);
 });
 
 test('a stopped tool round is closed before the next message; compaction replaces history', async () => {
