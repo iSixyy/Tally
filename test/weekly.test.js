@@ -1,4 +1,5 @@
 'use strict';
+const { CURRENT_MODELS } = require('../src/core/pricing');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -78,7 +79,7 @@ test('the Anthropic API is called through the SDK with the current model, low ef
   const { url, headers, body } = sent[0];
   assert.match(url, /\/v1\/messages/);
   assert.match(headers.get('anthropic-beta') || '', /server-side-fallback-2026-07-01/);
-  assert.equal(body.model, 'claude-opus-5-5');
+  assert.equal(body.model, CURRENT_MODELS.opus);
   assert.equal(body.fallbacks, 'default');
   assert.deepEqual(body.output_config, { effort: 'low' });
   assert.equal(body.thinking, undefined, 'thinking stays at its default (adaptive)');

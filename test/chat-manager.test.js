@@ -670,3 +670,135 @@ test('a Claude Code chat is adopted by the picked account', async (t) => {
   const r = await ask(`cc:${SID}`, 'go on');
   assert.deepEqual([m.chats.get(r.chatId).accountId, envs], ['a2', ['home2']]);
 });
+
+// ---------- allowing a tool for one chat, the budget notice, answers, summaries, export ----------
+test('a tool allowed for one chat runs without asking again there, and only there', async (t) => {
+  const { m, events, folder, until, ask } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  const other = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  await m.send({ chatId: c.id, text: 'NEEDPERM' });
+  const p = await until((e) => e.type === 'permission' && e.requestId === 'perm1');
+  assert.equal(m.permission({ chatId: c.id, requestId: p.requestId, allow: true, always: true }), true);
+  await until((e) => e.type === 'message' && e.message.text === 'PERM:allow');
+  assert.deepEqual(m.chats.get(c.id).allowed, ['Bash']);
+
+  const n = events.length;
+  await ask(c.id, 'NEEDPERM again');
+  assert.equal(events.slice(n).some((e) => e.type === 'permission'), false, 'no question the second time in this chat');
+  assert.ok(events.slice(n).some((e) => e.type === 'message' && e.message.text === 'PERM:allow'), 'the tool still ran');
+
+  await m.send({ chatId: other.id, text: 'NEEDPERM' });
+  await until((e) => e.type === 'permission' && e.chatId === other.id);
+  assert.equal(m.permission({ chatId: other.id, requestId: 'perm1', allow: false }), true);
+  assert.deepEqual(m.chats.get(other.id).allowed || [], [], 'another chat is not affected');
+
+  m.permission({ chatId: c.id, requestId: 'x', allow: true });
+  m.forgetTools({ chatId: c.id });
+  assert.deepEqual(m.chats.get(c.id).allowed, []);
+  m.allowTool(c.id, 'ExitPlanMode');
+  assert.deepEqual(m.chats.get(c.id).allowed, [], 'approving a plan is never allowed for a whole chat');
+});
+
+test('near the budget a chat is told once, before it compacts', async (t) => {
+  const { m, events, folder, transcript, ask } = setup(t);
+  transcript(SID, 2);
+  const c = m.chats.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli', sessions: [SID] });
+  m.chats.update(c.id, { budget: 20000 });
+  process.env.FAKE_CONTEXT = '17000'; // 85% of 20K, not over it
+  await ask(c.id, 'go on');
+  await ask(c.id, 'and on');
+  const notices = events.filter((e) => e.type === 'notice' && /context budget/.test(e.text));
+  assert.equal(notices.length, 1, 'one notice, not one per answer');
+  assert.match(notices[0].text, /85% of its context budget \(17K of 20K\)/);
+  assert.equal(events.some((e) => e.type === 'compacted'), false, 'it is not compacted yet');
+});
+
+test('how Claude answers is part of the start of the chat, and a change applies from the next message', async (t) => {
+  const { m, ask, folder } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli', answers: 'brief' });
+  assert.equal(c.answers, 'brief');
+  await ask(c.id, 'hello');
+  const first = fs.readFileSync(path.join(m.promptDir, `${c.id}.md`), 'utf8');
+  assert.match(first, /Answer briefly/);
+  assert.match(first, /subagent/);
+
+  const same = await m.setAnswers({ chatId: c.id, answers: 'brief', rule: '' });
+  assert.equal(same.answers, 'brief');
+  const changed = await m.setAnswers({ chatId: c.id, answers: 'thorough', rule: 'Add a test for every change, but do not touch the API layer' });
+  assert.deepEqual([changed.answers, changed.rule], ['thorough', 'Add a test for every change, but do not touch the API layer']);
+  assert.equal(m.live.has(c.id), false, 'the running session is closed; the next message starts with the new instructions');
+
+  await ask(c.id, 'hello again');
+  const second = fs.readFileSync(path.join(m.promptDir, `${c.id}.md`), 'utf8');
+  assert.match(second, /Answer in full/);
+  assert.match(second, /do not touch the API layer/);
+  assert.doesNotMatch(second, /Answer briefly/);
+});
+
+test('a compaction summary can be corrected until the next message uses it', async (t) => {
+  const { m, events, folder, transcript, until, promptOf, args, ask } = setup(t);
+  transcript(SID, 3);
+  const c = m.chats.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli', sessions: [SID] });
+  process.env.FAKE_CONTEXT = '50000';
+  m.chats.update(c.id, { budget: 20000 });
+  await m.send({ chatId: c.id, text: 'go on' });
+  await until((e) => e.type === 'compacted');
+  const before = (await m.open(c.id)).messages.find((x) => x.role === 'summary');
+  assert.equal(before.editable, true, 'the page can offer to review it');
+
+  const fixed = await m.editSummary({ chatId: c.id, summary: 'Goal: fix the login redirect\nDecisions: keep the cookie' });
+  assert.equal(fixed.summary, 'Goal: fix the login redirect\nDecisions: keep the cookie');
+  assert.equal((await m.open(c.id)).messages.find((x) => x.role === 'summary').text, fixed.summary);
+  assert.ok(m.chats.get(c.id).seed.includes('keep the cookie'));
+
+  process.env.FAKE_CONTEXT = '1000';
+  process.env.FAKE_NEW_SESSION = '99999999-8888-7777-6666-555555555555';
+  await ask(c.id, 'after compaction');
+  const start = args().filter((a) => a.includes('stream-json')).pop();
+  assert.ok(promptOf(start).includes('keep the cookie'), 'the corrected summary is what Claude starts from');
+  await assert.rejects(m.editSummary({ chatId: c.id, summary: 'too late' }), /already in use/);
+  assert.equal((await m.open(c.id)).messages.find((x) => x.role === 'summary').editable, undefined);
+  assert.ok(events.length > 0);
+});
+
+test('a chat exports as Markdown, and a local model writes its title when the summarizer is local', async (t) => {
+  const { m, until, ask, folder, saveSessions } = setup(t);
+  saveSessions(); // the fake keeps its transcripts, as Claude Code does
+  const asked = [];
+  m.deps.ollama = {
+    status: async () => ({ models: [{ name: 'llama3' }] }),
+    chat: async (_url, model) => { asked.push(model); return '"Fix the login redirect."\nand more'; },
+  };
+  m.chats.updateSettings({ summarizer: 'ollama' });
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  await ask(c.id, 'the login redirect loops after sign in');
+  const titled = await until((e) => e.type === 'title');
+  assert.equal(titled.title, 'Fix the login redirect');
+  assert.deepEqual(asked, ['llama3']);
+  assert.equal((await m.open(c.id)).chat.title, 'Fix the login redirect');
+
+  const ex = await m.exportMarkdown({ chatId: c.id });
+  assert.equal(ex.title, 'Fix the login redirect');
+  assert.match(ex.markdown, /## You[^\n]*\n\nthe login redirect loops after sign in/);
+  assert.match(ex.markdown, /## Claude \(claude-sonnet-5-5\)/, 'the model that wrote the answer is named');
+});
+
+test('with the Claude summarizer a new chat keeps its first words as the title', async (t) => {
+  const { m, ask, folder } = setup(t);
+  m.deps.ollama = { status: async () => ({ models: [{ name: 'llama3' }] }), chat: async () => { throw new Error('not called'); } };
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  await ask(c.id, 'the login redirect loops after sign in');
+  assert.equal((await m.open(c.id)).chat.title, 'the login redirect loops after sign in');
+});
+
+test('when Ollama does not answer, Claude writes the summary and the chat says so', async (t) => {
+  const { m, ask, folder, until } = setup(t);
+  m.deps.ollama = { status: async () => ({ models: [{ name: 'llama3' }] }), chat: async () => { throw new Error('connect ECONNREFUSED'); } };
+  m.chats.updateSettings({ summarizer: 'ollama' });
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  await ask(c.id, 'the login redirect loops after sign in');
+  const text = await m.summarize(m.chats.get(c.id), 'the user asked about a login redirect loop');
+  const n = await until((e) => e.type === 'notice');
+  assert.match(n.text, /Ollama did not answer \(connect ECONNREFUSED\)\. Claude writes this summary\./);
+  assert.equal(typeof text, 'string');
+});

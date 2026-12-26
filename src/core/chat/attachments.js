@@ -107,7 +107,7 @@ class Tray {
       if (f.tokens * 4 <= MAX_INLINE_CHARS) f.text = text;
       else if (engine === 'cli' && file && path.isAbsolute(String(file))) { f.byPath = String(file); f.tokens = 50; } else throw new Error(`${clean} is too long to send whole (about ${Math.round(f.tokens / 1000)}K tokens). Put it in the chat's folder and ask about it, so only the parts needed are read.`);
     } else f.data = bytes.toString('base64');
-    if (kind === 'image' && width > 0 && height > 0) f.tokens = Math.ceil((width * height) / 750);
+    if (kind === 'image' && width > 0 && height > 0) f.tokens = imageTokens(width, height);
     this.files.set(f.id, f);
     this.trim();
     return Tray.meta(f);
@@ -199,4 +199,11 @@ function attachedBlocks(content) {
   return content.filter((c) => c && (c.type === 'image' || c.type === 'document' || (c.type === 'text' && isLabel(String(c.text)))));
 }
 
-module.exports = { attachedBlocks, Tray, classify, refusal, toContent, fromContent, isLabel, cleanName, CLAUDE_ACCEPTS, MAX_INLINE_CHARS, MAX_FILES };
+// What an image costs, as Claude counts it: one token per 28 x 28 patch. Standard models stop at
+// 1568 tokens; the high-resolution models (Claude 4.7 and later) at 4784, so this is the upper
+// bound. Attached pictures are sent at most 1568 px on the long edge (renderer/attach.js).
+function imageTokens(width, height) {
+  return Math.min(4784, Math.ceil(width / 28) * Math.ceil(height / 28));
+}
+
+module.exports = { attachedBlocks, imageTokens, Tray, classify, refusal, toContent, fromContent, isLabel, cleanName, CLAUDE_ACCEPTS, MAX_INLINE_CHARS, MAX_FILES };

@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
-const { shell, protocol } = require('electron');
+const { shell, protocol, dialog, BrowserWindow } = require('electron');
 const { partOf } = require('./core/chat/images');
 const { ChatManager } = require('./core/chat/manager');
 const { Secrets } = require('./core/secrets');
@@ -13,6 +13,11 @@ const sessions = require('./core/sessions');
 const { findTranscript } = require('./core/handoff');
 const { real } = require('./core/sharing');
 const ollama = require('./core/ollama');
+const { CURRENT_MODELS } = require('./core/pricing');
+const { STYLES: ANSWER_STYLES } = require('./core/chat/answers');
+
+// A chat title as a file name: no characters Windows refuses, short enough for the dialog.
+const fileName = (title) => String(title || 'Chat').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Chat';
 
 // deps: { ipcMain, app, store, monitors, send, isDefaultDir, safeStorage }
 function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage }) {
@@ -45,6 +50,8 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   });
 
   const handle = (channel, fn) => ipcMain.handle(channel, (_e, arg) => fn(arg || {}));
+  // A sandboxed preload cannot require app files, so it asks once, when a page loads.
+  ipcMain.on('app:shared', (e) => { e.returnValue = { currentModels: CURRENT_MODELS, answerStyles: ANSWER_STYLES }; });
   handle('chat:accounts', () => manager.accounts());
   ipcMain.handle('chat:models', (_e, accountId) => manager.models(accountId));
   ipcMain.handle('chat:projects', (_e, accountId) => manager.projects(accountId));
@@ -66,6 +73,21 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   ipcMain.handle('chat:remove', (_e, chatId) => manager.remove(chatId));
   handle('chat:route-suggest', (a) => manager.routeSuggest(a));
   handle('chat:permission', (a) => manager.permission(a));
+  handle('chat:forget-tools', (a) => manager.forgetTools(a));
+  handle('chat:set-answers', (a) => manager.setAnswers(a));
+  handle('chat:edit-summary', (a) => manager.editSummary(a));
+  // The chat as a Markdown file, saved where the user picks.
+  handle('chat:export', async (a) => {
+    const r = await manager.exportMarkdown(a);
+    const pick = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow() || undefined, {
+      title: 'Export chat',
+      defaultPath: path.join(app.getPath('documents'), `${fileName(r.title)}.md`),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (pick.canceled || !pick.filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(pick.filePath, r.markdown, 'utf8');
+    return { ok: true, file: pick.filePath };
+  });
   handle('chat:attach', (a) => manager.attach(a));
   ipcMain.handle('chat:detach', (_e, ids) => manager.detach(ids));
   handle('chat:savings', () => manager.savings.summary());

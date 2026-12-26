@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { clampBudget, DEFAULT_BUDGET } = require('./budget');
+const { cleanStyle, cleanRule } = require('./answers');
 
 const ID = /^[a-z0-9-]{8,64}$/i;
 const SAVE_DELAY_MS = 1000;
@@ -77,7 +78,7 @@ class ChatStore {
   get(id) { return ID.test(String(id)) ? this.data.chats[id] || null : null; }
 
   // model null = whatever Claude Code uses by default; effort null = the model's default.
-  create({ accountId, folder, model, effort, mode, engine, title, sessions = [], adopted = null, parent = null, budget }) {
+  create({ accountId, folder, model, effort, mode, engine, title, sessions = [], adopted = null, parent = null, budget, answers, rule }) {
     const now = Date.now();
     const chat = {
       id: crypto.randomUUID(),
@@ -89,6 +90,9 @@ class ChatStore {
       effort: effort ? String(effort) : null,
       mode: mode || this.settings().permissionMode, // default (ask), acceptEdits, auto, plan
       budget: clampBudget(budget || this.settings().budget),
+      answers: cleanStyle(answers), // Normal, Brief or Thorough (answers.js)
+      rule: cleanRule(rule), // the user's own rule for this chat
+      allowed: [], // tools the user let run without asking, in this chat only
       sessions, // Claude Code session ids, oldest first; the last one is current
       ...(adopted ? { adopted } : {}), // the user's own Claude Code chat this one continues
       parent, // { chatId, messageId } for a branch
@@ -111,7 +115,9 @@ class ChatStore {
       'resumeAt', // { session, at }: where the next start continues from
       'pendingFresh', // the next start is a new session seeded with `seed`
       'base', // context a fresh session already has at its first answer
-      'replaced']; // sessions an edit left behind, hidden from the history list
+      'replaced', // sessions an edit left behind, hidden from the history list
+      'answers', 'rule', // how Claude answers in this chat (answers.js)
+      'allowed']; // tool names allowed without asking in this chat
     for (const k of allowed) if (k in patch) chat[k] = k === 'budget' ? clampBudget(patch[k]) : patch[k];
     chat.updatedAt = Date.now();
     if (later) this.saveSoon(); else this.save();

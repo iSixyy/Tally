@@ -17,8 +17,14 @@ const cli = require('./cli');
 const intel = require('./intel');
 const { Tray, toContent, CLAUDE_ACCEPTS } = require('./attachments');
 const { Savings, startSaving } = require('./savings');
+const { cleanStyle, cleanRule, answersText } = require('./answers');
+const { chatToMarkdown } = require('./exportMd');
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
+const BUDGET_WARN = 0.8; // a notice when a chat reaches this share of its budget
+const TITLE_CHARS = 60;
+// Never allowed for a whole chat: approving a plan is a decision made each time.
+const NOT_ALWAYS = ['ExitPlanMode'];
 const MODELS_TTL_MS = 60 * 60 * 1000;
 const LIMIT_NAMES = { five_hour: 'session limit', seven_day: 'weekly limit', seven_day_opus: 'weekly Opus limit', seven_day_sonnet: 'weekly Sonnet limit' };
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -56,6 +62,7 @@ class ChatManager {
     this.tray = new Tray(); // attached files that are not sent yet, or whose answer is pending
     this.savings = new Savings(deps.userData);
     this.promptDir = path.join(deps.userData, 'chat-prompts');
+    this.budgetWarned = new Set(); // chats already told they are near their budget
   }
 
   // Streamed text is joined for a moment; any other event of that chat sends it first, so the
@@ -229,17 +236,18 @@ class ChatManager {
   }
 
   // ---------- chats ----------
-  async create({ accountId, folder, model, effort, mode, engine }) {
+  async create({ accountId, folder, model, effort, mode, engine, answers, rule }) {
     this.account(accountId);
     if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new Error('That folder does not exist.');
     const eng = engine === 'api' ? 'api' : 'cli';
     if (eng === 'api' && !this.apiKey()) throw new Error('Add an Anthropic API key on the AI Hub to use the API engine.');
+    const style = { answers: cleanStyle(answers), rule: cleanRule(rule) };
     if (!model) {
       if (eng === 'api') throw new Error('Pick a model first.');
-      return this.chats.create({ accountId, folder, mode: mode ? this.checkMode(null, mode) : undefined, engine: eng });
+      return this.chats.create({ accountId, folder, mode: mode ? this.checkMode(null, mode) : undefined, engine: eng, ...style });
     }
     const m = await this.pickModel(accountId, model, eng);
-    return this.chats.create({ accountId, folder, model: m.id, effort: this.checkEffort(m, effort), mode: eng === 'cli' ? (mode ? this.checkMode(m, mode) : this.defaultMode(m)) : undefined, engine: eng });
+    return this.chats.create({ accountId, folder, model: m.id, effort: this.checkEffort(m, effort), mode: eng === 'cli' ? (mode ? this.checkMode(m, mode) : this.defaultMode(m)) : undefined, engine: eng, ...style });
   }
 
   transcriptFiles(chat) {
@@ -286,7 +294,7 @@ class ChatManager {
     }
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error('Unknown chat');
-    const messages = await this.loadMessages(chat);
+    const messages = this.markReviewable(chat, await this.loadMessages(chat));
     const tokens = chat.contextTokens || lastContext(messages);
     // What is still going on, for a page that left this chat and came back.
     const live = this.live.get(chatId);
@@ -298,6 +306,17 @@ class ChatManager {
       busy,
       pending: live ? [...live.permissions.values()] : [],
     };
+  }
+
+  // The summary a chat is about to continue from can be corrected, until a message uses it.
+  markReviewable(chat, messages) {
+    if (chat.engine === 'api') {
+      const at = messages.map((m) => m.role).lastIndexOf('summary');
+      const used = at >= 0 && messages.slice(at + 1).some((m) => m.role === 'user');
+      if (at >= 0 && !used && String(messages[at].id).startsWith('summary-')) messages[at] = { ...messages[at], editable: true };
+      return messages;
+    }
+    return chat.pendingFresh ? messages.map((m) => (m.id === 'summary-pending' ? { ...m, editable: true } : m)) : messages;
   }
 
   // The model that wrote the last answer.
@@ -388,6 +407,8 @@ class ChatManager {
   async promptFile(chat) {
     const memory = await intel.memoryFor(chat.folder, { maxTokens: 1500 });
     const parts = [PICTURES_NOTE];
+    const style = answersText({ answers: chat.answers, rule: chat.rule, engine: 'cli' });
+    if (style) parts.push(style);
     if (memory.trim()) parts.push(`Project memory kept by Tally:\n${memory.trim()}`);
     if (chat.seed) parts.push(chat.seed);
     fs.mkdirSync(this.promptDir, { recursive: true });
@@ -472,11 +493,14 @@ class ChatManager {
       this.chats.update(chat.id, { contextTokens: u.contextTokens, ...(measured ? {} : { base: u.contextTokens }) }, { later: true });
       measured = true;
       this.emit(chat.id, 'usage', { ...u, budget: c ? c.budget : null });
+      this.warnBudget(chat.id, u.contextTokens, c ? c.budget : null);
     });
     session.on('request', (u) => this.countRequest(chat.id, u, entry.applied && entry.applied.model));
     // Its own compaction would have shrunk the uncompacted chat too, so counting starts over.
     session.on('own-compact', () => { if ((this.chats.get(chat.id) || {}).saving) this.chats.update(chat.id, { saving: null }); });
     session.on('permission', (p) => {
+      // A tool the user allowed for this chat runs without asking again.
+      if (this.allowedHere(chat.id, p.tool)) { session.answerPermission(p.requestId, true, p.input); return; }
       entry.permissions.set(p.requestId, p);
       this.emit(chat.id, 'permission', p);
     });
@@ -554,7 +578,8 @@ class ChatManager {
   async apiPrefix(chat) {
     const memory = await intel.memoryFor(chat.folder, { maxTokens: 2000 });
     const map = intel.repoMap(chat.folder);
-    return [memory.trim() ? `Project memory:\n${memory.trim()}` : '', map ? `Files in the project:\n${map}` : ''].filter(Boolean).join('\n\n');
+    const style = answersText({ answers: chat.answers, rule: chat.rule, engine: 'api' });
+    return [style ? `How to answer:\n${style}` : '', memory.trim() ? `Project memory:\n${memory.trim()}` : '', map ? `Files in the project:\n${map}` : ''].filter(Boolean).join('\n\n');
   }
 
   async apiChat(chat) {
@@ -625,7 +650,11 @@ class ChatManager {
       await this.compactNow(chat);
       if (!this.chats.get(chat.id)) throw new Error('This chat was closed.');
     }
-    if (chat.title === 'New chat') this.chats.update(chat.id, { title: (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, 60) });
+    if (chat.title === 'New chat') {
+      const shown = (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, TITLE_CHARS);
+      this.chats.update(chat.id, { title: shown });
+      this.writeTitle(chat.id, body, shown).catch(() => { /* the first words stay as the title */ });
+    }
     // The API engine's history is saved with the chat, so its pictures travel as thumbnails.
     const files = chat.engine === 'api' ? { attachments: edit ? edit.attachments : attached.map(Tray.meta) } : shownFiles(content, this.images);
     const userMsg = { id: crypto.randomUUID(), role: 'user', text: body, tools: [], usage: null, at: new Date().toISOString(), images: [], attachments: [], ...files, ...(attached.length ? { sent: attached.map(Tray.meta) } : {}) }; // sent: for Retry
@@ -657,6 +686,7 @@ class ChatManager {
           this.chats.update(chat.id, { contextTokens: payload.contextTokens }, { later: true });
           this.countRequest(chat.id, payload);
           this.emit(chat.id, 'usage', { ...payload, budget: chat.budget });
+          this.warnBudget(chat.id, payload.contextTokens, chat.budget);
         } else this.emit(chat.id, type, payload);
       });
       this.saveApi(chat, entry, shown);
@@ -696,29 +726,90 @@ class ChatManager {
     return true;
   }
 
-  permission({ chatId, requestId, allow }) {
+  // allow + always: the tool is allowed for the rest of this chat (only this chat, only this tool).
+  permission({ chatId, requestId, allow, always }) {
     const entry = this.live.get(chatId);
     if (!entry || entry.kind !== 'cli' || !entry.permissions.has(requestId)) return false;
-    const { input } = entry.permissions.get(requestId);
+    const { input, tool } = entry.permissions.get(requestId);
     entry.permissions.delete(requestId);
+    if (allow && always) this.allowTool(chatId, tool);
     return entry.session.answerPermission(requestId, !!allow, input);
   }
 
+  allowedHere(chatId, tool) {
+    const c = this.chats.get(chatId);
+    return !!c && !!tool && !NOT_ALWAYS.includes(tool) && (c.allowed || []).includes(tool);
+  }
+
+  allowTool(chatId, tool) {
+    const c = this.chats.get(chatId);
+    if (!c || !tool || NOT_ALWAYS.includes(tool)) return;
+    const allowed = [...new Set([...(c.allowed || []), String(tool)])].slice(0, 50);
+    this.chats.update(chatId, { allowed });
+  }
+
+  // Takes back what was allowed for a chat: the tools named, or all of them.
+  forgetTools({ chatId, tools }) {
+    const c = this.chats.get(chatId);
+    if (!c) throw new Error('Unknown chat');
+    const drop = Array.isArray(tools) ? tools.map(String) : null;
+    return this.chats.update(chatId, { allowed: drop ? (c.allowed || []).filter((t) => !drop.includes(t)) : [] });
+  }
+
+  // Once per crossing of 80% of the budget: the user can finish the step before Tally compacts.
+  warnBudget(chatId, contextTokens, budget) {
+    const b = budgetLib.clampBudget(budget);
+    const ctx = Number(contextTokens) || 0;
+    if (ctx < b * BUDGET_WARN) { this.budgetWarned.delete(chatId); return; }
+    if (this.budgetWarned.has(chatId)) return;
+    this.budgetWarned.add(chatId);
+    const k = (n) => `${Math.round(n / 1000)}K`;
+    this.emit(chatId, 'notice', { text: `This chat is at ${Math.round((ctx / b) * 100)}% of its context budget (${k(ctx)} of ${k(b)}). When it goes over, Tally compacts it and shows you the summary to check. Finish the step you are on, or compact now.` });
+  }
+
   // ---------- compaction (ideas 1-2) ----------
-  async summarize(chat, digestText, { maxWords } = {}) {
+  // The model on this computer that writes summaries and titles, when the summarizer is Ollama;
+  // null when it is Claude (or Ollama is not there). Nothing is sent to Anthropic for it.
+  async localModel() {
     const settings = this.chats.settings();
-    const prompt = budgetLib.summaryPrompt(digestText) + (maxWords ? `\nKeep it under ${maxWords} words.` : '');
-    if (settings.summarizer === 'ollama' && this.deps.ollama) {
-      const url = this.deps.ollamaUrl ? this.deps.ollamaUrl() : undefined;
-      let model = settings.ollamaModel;
-      if (!model) {
-        const st = await this.deps.ollama.status(url);
-        const m = (st.models || []).find((x) => !x.embedding);
-        if (!m) throw new Error('Ollama has no chat model; pull one or switch the summarizer to Claude.');
-        model = m.name;
-      }
-      return (await this.deps.ollama.chat(url, model, [{ role: 'user', content: prompt }])).trim();
+    if (settings.summarizer !== 'ollama' || !this.deps.ollama) return null;
+    const url = this.deps.ollamaUrl ? this.deps.ollamaUrl() : undefined;
+    let model = settings.ollamaModel;
+    if (!model) {
+      const st = await this.deps.ollama.status(url);
+      const m = (st.models || []).find((x) => !x.embedding);
+      if (!m) throw new Error('Ollama has no chat model; pull one or switch the summarizer to Claude.');
+      model = m.name;
     }
+    return { url, model };
+  }
+
+  // With the local summarizer on, a short title is written from the first message. Otherwise the
+  // first words stand as the title, as before.
+  async writeTitle(chatId, text, shown) {
+    const body = String(text || '').trim();
+    if (!body) return;
+    const local = await this.localModel().catch(() => null);
+    if (!local) return;
+    const raw = await this.deps.ollama.chat(local.url, local.model, [{ role: 'user', content: `Write a title of at most six words for a chat that starts with the message below. Answer with the title only: no quotes, no full stop.\n\n${body.slice(0, 1500)}` }]);
+    const line = String(raw || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+    const title = line.replace(/^["'`#*\s]+|["'`*.\s]+$/g, '').replace(/\s+/g, ' ').slice(0, TITLE_CHARS);
+    const cur = this.chats.get(chatId);
+    // Only if the user has not renamed the chat meanwhile.
+    if (!title || !cur || cur.title !== shown) return;
+    this.chats.update(chatId, { title });
+    this.emit(chatId, 'title', { title });
+  }
+
+  async summarize(chat, digestText, { maxWords } = {}) {
+    const prompt = budgetLib.summaryPrompt(digestText) + (maxWords ? `\nKeep it under ${maxWords} words.` : '');
+    // The local model is preferred; when it does not answer, Claude writes the summary and the chat says so.
+    let why = null;
+    try {
+      const local = await this.localModel();
+      if (local) return (await this.deps.ollama.chat(local.url, local.model, [{ role: 'user', content: prompt }])).trim();
+    } catch (e) { why = e.message; }
+    if (why) this.emit(chat.id, 'notice', { text: `Local summaries are on, but Ollama did not answer (${why}). Claude writes this summary.` });
     if (chat.engine === 'api') {
       const client = this.createApiClient();
       const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] });
@@ -758,6 +849,7 @@ class ChatManager {
       const previous = (chat.sessions || [])[chat.sessions.length - 1] || null;
       const seed = budgetLib.seedText(summary, { previousSessionId: previous });
       this.closeLive(chatId);
+      this.budgetWarned.delete(chatId);
       if (chat.engine === 'api') {
         const entry = await this.apiChat(chat);
         entry.session.compactTo(seed);
@@ -963,6 +1055,67 @@ class ChatManager {
     return files;
   }
 
+  // ---------- how Claude answers (answers.js) ----------
+  // The instructions are read when a session starts, so the change applies from the next
+  // message; the cached start of an API chat is rebuilt once.
+  async setAnswers({ chatId, answers, rule }) {
+    const chat = await this.own(chatId);
+    const next = { answers: cleanStyle(answers), rule: cleanRule(rule) };
+    if (next.answers === (chat.answers || 'normal') && next.rule === (chat.rule || '')) return chat;
+    return this.exclusive(chat.id, async () => {
+      if (this.isBusy(chat.id)) throw new Error('Wait until Claude finishes answering.');
+      this.closeLive(chat.id);
+      this.chats.update(chat.id, next);
+      if (chat.engine === 'api') {
+        const st = this.chats.readState(chat.id);
+        if (st) { st.prefix = await this.apiPrefix(this.chats.get(chat.id)); this.chats.writeState(chat.id, st); }
+      }
+      return this.chats.get(chat.id);
+    });
+  }
+
+  // ---------- reviewing a summary ----------
+  // Corrects the summary the chat continues from. Only while no message has used it yet.
+  async editSummary({ chatId, summary }) {
+    const text = String(summary || '').trim();
+    if (!text) throw new Error('The summary cannot be empty.');
+    const chat = await this.own(chatId, { move: false });
+    return this.exclusive(chat.id, async () => {
+      if (this.isBusy(chat.id)) throw new Error('Wait until Claude finishes answering.');
+      const inUse = 'The summary is already in use. Edit it before sending the next message.';
+      if (chat.engine === 'api') return this.editApiSummary(chat, text, inUse);
+      const pending = (chat.compactions || []).find((c) => !c.toSession);
+      if (!chat.pendingFresh || !pending) throw new Error(inUse);
+      const seed = budgetLib.seedText(text, { previousSessionId: pending.fromSession });
+      const compactions = (chat.compactions || []).map((c) => (c === pending ? { ...c, summary: text } : c));
+      this.chats.update(chat.id, { seed, compactions, contextTokens: estimateTokens(seed) });
+      return { summary: text };
+    });
+  }
+
+  async editApiSummary(chat, text, inUse) {
+    const entry = await this.apiChat(chat);
+    const shown = entry.state.display || [];
+    const at = shown.map((m) => m.role).lastIndexOf('summary');
+    const used = at >= 0 && shown.slice(at + 1).some((m) => m.role === 'user');
+    if (at < 0 || used || !String(shown[at].id).startsWith('summary-')) throw new Error(inUse);
+    const seed = budgetLib.seedText(text);
+    entry.session.compactTo(seed);
+    entry.state.display = shown.map((m, i) => (i === at ? { ...m, text } : m));
+    this.saveApi(chat, entry);
+    this.chats.update(chat.id, { contextTokens: estimateTokens(seed) });
+    return { summary: text };
+  }
+
+  // ---------- export ----------
+  // The chat as Markdown; the page asks for where to save it.
+  async exportMarkdown({ chatId }) {
+    const opened = await this.open(chatId);
+    const c = opened.chat;
+    const model = c.model || this.lastModel(opened.messages);
+    return { title: c.title || 'Chat', markdown: chatToMarkdown({ title: c.title, folder: c.folder, model, engine: c.engine }, opened.messages) };
+  }
+
   // ---------- pictures ----------
   image(id) { return this.images.url(String(id)); }
 
@@ -1002,7 +1155,7 @@ class ChatManager {
     if (!s || !accountId) return null;
     const list = await this.cliModels(this.account(accountId));
     const m = list.find((x) => x.alias === s.model) || list.find((x) => x.family === s.model);
-    return m ? { model: m.id, key: m.key, label: m.label, reason: s.reason } : null;
+    return m ? { model: m.id, key: m.key, label: m.label, reason: s.reason, effort: m.efforts.includes(s.effort) ? s.effort : null } : null;
   }
 
   closeAll() {

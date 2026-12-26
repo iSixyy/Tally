@@ -4,7 +4,9 @@
 // warnings. Kept apart from chat.js, which only asks for the files when it sends.
 const Attach = (() => {
   const MAX_FILES = 20;
-  const MAX_EDGE = 2000;
+  // The long edge Claude reads on a standard model. Bigger pictures are scaled down there
+  // anyway; on the high-resolution models this is what saves tokens (the cost grows with area).
+  const MAX_EDGE = 1568;
   const MB = 1048576;
   const MAX_IMAGE = 3.5 * MB;
   const KIND_NAME = { image: 'images', pdf: 'PDFs', text: 'text files' };

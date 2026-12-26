@@ -40,13 +40,22 @@ function getSettings() { return current; }
 
 function codeBlocks(text) { return (String(text).match(/```/g) || []).length / 2; }
 
+// The effort that goes with each model: Haiku has no effort setting in Claude Code, the others
+// start at a middle level. The chat only uses it when the model really offers that level.
+const EFFORT = { haiku: null, sonnet: 'medium', opus: 'high' };
+
 /**
- * Contract: suggest({ text, folder, history }) -> { model: 'haiku'|'sonnet'|'opus', reason }
+ * Contract: suggest({ text, folder, history }) -> { model: 'haiku'|'sonnet'|'opus', effort, reason }
  * Synchronous heuristics. `history` is the message list (or its length). Always returns a model.
  * @param {{ text?: string, folder?: string, history?: Array|number }} input
  * @param {object} [settings] router settings (the user's saved settings when omitted)
  */
-function suggest({ text = '', history } = {}, settings = current) {
+function suggest(input = {}, settings = current) {
+  const r = choose(input, settings);
+  return { ...r, effort: EFFORT[r.model] || null };
+}
+
+function choose({ text = '', history } = {}, settings = current) {
   const s = { ...DEFAULTS, ...settings };
   const base = MODELS.includes(s.defaultModel) ? s.defaultModel : 'sonnet';
   if (!s.enabled) return { model: base, reason: 'Router is off: using your default model.' };

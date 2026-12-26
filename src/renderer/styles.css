@@ -507,6 +507,11 @@ textarea.input { resize: vertical; min-height: 64px; }
 .sess-row { content-visibility: auto; contain-intrinsic-size: auto 76px; }
 
 .chart.savings .stack { gap: 2px; background: none; }
+.sv-methods { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.sv-methods li { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
+.sv-methods .sv-n { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; color: var(--text-2); background: var(--surface-hover); }
+.sv-methods p { margin: 2px 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.sv-methods em { font-style: normal; font-size: 12px; color: var(--text-2); }
 .sv-tag { font-style: normal; font-size: 10px; font-weight: 650; padding: 1px 7px; margin-left: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: var(--text-2); }
 .sv-tag.est { background: rgba(61, 214, 181, 0.12); color: var(--ok); }
 
