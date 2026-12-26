@@ -166,6 +166,7 @@ After switching accounts, **Continue last** and **Pick a chat** show the same co
 - Sign-in tokens are read from each account's `.credentials.json` and stay in the main process. They are only sent to `api.anthropic.com` and `platform.claude.com`, to read your usage and renew the sign-in. Chats never use them: Claude Code signs in by itself.
 - If an account's access token has **expired**, Tally renews it and writes the new tokens back so Claude Code keeps working. You can turn this off in Settings; Claude Code then renews it the next time you use that account.
 - API keys, bot tokens and webhooks are encrypted with Windows before they are saved, and each one is only sent to its own service.
+- **Show in Discord** is off by default. When it is on, Tally tells the Discord app on this computer whether Claude is working in a Tally chat and with which model, and your Discord profile shows it. Chats, folders, accounts and usage are never shared.
 - Tally keeps its data in `%APPDATA%\Tally`. Chats that run on Claude Code are saved by Claude Code in the account's own folder.
 - Removing an account from Tally never deletes its folder or signs it out.
 

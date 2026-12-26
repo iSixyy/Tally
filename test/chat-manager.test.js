@@ -91,9 +91,12 @@ test('lists accounts, models and folders with Tally chats and Claude Code chats'
 test('sending runs Claude Code headless and records the session, usage and title', async (t) => {
   const { m, events, folder, args, until } = setup(t);
   const c = await m.create({ accountId: 'a1', folder, model: 'opus', effort: 'high', engine: 'cli' });
+  assert.equal(m.workingModel(), null);
   const r = await m.send({ chatId: c.id, text: 'hello there' });
   assert.equal(r.chatId, c.id);
+  assert.match(m.workingModel(), /opus/i, 'the model while it answers');
   await until((e) => e.type === 'done');
+  assert.equal(m.workingModel(), null);
   const types = events.map((e) => e.type);
   assert.equal(types[0], 'message');
   assert.ok(types.includes('delta') && types.includes('usage'));

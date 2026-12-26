@@ -645,6 +645,7 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>Launch at sign-in</b><span>Start Tally minimized when Windows starts.</span></div>${toggle('launchAtLogin')}</div>
       <div class="set-row"><div class="l"><b>Always on top</b><span>Keep the window above other apps.</span></div>${toggle('alwaysOnTop')}</div>
       <div class="set-row"><div class="l"><b>Animations</b><span>Windows can turn animations off for every app. Choose On to keep them in Tally anyway. Applies the next time Tally starts.</span></div>${seg('animations', [['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']])}</div>
+      ${state.discord ? `<div class="set-row"><div class="l"><b>Show in Discord</b><span>Your Discord profile shows that you use Tally, and the model while Claude works in a Tally chat. Never your chats, folders, accounts or usage.</span></div>${toggle('discordPresence')}</div>` : ''}
     </div>
     <div class="panel settings ${ANIM}"><h3>AI Hub</h3>
       <div class="set-row"><div class="l"><b>API keys, Ollama and summaries</b><span>API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.</span></div><button class="btn" data-act="hubgo">Open AI Hub</button></div>

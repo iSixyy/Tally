@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   terminal: 'cmd', // cmd | powershell
   alwaysOnTop: false,
   animations: 'system', // system (Windows' own setting) | on | off
+  discordPresence: false, // show in Discord whether Claude is working, and with which model
   shareHistory: true, // every account reads and writes the same chat history
 };
 

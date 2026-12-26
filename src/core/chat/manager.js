@@ -92,6 +92,14 @@ class ChatManager {
     return this.apiBusy.has(chatId) || !!(entry && entry.kind === 'cli' && entry.session.busy);
   }
 
+  // The model of a chat that is being answered now, or null when none is.
+  workingModel() {
+    const id = [...this.live.keys(), ...this.apiBusy].find((x) => this.isBusy(x));
+    if (!id) return null;
+    const { applied } = this.live.get(id) || {};
+    return catalog.prettyModel((applied && applied.model) || (this.chats.get(id) || {}).model) || 'Default model';
+  }
+
   // One message at a time per chat: a second one while the process starts would start two.
   async exclusive(chatId, fn) {
     if (this.compacting.has(chatId)) throw new Error('This chat is being compacted; try again in a moment.');
