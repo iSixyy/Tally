@@ -4,6 +4,13 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-26
+
+A new logo.
+
+### Changed
+- **New logo:** a tally mark, four strokes and the one that crosses them, in the app, its Windows icon, the installer and general notifications. The icon has its own drawing for small sizes. The tray keeps the ring that shows your highest usage.
+
 ## [1.10.0] - 2026-12-26
 
 Subagents in the chat header, and the open Dependabot alerts fixed.

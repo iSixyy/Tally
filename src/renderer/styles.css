@@ -54,12 +54,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   -webkit-app-region: drag;
 }
 .brand { display: flex; align-items: center; gap: 10px; }
-.logo {
-  width: 24px; height: 24px; border-radius: 8px;
-  background: conic-gradient(from 200deg, #ffffff, #8c8c94, #e4e4e7, #ffffff);
-  display: grid; place-items: center;
-}
-.logo span { width: 10px; height: 10px; border-radius: 50%; background: var(--bg); }
+.logo, .logo svg { width: 24px; height: 24px; }
+.logo svg { display: block; stroke: none; }
 .brand-name { font-weight: 650; font-size: 14.5px; letter-spacing: 0.2px; }
 .brand-sub { color: var(--text-3); font-size: 12px; }
 .live-pill {

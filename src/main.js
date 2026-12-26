@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification, dial
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const logo = require('./core/logo');
 const { duration } = require('./core/duration');
 const { spawn } = require('child_process');
 const { Store, motionSwitch, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR } = require('./core/store');
@@ -46,7 +47,18 @@ let v13 = null; // v1.3 features: Claude Code integration, sync, library, hand-o
 const monitors = new Map();
 const notified = new Map(); // limitKey -> highest level notified
 
-// ---------- icon (drawn procedurally so the app ships without binary assets) ----------
+// ---------- icons (drawn procedurally so the app ships without binary assets) ----------
+function logoIcon(size) {
+  const px = logo.render(size);
+  // Electron takes premultiplied BGRA
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3] / 255, r = px[i];
+    px[i] = Math.round(px[i + 2] * a); px[i + 1] = Math.round(px[i + 1] * a); px[i + 2] = Math.round(r * a);
+  }
+  return nativeImage.createFromBitmap(px, { width: size, height: size });
+}
+
+// The usage ring of the tray and of limit alerts.
 function hexToRgb(hex) {
   const n = parseInt(hex.replace('#', ''), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -105,7 +117,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#0A0A0B',
     title: 'Tally',
-    icon: drawIcon(64, 65, '#F4F4F5'),
+    icon: logoIcon(256),
     alwaysOnTop: !!s.alwaysOnTop,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -578,7 +590,7 @@ app.whenReady().then(() => {
     app, ipcMain, dialog, shell, globalShortcut, safeStorage, store, monitors, send, showWindow, openTerminal,
     notify: (title, body) => {
       if (!store.settings.notify || !Notification.isSupported()) return;
-      const n = new Notification({ title, body, icon: drawIcon(64, null, '#F4F4F5') });
+      const n = new Notification({ title, body, icon: logoIcon(256) });
       n.on('click', showWindow);
       n.show();
     },
