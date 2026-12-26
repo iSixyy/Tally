@@ -19,6 +19,7 @@ const { Tray, toContent, CLAUDE_ACCEPTS } = require('./attachments');
 const { Savings, startSaving } = require('./savings');
 const { cleanStyle, cleanRule, answersText } = require('./answers');
 const { chatToMarkdown } = require('./exportMd');
+const { readSubagents, mergeSubagents } = require('./subagents');
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
 const BUDGET_WARN = 0.8; // a notice when a chat reaches this share of its budget
@@ -290,7 +291,7 @@ class ChatManager {
       const file = this.deps.findTranscript(roots, sid);
       const messages = file ? await readMessages([file], { images: this.images }) : [];
       const chat = { id: chatId, mode: this.chats.settings().permissionMode, title: s.name || s.title || 'Untitled chat', accountId: s.accountIds.includes(this.active) ? this.active : s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
-      return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget }, busy: false, pending: [] };
+      return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget }, busy: false, pending: [], subagents: await readSubagents([file]) };
     }
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error('Unknown chat');
@@ -305,7 +306,14 @@ class ChatManager {
       context: { tokens, budget: chat.budget },
       busy,
       pending: live ? [...live.permissions.values()] : [],
+      subagents: mergeSubagents(await this.subagentsOf(chat), live && live.subagents),
     };
+  }
+
+  // Subagents Claude Code kept for this chat's sessions. API chats have none.
+  async subagentsOf(chat) {
+    if (chat.engine === 'api') return [];
+    return readSubagents(this.transcriptFiles(chat));
   }
 
   // The summary a chat is about to continue from can be corrected, until a message uses it.
@@ -478,6 +486,7 @@ class ChatManager {
     });
     session.on('mode', (mode) => { this.chats.update(chat.id, { mode }, { later: true }); this.emit(chat.id, 'mode', { mode }); });
     session.on('status', (s) => this.emit(chat.id, 'status', s));
+    session.on('subagents', (list) => { entry.subagents = list; this.emit(chat.id, 'subagents', { subagents: list }); });
     session.on('notice', (n) => this.emit(chat.id, 'notice', n));
     session.on('limit', ({ window: w, resetsAt }) => {
       if (entry.limitSaid) return;

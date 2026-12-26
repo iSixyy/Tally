@@ -246,7 +246,37 @@ const ChatUI = (() => {
     return (names[answers] || 'Normal') + (String(rule || '').trim() ? ' + rule' : '');
   }
 
-  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, findHits, answersLabel };
+  // What the subagents chip and its panel add up to. Share of the tokens that were re-read.
+  function subagentsSummary(list) {
+    const subs = list || [];
+    const sum = (f) => subs.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+    const tokens = sum((x) => x.tokens && x.tokens.total);
+    const reread = sum((x) => x.tokens && x.tokens.cacheRead);
+    return {
+      count: subs.length,
+      running: subs.filter((x) => x.status === 'running').length,
+      tokens,
+      rereadShare: tokens ? reread / tokens : 0,
+      toolCount: sum((x) => x.toolCount),
+      cost: sum((x) => x.cost),
+    };
+  }
+
+  // "42s", "1m 05s"; empty when unknown.
+  function durationText(ms) {
+    const s = Math.round((Number(ms) || 0) / 1000);
+    if (s <= 0) return '';
+    return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+  }
+
+  // What the tokens would cost at the API list prices. Not billed on a subscription.
+  function usdText(n) {
+    const v = Number(n) || 0;
+    if (v <= 0) return '$0.00';
+    return v < 0.01 ? '< $0.01' : '$' + v.toFixed(v < 10 ? 2 : 0);
+  }
+
+  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, findHits, answersLabel, subagentsSummary, durationText, usdText };
 })();
 
 
@@ -256,7 +286,7 @@ const ChatUI = (() => {
 // (menus and a welcome card inside the right pane), never on a separate screen.
 if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
   (() => {
-    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, findHits, answersLabel } = ChatUI;
+    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, findHits, answersLabel, subagentsSummary, durationText, usdText } = ChatUI;
     // window.__chatMock only exists when a developer loads chatMock.js by hand.
     const api = () => window.__chatMock || (window.tally && window.tally.chat) || null;
     const brain = () => (window.tally && window.tally.brain) || null;
@@ -293,6 +323,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     const IC = {
       send: '<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
       stop: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>',
+      agents: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 6H12a3 3 0 0 1 3 3v0M8.5 18H12a3 3 0 0 0 3-3v0"/></svg>',
       fold: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
       plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
       x: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>',
@@ -666,7 +697,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           <div class="cp-crumb"><button class="cp-path" data-chat="copypath" title="${E(c.folder || '')} · click to copy">${ICONS.folder}<span>${E(folderName(c.folder))}</span></button>
             <em class="cp-engine" title="${engine === 'CLI' ? 'Runs your own Claude Code' : 'Uses your API key'}">${engine}</em>
             ${c.parentId ? `<button class="cp-path" data-chat="openchat" data-id="${E(c.parentId)}">${IC.branch}<span>from another chat</span></button>` : ''}</div></div>
-        <div class="cp-tools">${modelChip()}<div id="chatMeter">${meterHtml()}</div>
+        <div class="cp-tools">${modelChip()}<div id="chatMeter">${meterHtml()}</div><span id="chatSubs" class="cp-subs-wrap">${subsChip()}</span>
           <div class="cp-acts">
             ${b && typeof b.openMemory === 'function' ? `<button class="lg-btn lg-btn--ghost cp-act" data-chat="memory" title="Project memory">${IC.brain}</button>` : ''}
             <button class="lg-btn lg-btn--ghost cp-act" data-chat="find" title="Find in this chat (Ctrl+F)">${IC.search}</button>
@@ -683,6 +714,76 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       setHTML(h, headHtml());
     }
     const refreshMeter = () => { const m = $('#chatMeter'); if (m && CH.open) setHTML(m, meterHtml()); };
+
+    // ---------- subagents: a chip next to the context meter, and a panel that opens on click ----------
+    const SUB_LABEL = { running: 'Running', done: 'Done', failed: 'Failed' };
+
+    function subsChip() {
+      const list = (CH.open && CH.open.subagents) || [];
+      if (!list.length) return '';
+      const s = subagentsSummary(list);
+      const live = s.running > 0 && !!CH.open.streaming;
+      return `<button class="cp-subs ${live ? 'is-running' : ''}" data-chat="subs" aria-haspopup="dialog" title="Subagents this chat started: what each one spent and how it worked">${IC.agents}<span>Subagents</span><b>${s.count}</b>${live ? '<i class="cp-subs-dot"></i>' : ''}</button>`;
+    }
+
+    function subCard(x, streaming) {
+      const t = x.tokens || {};
+      const total = t.total || 0;
+      const stateCls = x.status === 'done' ? 'is-done' : x.status === 'failed' ? 'is-failed' : streaming ? 'is-running' : 'is-stopped';
+      const label = x.status === 'running' && !streaming ? 'Stopped' : SUB_LABEL[x.status] || 'Running';
+      const split = [['new', t.input], ['reread', t.cacheRead], ['write', t.cacheWrite], ['output', t.output]]
+        .filter(([, v]) => v)
+        .map(([k, v]) => `<i class="mt-${k}" style="width:${(v / total) * 100}%"></i>`).join('');
+      const facts = [`${tokens(total)} tokens`, `${x.toolCount || 0} tool call${x.toolCount === 1 ? '' : 's'}`, durationText(x.durationMs), x.model ? prettyModel(x.model) : '', x.cost ? usdText(x.cost) : '']
+        .filter(Boolean).join(' · ');
+      // The panel shows the last steps; the numbers are the real step numbers of the subagent.
+      const shown = x.steps || [];
+      const hidden = Math.max(0, (x.toolCount || 0) - shown.length);
+      const earlier = hidden ? `<p class="cp-sub-more">${hidden} earlier step${hidden === 1 ? '' : 's'} not shown</p>` : '';
+      const steps = shown.map((s) => `<li class="${s.error ? 'is-err' : ''}"><b>${E(s.tool)}</b>${s.target ? `<span>${E(s.target)}</span>` : ''}</li>`).join('');
+      return `<section class="cp-sub ${stateCls}">
+          <header><b class="cp-sub-type">${E(x.type || 'agent')}</b><span class="cp-sub-desc">${E(x.description || 'Subagent')}</span><em>${label}</em></header>
+          <div class="cp-sub-facts">${E(facts)}</div>
+          ${total ? `<span class="mt-split cp-sub-split" title="New, re-read, cache write, output">${split}</span>` : ''}
+          ${shown.length ? `<details data-k="${E(x.id)}:steps"><summary>How it worked</summary>${earlier}<ol class="cp-sub-steps" start="${hidden + 1}">${steps}</ol></details>` : ''}
+          ${x.prompt ? `<details data-k="${E(x.id)}:task"><summary>Task given</summary><div class="cp-sub-text">${E(x.prompt)}</div></details>` : ''}
+          ${x.answer ? `<details data-k="${E(x.id)}:answer"><summary>Answer</summary><div class="cp-sub-text">${E(x.answer)}</div></details>` : ''}
+        </section>`;
+    }
+
+    function subsPanelBody() {
+      const list = (CH.open && CH.open.subagents) || [];
+      const s = subagentsSummary(list);
+      const streaming = !!(CH.open && CH.open.streaming);
+      const head = `<div class="cp-menu-h">Subagents · ${s.count} · ${tokens(s.tokens)} tokens${s.cost ? ` · ${usdText(s.cost)} at API prices` : ''}</div>`;
+      return head + list.map((x) => subCard(x, streaming)).join('')
+        + '<p class="cp-sub-foot">Subagents work in their own context. Their messages stay out of this chat; only their answer comes back.</p>';
+    }
+
+    function openSubs(anchor) {
+      closeMenu();
+      const root = $('#chatRoot');
+      if (!root || !anchor) return;
+      const panel = document.createElement('div');
+      panel.className = 'cp-menu cp-subs-panel lg-menu lg-scroll';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-label', 'Subagents');
+      panel.innerHTML = subsPanelBody();
+      root.appendChild(panel);
+      placeMenu(panel, anchor, root, 400);
+    }
+
+    // Keeps the chip and an open panel in step with the subagents as they run. Details that
+    // were open stay open.
+    function refreshSubs() {
+      const chip = $('#chatSubs');
+      if (chip && CH.open) setHTML(chip, subsChip());
+      const panel = document.querySelector('#chatRoot .cp-subs-panel:not(.is-out)');
+      if (!panel || !CH.open) return;
+      const kept = new Set([...panel.querySelectorAll('details[open]')].map((d) => d.dataset.k));
+      panel.innerHTML = subsPanelBody();
+      panel.querySelectorAll('details[data-k]').forEach((d) => { if (kept.has(d.dataset.k)) d.open = true; });
+    }
 
     // ---------- right pane body: welcome cards or the conversation ----------
     function drawBody() {
@@ -1136,7 +1237,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const r = await call('open', id);
         closeFind();
         CH.rule = '';
-        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0, doneAt: 0 };
+        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0, doneAt: 0, subagents: r.subagents || [] };
         for (const p of r.pending || []) CH.open.messages.push(permMessage(p));
         const last = [...CH.open.messages].reverse().find((m) => m.usage);
         if (last) CH.open.usage = { ...last.usage, budget: (r.context && r.context.budget) || last.usage.budget };
@@ -1486,7 +1587,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
       switch (ev.type) {
         case 'delta':
-          if (!o.streaming) { o.streaming = true; if (here) drawComposer(); }
+          if (!o.streaming) { o.streaming = true; if (here) { drawComposer(); refreshSubs(); } }
           o.streamText += ev.text || '';
           if (here && !o.pendingFrame) o.pendingFrame = requestAnimationFrame(paintStream);
           break;
@@ -1532,6 +1633,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           o.usage = { input: ev.input, cacheRead: ev.cacheRead, cacheWrite: ev.cacheWrite, output: ev.output, contextTokens: ev.contextTokens, budget: ev.budget };
           if (ev.budget) o.context = { ...(o.context || {}), budget: ev.budget, tokens: ev.contextTokens };
           if (here) refreshMeter();
+          break;
+        case 'subagents':
+          o.subagents = ev.subagents || [];
+          if (here) refreshSubs();
           break;
         case 'permission': {
           const p = permMessage(ev);
@@ -1605,6 +1710,20 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       setTimeout(() => m.remove(), 130);
     }
 
+    // Puts a popup under its anchor, or above it when there is no room, inside the chat page.
+    function placeMenu(menu, anchor, root, minWidth) {
+      const r = anchor.getBoundingClientRect();
+      const rr = root.getBoundingClientRect();
+      const w = Math.max(minWidth, r.width);
+      let left = r.left - rr.left;
+      if (left + w > rr.width - 8) left = Math.max(8, rr.width - w - 8);
+      menu.style.minWidth = w + 'px';
+      menu.style.left = left + 'px';
+      menu.style.top = (r.bottom - rr.top + 6) + 'px';
+      const mh = menu.getBoundingClientRect().height;
+      if (r.bottom + mh + 8 > window.innerHeight) { menu.style.top = Math.max(8, r.top - rr.top - mh - 6) + 'px'; menu.classList.add('is-up'); }
+    }
+
     function openMenu(anchor, items, heading) {
       closeMenu();
       const root = $('#chatRoot');
@@ -1615,16 +1734,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         : `<button class="cp-menu-i ${it.active ? 'is-active' : ''} ${it.disabled ? 'is-disabled' : ''}" data-mi="${i}" ${it.disabled ? 'disabled' : ''}>
           ${it.icon || ''}<span class="cp-menu-l"><b>${E(it.label)}</b>${it.sub ? `<span>${E(it.sub)}</span>` : ''}</span>${it.tag ? `<em>${E(it.tag)}</em>` : ''}</button>`)).join('');
       root.appendChild(menu);
-      const r = anchor.getBoundingClientRect();
-      const rr = root.getBoundingClientRect();
-      const w = Math.max(240, r.width);
-      let left = r.left - rr.left;
-      if (left + w > rr.width - 8) left = Math.max(8, rr.width - w - 8);
-      menu.style.minWidth = w + 'px';
-      menu.style.left = left + 'px';
-      menu.style.top = (r.bottom - rr.top + 6) + 'px';
-      const mh = menu.getBoundingClientRect().height;
-      if (r.bottom + mh + 8 > window.innerHeight) { menu.style.top = Math.max(8, r.top - rr.top - mh - 6) + 'px'; menu.classList.add('is-up'); }
+      placeMenu(menu, anchor, root, 240);
       menu.addEventListener('click', (e) => {
         const b = e.target.closest('[data-mi]');
         if (!b) return;
@@ -1698,6 +1808,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     // ---------- clicks, keys, input ----------
     document.addEventListener('click', async (e) => {
+      // A click on the subagents chip closes its panel when it is open, and opens it when not.
+      const subsWasOpen = !!document.querySelector('#chatRoot .cp-subs-panel:not(.is-out)');
       if (!e.target.closest('.cp-menu')) closeMenu();
       const cr = e.target.closest('[data-cr]');
       if (cr && cr.closest('#chatRoot')) { e.stopPropagation(); onRenderAction(cr); return; }
@@ -1707,6 +1819,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const o = CH.open;
       switch (b.dataset.chat) {
         case 'acctmenu': accountMenu(b); break;
+        case 'subs': if (!subsWasOpen) openSubs(b); break;
         case 'modelmenu': modelMenu(b); break;
         case 'effortmenu': effortMenu(b); break;
         case 'modemenu': modeMenu(b); break;

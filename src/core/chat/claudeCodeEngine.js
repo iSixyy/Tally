@@ -9,6 +9,7 @@ const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { spawnTarget } = require('./cli');
 const { applyRecord, newState, usageOf, TOOL_OUTPUT_SHOWN } = require('./transcript');
+const { Subagents, AGENT_TOOLS } = require('./subagents');
 
 const PERMISSION_MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 const RESULT_TEXT = {
@@ -34,6 +35,7 @@ class ClaudeCodeSession extends EventEmitter {
     this.pending = new Map(); // control request id -> resolver
     this.seq = 0;
     this.stderr = '';
+    this.subagents = new Subagents(); // counted for the header; never shown as messages
   }
 
   args() {
@@ -156,12 +158,28 @@ class ClaudeCodeSession extends EventEmitter {
     if (m && (m.text || m.tools.length)) this.emit('message', m);
   }
 
+  // An Agent call of the main conversation names the subagent before its own messages arrive.
+  noteAgents(content) {
+    let named = false;
+    for (const c of Array.isArray(content) ? content : []) {
+      if (!c || c.type !== 'tool_use' || !AGENT_TOOLS.has(c.name) || !c.id) continue;
+      const input = c.input || {};
+      this.subagents.register(c.id, { type: input.subagent_type, description: input.description, prompt: input.prompt });
+      named = true;
+    }
+    if (named) this.emit('subagents', this.subagents.list());
+  }
+
   onLine(line) {
     if (!line || line[0] !== '{') return;
     let o;
     try { o = JSON.parse(line); } catch { return; }
-    // Subagents report their own messages; only the main conversation is shown and measured.
-    if (o.parent_tool_use_id) return;
+    // Subagents report their own messages. They are not shown in the chat or measured as its
+    // context, only added up for the subagents panel.
+    if (o.parent_tool_use_id) {
+      if (this.subagents.feed(o.parent_tool_use_id, o)) this.emit('subagents', this.subagents.list());
+      return;
+    }
     switch (o.type) {
       case 'system':
         this.onSystem(o);
@@ -176,6 +194,7 @@ class ClaudeCodeSession extends EventEmitter {
         applyRecord(this.state, o);
         this.emitMessage(m.id && this.state.byMsgId.get(m.id));
         this.reportUsage(usageOf(m.usage));
+        this.noteAgents(m.content);
         break;
       }
       case 'user': {
@@ -187,6 +206,8 @@ class ClaudeCodeSession extends EventEmitter {
             this.emit('tool', { id: t.id, name: t.name, input: t.input, output: t.output, truncated: t.truncated, error: !!t.error, ...(t.images ? { images: t.images } : {}) });
           }
         }
+        // An Agent call that errored: its subagent failed.
+        if (content.some((c) => c && c.type === 'tool_result' && c.is_error && this.subagents.fail(c.tool_use_id))) this.emit('subagents', this.subagents.list());
         break;
       }
       case 'rate_limit_event': {

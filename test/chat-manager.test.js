@@ -802,3 +802,20 @@ test('when Ollama does not answer, Claude writes the summary and the chat says s
   assert.match(n.text, /Ollama did not answer \(connect ECONNREFUSED\)\. Claude writes this summary\./);
   assert.equal(typeof text, 'string');
 });
+
+test('a chat shows the subagents it started, read back from the files Claude Code keeps', async (t) => {
+  const { m, cfg, folder, transcript } = setup(t, { sessions: [{ id: SID, title: 'Old chat', lastUsed: 5 }] });
+  transcript(SID);
+  const dir = path.join(cfg, 'projects', 'p', SID, 'subagents');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'agent-x1.jsonl'), rec({ type: 'assistant', timestamp: '2026-01-01T10:00:00.000Z', message: { id: 's1', model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'text', text: 'Checked.' }], usage: { input_tokens: 2, cache_read_input_tokens: 30, output_tokens: 4 }, stop_reason: 'end_turn' } }));
+  fs.writeFileSync(path.join(dir, 'agent-x1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Check it', toolUseId: 'toolu_x1' }));
+  const opened = await m.open(`cc:${SID}`);
+  assert.equal(opened.subagents.length, 1);
+  assert.equal(opened.subagents[0].description, 'Check it');
+  assert.equal(opened.subagents[0].answer, 'Checked.');
+  assert.equal(opened.subagents[0].tokens.total, 36);
+  assert.equal(opened.messages.length, 4, 'the subagent adds no messages to the chat');
+  const c = await m.create({ accountId: 'a1', folder, model: 'sonnet', engine: 'cli' });
+  assert.deepEqual((await m.open(c.id)).subagents, []);
+});

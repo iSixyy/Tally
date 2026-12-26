@@ -2,6 +2,18 @@
 
 All notable changes to Tally are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.10.0] - 2026-12-26
+
+Subagents in the chat header, and the open Dependabot alerts fixed.
+
+### Added
+- **Subagents in the chat header:** a chip next to the context meter counts the subagents the chat started. Click it for a panel with what each one spent (tokens by kind, tool calls, time, model and the API-equivalent cost), how it worked step by step, the task it was given and its answer. A chat opened again shows the subagents Claude Code kept for it.
+
+### Security
+- Fixed the 20 open Dependabot alerts (18 in `tar`, 2 in `minimatch`) and the `semver` ReDoS reported by `npm audit`. They come from the build tools (`electron-builder`), so the installer does not contain them. `package.json` requires `tar` 8.2.1 or newer and, only under `app-builder-lib` and `@electron/universal`, raises `minimatch` and `semver`.
+
 ## [1.9.0] - 2026-12-26
 
 Find, export, answers, a queue and clearer limits in chat.
