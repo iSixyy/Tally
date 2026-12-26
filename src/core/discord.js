@@ -2,7 +2,7 @@
 // Discord Rich Presence, over the local pipe the Discord app opens. No network calls and no
 // token: Discord only needs to know which application it is showing.
 //
-// It shares whether Claude is working and with which model. Never add chat titles, folders,
+// It shares whether Claude is working and with which model and effort. Never add chat titles, folders,
 // account names or usage here: anyone who can see the profile can read it.
 const net = require('net');
 const os = require('os');
@@ -50,7 +50,7 @@ function decoder() {
   };
 }
 
-// state: { working: model name | null, visible: is the window open }. null = show nothing.
+// state: { working: model and effort | null, visible: is the window open }. null = show nothing.
 function activityFor({ working, visible }) {
   if (!working && !visible) return null;
   return {

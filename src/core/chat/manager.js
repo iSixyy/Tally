@@ -92,12 +92,16 @@ class ChatManager {
     return this.apiBusy.has(chatId) || !!(entry && entry.kind === 'cli' && entry.session.busy);
   }
 
-  // The model of a chat that is being answered now, or null when none is.
+  // The model and effort of a chat that is being answered now, as "Opus 5.6 (high)", or null
+  // when none is. Without a known effort, only the model.
   workingModel() {
     const id = [...this.live.keys(), ...this.apiBusy].find((x) => this.isBusy(x));
     if (!id) return null;
-    const { applied } = this.live.get(id) || {};
-    return catalog.prettyModel((applied && applied.model) || (this.chats.get(id) || {}).model) || 'Default model';
+    const chat = this.chats.get(id) || {};
+    const applied = (this.live.get(id) || {}).applied || {};
+    const model = catalog.prettyModel(applied.model || chat.model) || 'Default model';
+    const effort = applied.effort || chat.effort;
+    return effort ? `${model} (${effort})` : model;
   }
 
   // One message at a time per chat: a second one while the process starts would start two.

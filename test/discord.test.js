@@ -54,7 +54,7 @@ test('the activity says only whether Claude works and with which model', () => {
     assets: { large_image: 'logo', large_text: 'Tally' },
     buttons: [{ label: 'View on GitHub', url: 'https://github.com/iSixyy/tally' }],
   };
-  assert.deepEqual(activityFor({ working: 'Opus 5.6', visible: false }), { ...fixed, state: 'Working with Opus 5.6' });
+  assert.deepEqual(activityFor({ working: 'Opus 5.6 (high)', visible: false }), { ...fixed, state: 'Working with Opus 5.6 (high)' });
   assert.deepEqual(activityFor({ working: null, visible: true }), { ...fixed, state: 'Idle' });
   assert.equal(activityFor({ working: null, visible: false }), null);
 });

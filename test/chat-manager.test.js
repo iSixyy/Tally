@@ -94,7 +94,7 @@ test('sending runs Claude Code headless and records the session, usage and title
   assert.equal(m.workingModel(), null);
   const r = await m.send({ chatId: c.id, text: 'hello there' });
   assert.equal(r.chatId, c.id);
-  assert.match(m.workingModel(), /opus/i, 'the model while it answers');
+  assert.match(m.workingModel(), /^opus.* \(high\)$/i, 'the model and effort while it answers');
   await until((e) => e.type === 'done');
   assert.equal(m.workingModel(), null);
   const types = events.map((e) => e.type);

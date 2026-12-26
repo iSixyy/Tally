@@ -5,7 +5,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 ## [Unreleased]
 
 ### Added
-- **Show in Discord** (Settings, off by default): your Discord profile shows that you use Tally, and the model while Claude works in a Tally chat. It never shares chats, folders, accounts or usage.
+- **Show in Discord** (Settings, off by default): your Discord profile shows that you use Tally, and the model and effort while Claude works in a Tally chat. It never shares chats, folders, accounts or usage.
 
 ## [1.10.1] - 2026-12-26
 
