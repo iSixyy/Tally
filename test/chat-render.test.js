@@ -8,7 +8,7 @@ const vm = require('vm');
 // chatRender.js is a plain browser script, so it is evaluated instead of required.
 const file = path.join(__dirname, '..', 'src', 'renderer', 'chatRender.js');
 const page = {};
-const R = vm.runInNewContext(fs.readFileSync(file, 'utf8') + ';ChatRender;', { window: page });
+const R = vm.runInNewContext(fs.readFileSync(file, 'utf8') + ';ChatRender;', { window: page, Pixel: require('../src/renderer/pixel') });
 
 test('the page can reach the renderer through window', () => { assert.equal(page.ChatRender, R); });
 
@@ -17,12 +17,13 @@ test('the page can reach the renderer through window', () => { assert.equal(page
 const TAGS = new Set(['div', 'span', 'p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
   'blockquote', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'button', 'b', 'i', 'svg', 'path', 'rect', 'circle']);
 const ATTRS = /^(class|title|type|disabled|aria-hidden|data-cr|data-id|data-req|data-lang|data-img|data-img-path|start|viewBox|x|y|width|height|rx|r|cx|cy|d|style)$/;
+const STYLES = { svg: /^--w:\d+;--h:\d+$/, path: /^--i:\d$/ }; // the size and place of our own drawings
 function assertSafe(html) {
   for (const m of html.matchAll(/<([a-zA-Z][\w-]*)([^>]*)>/g)) {
     assert.ok(TAGS.has(m[1].toLowerCase()), `unexpected tag <${m[1]}>`);
     for (const at of m[2].matchAll(/([^\s=/]+)(?:="([^"]*)")?/g)) {
       assert.match(at[1], ATTRS, `unexpected attribute ${at[1]}`);
-      if (at[1] === 'style') assert.match(at[2], /^text-align:(left|right|center)$/, 'only table alignment styles');
+      if (at[1] === 'style') assert.match(at[2], STYLES[m[1]] || /^text-align:(left|right|center)$/, 'only table alignment styles');
     }
   }
   assert.doesNotMatch(html, /<(script|img|iframe|a|object|embed|link|meta|style)\b/i);
@@ -207,4 +208,11 @@ test('files of a sent message show as a picture or a named chip', () => {
   assert.match(h, /&lt;b&gt;\.pdf/);
   assert.doesNotMatch(h, /cr-bubble/, 'no empty bubble');
   assertSafe(R.message({ id: 'u', role: 'user', text: 'x', attachments: [{ name: 'a', kind: 'image', thumb: '"><script>x</script>' }] }));
+});
+
+test('steps without a word of their own are marked, so the page shows them as one list', () => {
+  const steps = { id: 'a', role: 'assistant', text: '', tools: [{ id: 't', name: 'Read', input: { file_path: 'a.js' }, output: 'x' }] };
+  assert.match(R.message(steps), /class="cr-msg cr-msg--assistant cr-msg--steps"/);
+  assert.doesNotMatch(R.message({ ...steps, text: 'Reading it' }), /cr-msg--steps/);
+  assert.doesNotMatch(R.message({ id: 'b', role: 'assistant', text: 'Hi' }), /cr-msg--steps/);
 });

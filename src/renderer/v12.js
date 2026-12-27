@@ -1,5 +1,5 @@
 'use strict';
-/* global state, sess, E, tipHtml, tipAttr, setHTML, render, acc, avatar, toast, Fmt, tally, ICONS */
+/* global state, sess, E, tipHtml, tipAttr, setHTML, render, acc, avatar, bar, toast, Fmt, tally, ICONS, switchHtml, flip, pick, nameSwitches */
 // Window side of the v1.2 features. Loaded after app.js: it wraps a few of its views
 // (cards, account page, settings, the launch and session dialogs) and adds its own panels,
 // so app.js stays almost untouched.
@@ -58,7 +58,7 @@
     for (const kind of ['session', 'weekly']) {
       const f = d.forecast && d.forecast[kind];
       const text = paceText(f, kind);
-      if (text) parts.push(`<span class="v12-pace ${kind}" ${tipAttr(paceTip(f, kind))}>${ICONS_PACE}${E(text)}</span>`);
+      if (text) parts.push(`<span class="v12-pace ${kind}" ${tipAttr(paceTip(f, kind))}>${ICONS.clock}${E(text)}</span>`);
     }
     if (d.cost && d.cost.week > 0) {
       const tip = tipHtml('API-equivalent cost', [
@@ -75,7 +75,6 @@
     return parts.length ? `<div class="v12-strip">${parts.join('')}</div>` : '';
   }
 
-  const ICONS_PACE = '<svg viewBox="0 0 24 24"><path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/></svg>';
 
   const origCard = window.card;
   window.card = function cardV12(a) {
@@ -86,6 +85,8 @@
   };
 
   // ---------- account page panel ----------
+  const WEEKLY = '#A9BAB0'; // chalk: the account's colour is for the session
+
   function historyChart(a, points) {
     if (!points || !points.some((p) => p.s != null || p.w != null)) {
       return '<div class="hint" style="margin:0">No readings yet. Tally records each limit check from now on.</div>';
@@ -94,13 +95,14 @@
     const H = 150;
     const n = points.length;
     const x = (i) => ((i + 0.5) / n) * W;
-    const y = (v) => H - 8 - (Math.min(100, v) / 100) * (H - 16);
+    const y = (v) => H - 8 - 2 * Math.round(((Math.min(100, v) / 100) * (H - 16)) / 2); // on the 2 px grid
+    // Each reading is a level step: it holds for its two hours and then jumps to the next one.
     const line = (key) => {
       let d = '';
       let pen = false;
       points.forEach((p, i) => {
         if (p[key] == null) { pen = false; return; }
-        d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[key]).toFixed(1) + ' ';
+        d += (pen ? 'V' : `M${((i / n) * W).toFixed(1)} `) + y(p[key]) + 'H' + (((i + 1) / n) * W).toFixed(1);
         pen = true;
       });
       return d;
@@ -110,7 +112,7 @@
     const hits = points.map((p, i) => {
       const tip = tipHtml(`${E(dayClock(p.t))} – ${E(clock(p.t + step))}`, [
         [a.color, 'Session (max)', p.s == null ? '–' : Fmt.pct(p.s) + '%'],
-        ['#9A9AA3', 'Weekly (max)', p.w == null ? '–' : Fmt.pct(p.w) + '%'],
+        [WEEKLY, 'Weekly (max)', p.w == null ? '–' : Fmt.pct(p.w) + '%'],
       ]);
       const top = p.s != null ? y(p.s) : p.w != null ? y(p.w) : null;
       return `<div ${tipAttr(tip)} style="--y:${top == null ? -99 : (top / H) * 100}%"><i></i></div>`;
@@ -118,11 +120,11 @@
     const days = [];
     for (let i = 0; i < n; i += 12) days.push(`<span style="left:${(x(i) / W) * 100}%">${E(new Date(points[i].t).toLocaleDateString('en-US', { weekday: 'short' }))}</span>`);
     return `<div class="v12-chart" style="--c:${a.color}">
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" shape-rendering="crispEdges">${grid}
         <path d="${line('w')}" class="v12-line weekly"/>
         <path d="${line('s')}" class="v12-line session" stroke="${a.color}"/>
       </svg><div class="v12-hits">${hits}</div><div class="v12-days">${days.join('')}</div></div>
-      <div class="legend"><span><i style="background:${a.color}"></i>Session</span><span><i style="background:#9A9AA3"></i>Weekly</span><span>Highest reading every 2 hours · last 7 days</span></div>`;
+      <div class="legend"><span><i style="background:${a.color}"></i>Session</span><span><i style="background:${WEEKLY}"></i>Weekly</span><span>Highest reading every 2 hours · last 7 days</span></div>`;
   }
 
   function detailPanel(a) {
@@ -156,12 +158,12 @@
       <div class="panel"><h3>Limits history</h3>${historyChart(a, d.history)}</div>
       <div class="panel"><h3>Model switch <span>this account only</span></h3>
         <div class="set-row"><div class="l"><b>Use Sonnet when the top model runs low</b><span>When this account's weekly limit for Opus (or all models, if there is no Opus limit) passes the threshold, new sessions of this account default to Sonnet until the weekly reset. Only this account's settings.json is changed, and it is backed up first.</span></div>
-          <button class="toggle ${sw.enabled ? 'on' : ''}" data-v12="switch-toggle" data-id="${a.id}"></button></div>
+          ${switchHtml(sw.enabled, `data-v12="switch-toggle" data-id="${a.id}" aria-label="Use Sonnet when the top model runs low"`)}</div>
         <div class="set-row"><div class="l"><b>Threshold</b></div><div class="seg">${[75, 85, 95].map((v) => `<button class="${sw.threshold === v ? 'on' : ''}" data-v12="switch-threshold" data-id="${a.id}" data-val="${v}">${v}%</button>`).join('')}</div></div>
         ${switchStatus}${err}
       </div>
       <div class="panel"><h3>Project folders <span>open with this account by default</span></h3>
-        ${folders.map((p) => `<div class="v12-proj"><span class="path">${E(p.path)}</span><button class="btn" data-v12="project-open" data-path="${E(p.path)}">${ICONS.terminal}Open</button><button class="icon-btn" title="Remove" data-v12="project-remove" data-path="${E(p.path)}">✕</button></div>`).join('') || '<div class="hint" style="margin:0 0 10px">No folders yet.</div>'}
+        ${folders.map((p) => `<div class="v12-proj"><span class="path">${E(p.path)}</span><button class="btn" data-v12="project-open" data-path="${E(p.path)}">${ICONS.terminal}Open</button><button class="icon-btn" title="Remove" aria-label="Remove this folder" data-v12="project-remove" data-path="${E(p.path)}">${ICONS.x}</button></div>`).join('') || '<div class="hint" style="margin:0 0 10px">No folders yet.</div>'}
         <button class="btn" data-v12="project-add" data-id="${a.id}">${ICONS.folder}Assign a folder…</button>
       </div>`;
   }
@@ -201,13 +203,13 @@
       const owner = acc(p.accountId);
       return `<div class="v12-proj"><span class="path">${E(p.path)}</span>
         <select class="input v12-select" data-v12="project-account" data-path="${E(p.path)}">${state.accounts.map((a) => `<option value="${a.id}" ${owner && owner.id === a.id ? 'selected' : ''}>${E(a.label)}</option>`).join('')}</select>
-        <button class="icon-btn" title="Remove" data-v12="project-remove" data-path="${E(p.path)}">✕</button></div>`;
+        <button class="icon-btn" title="Remove" aria-label="Remove this folder" data-v12="project-remove" data-path="${E(p.path)}">${ICONS.x}</button></div>`;
     }).join('');
   }
 
   function settingsPanels() {
     const s = xs.settings;
-    const toggle = (key) => `<button class="toggle ${s[key] ? 'on' : ''}" data-v12="setting-toggle" data-key="${key}"></button>`;
+    const toggle = (key) => switchHtml(s[key], `data-v12="setting-toggle" data-key="${key}"`);
     return `
       <div class="panel settings" id="v12Settings">
         <h3>Updates</h3>
@@ -238,6 +240,7 @@
     if (!xs) return;
     const main = document.getElementById('main');
     main.insertAdjacentHTML('beforeend', settingsPanels());
+    nameSwitches(main);
   };
 
   // Settings inputs are not redrawn on updates (so typing is never lost); only status parts are.
@@ -256,25 +259,30 @@
   banner.hidden = true;
   document.body.appendChild(banner);
 
+  // What the X puts away: the news of a version, or the note that it is ready. Never a download under way.
+  function noticeKey(u) {
+    return u.status === 'available' ? u.version : u.status === 'ready' ? `${u.version} ready` : '';
+  }
+
   function drawBanner() {
     const u = xs && xs.update;
-    const dismissed = u && localStorage.getItem('tally.updateDismissed') === u.version;
-    const show = u && ['available', 'downloading', 'installing', 'ready'].includes(u.status) && !(u.status === 'available' && dismissed);
+    const show = u && ['available', 'downloading', 'installing', 'ready'].includes(u.status) && localStorage.getItem('tally.updateDismissed') !== noticeKey(u);
     banner.hidden = !show;
     if (!show) return;
+    const closeBtn = (label) => `<button class="icon-btn v12-x" title="${label}" aria-label="${label}" data-v12="update-dismiss">${ICONS.x}</button>`;
     let body = '';
     if (u.status === 'available') {
       body = `<b>Tally ${E(u.version)} is available</b><span>${u.portable ? 'Downloads the new Tally.exe next to the current one.' : 'Downloads the installer, checks it and installs it.'}</span>
-        <div class="v12-actions"><button class="btn primary" data-v12="update-install">${u.portable ? 'Download' : 'Update'} to ${E(u.version)}</button><button class="btn" data-v12="update-notes">What's new</button><button class="icon-btn" title="Later" data-v12="update-dismiss">✕</button></div>`;
+        <div class="v12-actions"><button class="btn primary" data-v12="update-install">${u.portable ? 'Download' : 'Update to'} ${E(u.version)}</button><button class="btn" data-v12="update-notes">What's new</button></div>${closeBtn('Later')}`;
     } else if (u.status === 'downloading') {
       const pct = u.size ? Math.min(100, (u.progress / u.size) * 100) : 0;
-      body = `<b>Downloading Tally ${E(u.version)}…</b><div class="bar"><span style="width:${pct}%;background:var(--accent)"></span></div><span>${(u.progress / 1048576).toFixed(0)} MB${u.size ? ' of ' + (u.size / 1048576).toFixed(0) + ' MB' : ''}</span>`;
+      body = `<b>Downloading Tally ${E(u.version)}…</b>${bar(pct, 'var(--accent)')}<span>${(u.progress / 1048576).toFixed(0)} MB${u.size ? ' of ' + (u.size / 1048576).toFixed(0) + ' MB' : ''}</span>`;
     } else if (u.status === 'installing') {
       body = '<b>Starting the installer…</b><span>Tally closes now and the installer opens.</span>';
     } else if (u.status === 'ready') {
-      body = `<b>Tally ${E(u.version)} is ready</b><span>Saved and verified as ${E(base(u.path || ''))}. Quit Tally and open the new file.</span><div class="v12-actions"><button class="icon-btn" title="Close" data-v12="update-dismiss">✕</button></div>`;
+      body = `<b>Tally ${E(u.version)} is ready</b><span>Saved and verified as ${E(base(u.path || ''))}. Quit Tally and open the new file.</span>${closeBtn('Close')}`;
     }
-    setHTML(banner, body);
+    setHTML(banner, `<tally-pet pose="peek" state="${u.status === 'downloading' ? 'pack' : u.status === 'ready' ? 'done' : 'wave'}"></tally-pet>${body}`);
   }
 
   // ---------- launch + session dialogs: pre-select the project's account / folder ----------
@@ -309,24 +317,27 @@
   // ---------- quick switch palette ----------
   function openQuick() {
     const m = document.getElementById('modal');
+    if (!m.hidden || document.querySelector('.ask-backdrop')) return; // the shortcut never takes the place of an open dialog
     const projects = (xs ? xs.projects : []).filter((p) => acc(p.accountId));
     m.innerHTML = `<div class="modal"><h2>Quick switch</h2><p>Open Claude Code with the account you choose.</p>
-      ${projects.length ? '<div class="side-label" style="padding:0 0 8px">Projects</div>' : ''}
-      <div class="folder-list">${projects.map((p) => {
+      ${projects.length ? '<div class="side-label">Projects</div>' : ''}
+      ${projects.length ? '<div class="folder-list">' : ''}${projects.map((p) => {
         const a = acc(p.accountId);
         return `<div class="v12-quick-row">${avatar(a, 28)}<span class="fm"><b>${E(base(p.path))}</b><span class="path">${E(p.path)} · ${E(a.label)}</span></span>
           <button class="btn" data-v12="quick-project" data-path="${E(p.path)}" data-mode="new">New</button><button class="btn" data-v12="quick-project" data-path="${E(p.path)}" data-mode="continue">Continue</button></div>`;
-      }).join('')}</div>
-      <div class="side-label" style="padding:14px 0 8px">Accounts</div>
+      }).join('')}${projects.length ? '</div>' : ''}
+      <div class="side-label">Accounts</div>
       <div class="folder-list">${state.accounts.map((a) => `<button class="folder-row" data-v12="quick-account" data-id="${a.id}">${avatar(a, 28)}<span class="fm"><b>${E(a.label)}</b><span>${E(a.profile && a.profile.plan ? a.profile.plan.name : '')}</span></span></button>`).join('')}</div>
       <div class="modal-actions"><button class="btn" data-v12="quick-close">Close</button></div></div>`;
     m.hidden = false;
+    m.onclick = (e) => { if (e.target === m) closeModal(); };
   }
 
   function closeModal() {
     const m = document.getElementById('modal');
     m.hidden = true;
     m.innerHTML = '';
+    m.onclick = null;
   }
 
   // ---------- events ----------
@@ -343,8 +354,8 @@
     const { v12: what, id, key, val, name } = el.dataset;
     const pathOf = el.dataset.path;
     switch (what) {
-      case 'setting-toggle': xs = await X.invoke('settings', { [key]: !xs.settings[key] }); el.classList.toggle('on', !!xs.settings[key]); break;
-      case 'shortcut': xs = await X.invoke('settings', { quickShortcut: val }); el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); refreshSettingsStatus(); break;
+      case 'setting-toggle': xs = await X.invoke('settings', { [key]: !xs.settings[key] }); flip(el, xs.settings[key]); break;
+      case 'shortcut': xs = await X.invoke('settings', { quickShortcut: val }); pick(el); refreshSettingsStatus(); break;
       case 'chat-save': xs = await X.invoke('settings', { telegramChatId: document.getElementById('v12TgChat').value }); toast('Chat id saved'); break;
       case 'secret-save': {
         const input = document.getElementById(el.dataset.input);
@@ -362,7 +373,7 @@
       case 'update-check': xs = await X.invoke('update-check'); refreshSettingsStatus(); drawBanner(); break;
       case 'update-install': await apply(await X.invoke('update-install')); break;
       case 'update-notes': X.invoke('update-notes'); break;
-      case 'update-dismiss': localStorage.setItem('tally.updateDismissed', xs.update.version); banner.hidden = true; break;
+      case 'update-dismiss': localStorage.setItem('tally.updateDismissed', noticeKey(xs.update)); banner.hidden = true; break;
       case 'switch-toggle': {
         const cur = xs.modelSwitch[id] || {};
         const r = await X.invoke('switch-config', { accountId: id, enabled: !cur.enabled, threshold: cur.threshold || 85 });

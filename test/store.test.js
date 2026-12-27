@@ -80,17 +80,18 @@ test('deleting the data file starts from zero', () => {
   assert.equal(new Store(ud).accounts.length, 0);
 });
 
-test('moves first-theme default colors to the onyx palette once, keeping custom ones', () => {
+test('moves the default colors of earlier themes to the current palette once, keeping custom ones', () => {
   const ud = tmpDir('theme');
   fs.writeFileSync(path.join(ud, 'tally.json'), JSON.stringify({
     accounts: [
       { id: 'a', configDir: 'x', label: 'A', color: '#FF8A5B' },
       { id: 'b', configDir: 'y', label: 'B', color: '#8b7cff' },
       { id: 'c', configDir: 'z', label: 'C', color: '#123456' },
+      { id: 'd', configDir: 'w', label: 'D', color: '#8A8A94' },
     ],
   }));
   const s = new Store(ud);
-  assert.deepEqual(s.accounts.map((a) => a.color), ['#F4F4F5', '#BDBDC4', '#123456']);
+  assert.deepEqual(s.accounts.map((a) => a.color), ['#2DA8DE', '#B29E00', '#123456', '#B75D8E']);
   s.accounts[0].color = '#FF8A5B'; // picked again after the migration
   s.flush();
   assert.equal(new Store(ud).accounts[0].color, '#FF8A5B', 'runs only once');

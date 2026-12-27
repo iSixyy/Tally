@@ -3,7 +3,7 @@
 // Savings panel of the Activity page: what re-reading would have cost without the prompt
 // cache, and what Tally's compaction and branches avoided. Used by app.js (renderActivity).
 const SavingsUI = (() => {
-  const COLORS = { tally: '#3DD6B5', cache: '#8A8A94' };
+  const COLORS = { tally: '#FFD95A', cache: '#8FA79C' };
 
   function money(n) {
     const v = Math.abs(n);
@@ -43,11 +43,11 @@ const SavingsUI = (() => {
     const cols = s.days.map((d, i) => {
       const today = i === s.days.length - 1;
       const total = Math.max(0, d.cache) + Math.max(0, d.tally);
-      const seg = (v, c) => (v > 0 && total ? `<span style="height:${(v / total) * 100}%;background:${c}"></span>` : '');
+      const seg = (v, c) => (v > 0 && total ? `<span style="flex:${v.toFixed(4)} 0 var(--px);background:${c}"></span>` : '');
       const title = new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) + (today ? ' · Today' : '');
       const tip = tipHtml(title, [[COLORS.cache, 'Prompt cache', money(d.cache)], [COLORS.tally, 'Compaction and branches (estimate)', money(d.tally)], ['', 'Not re-read', Fmt.tokens(d.tokens) + ' tokens']],
         `Used <b>${money(d.cost)}</b> instead of <b>${money(d.cost + d.cache + d.tally)}</b>`);
-      return `<div class="col ${today ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${total >= 0.005 ? money(total) : ''}</div><div class="stack" style="height:${Math.max(2, (total / max) * 100)}%">${seg(d.cache, COLORS.cache)}${seg(d.tally, COLORS.tally)}</div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
+      return `<div class="col ${today ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${total >= 0.005 ? money(total) : ''}</div><div class="stack" style="--v:${((total / max) * 100).toFixed(1)}%${total ? '' : ';background:var(--line)'}">${seg(d.cache, COLORS.cache)}${seg(d.tally, COLORS.tally)}</div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
     }).join('');
     const from = since ? new Date(since).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     return `${head}<div class="brain-tiles">
@@ -76,7 +76,7 @@ const SavingsUI = (() => {
       const status = m.tally
         ? `<em>In Tally: ${E(m.tally)}</em>`
         : `<em>${local ? 'On: Ollama writes them. If Ollama does not answer, Claude does and the chat says so.' : 'Off: Claude writes them with Haiku. Turn this on to use a model on this computer.'}</em>
-           <button class="btn" data-sv="local" style="margin-top:8px">${local ? 'Use Claude' : 'Use Ollama'}</button>`;
+           <button class="btn" data-sv="local" style="margin:8px 0 0 10px">${local ? 'Use Claude' : 'Use Ollama'}</button>`;
       return `<li><span class="sv-n">${i + 1}</span><div><b>${E(m.title)}</b><p>${E(m.text)}</p>${status}</div></li>`;
     }).join('');
     return `<h3 style="margin-top:20px">Ways to save tokens</h3>

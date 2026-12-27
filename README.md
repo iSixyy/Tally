@@ -13,7 +13,7 @@ A Windows desktop app for people who use Claude Code every day. It does two thin
 
 > **Unofficial.** Tally is a community project and is not affiliated with or endorsed by Anthropic. It shows the same usage data as `/usage` in Claude Code. It does not change, raise or get around any limit, and it never switches accounts on its own. Use it within [Anthropic's terms](https://www.anthropic.com/legal/consumer-terms).
 
-**Contents:** [Install](#install) · [Chat](#chat) · [Accounts and limits](#accounts-and-limits) · [Working with Claude Code](#working-with-claude-code) · [Token saving](#token-saving) · [AI Hub](#ai-hub) · [How accounts work](#how-accounts-work) · [Shared chat history](#shared-chat-history) · [Privacy](#privacy-and-tokens) · [Development](#development) · [What it cost to build](#how-much-did-it-cost-to-build-tally)
+**Contents:** [Install](#install) · [Chat](#chat) · [Accounts and limits](#accounts-and-limits) · [Working with Claude Code](#working-with-claude-code) · [Token saving](#token-saving) · [AI Hub](#ai-hub) · [Tally, the lemur](#tally-the-lemur) · [How accounts work](#how-accounts-work) · [Shared chat history](#shared-chat-history) · [Privacy](#privacy-and-tokens) · [Development](#development) · [What it cost to build](#how-much-did-it-cost-to-build-tally)
 
 ## Install
 
@@ -90,7 +90,7 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 - **Plan detection:** Pro, Max 5x, Max 20x, Team and Enterprise, read from the account profile.
 - **Live limits:** the 5-hour session, the weekly limit and any per-model weekly limits, with reset countdowns. They are checked at most every 5 minutes, because Anthropic refuses more frequent checks.
 - **Local activity:** token counts from each account's transcripts, updated within a second while you work.
-- **Tray icon and alerts:** the tray ring shows your highest usage. Notifications fire at your threshold, at 95% and at 100%, and can also go to a Telegram bot or a Discord webhook.
+- **Tray icon and alerts:** the tray icon is a tally of your highest usage, with a stroke for every 20%. Notifications fire at your threshold, at 95% and at 100%, and can also go to a Telegram bot or a Discord webhook.
 - **Pace forecast:** when a limit would reach your alert level at the current pace, with an optional warning before it happens.
 - **API-equivalent cost:** what the local tokens would cost on the Anthropic API. Subscriptions are not billed per token.
 - **Limits history:** 60 days of limit checks, charted on the account page.
@@ -124,6 +124,10 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 - **API spend:** today's and this month's cost with your own Anthropic, OpenAI or OpenRouter keys.
 - **Local models:** what Ollama has installed and loaded.
 - **Weekly summary:** what you worked on this week, written when you ask, by a local model or the Anthropic API.
+
+## Tally, the lemur
+
+The ring-tailed lemur in the app keeps count with its tail: each of the five dark rings lights up for every 20% of the limit it is watching. In a chat it also shows what Claude is doing, and raises a hand when Claude needs your permission. To hide it, turn off **Settings → Show Tally**.
 
 ## How accounts work
 
@@ -201,4 +205,4 @@ That is **740 model replies**, almost all on Claude Opus 5.5. On the Anthropic A
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The pixel fonts, Jersey 10 and Departure Mono, are under the SIL Open Font License; their texts are in `src/renderer/fonts/`.

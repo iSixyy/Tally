@@ -1,10 +1,11 @@
 'use strict';
 /* exported ImageViewer */
-// Full-size preview for the pictures and videos of a chat. The current one floats in a glass
-// frame over a soft backdrop made of its own colours; the ones before and after wait at the
-// sides as small cards. It grows out of the thumbnail that was clicked and goes back into it.
-// Only transform and opacity are animated. The backdrop is a tiny blurred copy, drawn once
-// for each item and stretched, so nothing is ever blurred while it moves.
+/* global Pixel */
+// Full-size preview for the pictures and videos of a chat. The current one hangs in a frame
+// over a mosaic made of its own colours; the ones before and after wait at the sides as small
+// cards. It grows out of the thumbnail that was clicked and goes back into it.
+// Only transform and opacity are animated. The mosaic is a tiny copy, drawn once for each
+// item and stretched without smoothing.
 const ImageViewer = (() => {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -24,8 +25,7 @@ const ImageViewer = (() => {
 
   let st = null;
   const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const icon = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
-  const PLAY = '<svg class="pic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8L18.4 12z"/></svg>';
+  const PLAY = `<span class="pic-play">${Pixel.icon('play')}</span>`;
   const isVideo = (it) => it.kind === 'video';
 
   function slide(it, i) {
@@ -34,7 +34,7 @@ const ImageViewer = (() => {
     const media = isVideo(it)
       ? `<video playsinline preload="metadata"></video>${PLAY}<div class="iv-seek" hidden><i></i><span></span></div><p class="iv-fail" hidden>This video cannot be played here. Open it from its folder.</p>`
       : `<img alt="${esc(it.name || '')}" draggable="false" decoding="async"/>`;
-    return `<div class="iv-slide" data-i="${i}" style="--ar:${(w / h).toFixed(4)};--nw:${w}px"><div class="iv-card"><div class="iv-media">${media}</div><span class="iv-go">${icon('<path d="M9 6l6 6-6 6"/>')}</span></div></div>`;
+    return `<div class="iv-slide" data-i="${i}" style="--ar:${(w / h).toFixed(4)};--nw:${w}px"><div class="iv-card"><div class="iv-media">${media}</div><span class="iv-go">${Pixel.icon('next')}</span></div></div>`;
   }
 
   // items: [{ src, kind, name, path, width, height, el, media }]; el is the thumbnail and
@@ -51,9 +51,9 @@ const ImageViewer = (() => {
     root.innerHTML = `<div class="iv-bg" data-iv="close"><canvas width="64" height="40"></canvas><canvas width="64" height="40"></canvas></div>
       <div class="iv-stage">${items.map(slide).join('')}</div>
       <div class="iv-bar"><span class="iv-name"></span><span class="iv-count"></span>
-        <button type="button" data-iv="copy" title="Copy picture (Ctrl+C)">${icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>')}</button>
-        <button type="button" data-iv="reveal" title="Show in folder">${icon('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')}</button>
-        <button type="button" data-iv="close" title="Close (Esc)">${icon('<path d="M7 7l10 10M17 7L7 17"/>')}</button></div>
+        <button type="button" data-iv="copy" title="Copy picture (Ctrl+C)">${Pixel.icon('copy')}</button>
+        <button type="button" data-iv="reveal" title="Show in folder">${Pixel.icon('folder')}</button>
+        <button type="button" data-iv="close" title="Close (Esc)">${Pixel.icon('x')}</button></div>
       ${items.length > 2 ? `<div class="iv-strip">${items.map((it, i) => `<button type="button" data-iv="go" data-i="${i}" title="${esc(it.name || '')}">${isVideo(it) ? PLAY : `<img src="${esc(it.src)}" alt="" decoding="async"/>`}</button>`).join('')}</div>` : ''}`;
     root.classList.toggle('has-strip', items.length > 2);
     document.body.appendChild(root);
@@ -86,7 +86,7 @@ const ImageViewer = (() => {
     if (calm() || !from || !from.width || !to.width || from.bottom < 0 || from.top > window.innerHeight) return;
     const small = { transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px, ${from.top + from.height / 2 - to.top - to.height / 2}px) scale(${Math.max(from.width / to.width, from.height / to.height)})`, opacity: out ? 0 : 0.3 };
     const full = { transform: 'none', opacity: 1 };
-    card.animate(out ? [full, small] : [small, full], { duration: out ? 210 : 340, easing: 'cubic-bezier(.2,.8,.2,1)', fill: out ? 'forwards' : 'none' });
+    card.animate(out ? [full, small] : [small, full], { duration: out ? 180 : 280, easing: `steps(${out ? 5 : 8})`, fill: out ? 'forwards' : 'none' });
   }
 
   // Paints the hidden backdrop layer with the current item and fades it in over the other.
@@ -95,8 +95,8 @@ const ImageViewer = (() => {
     const next = layers[1 - st.layer];
     const c = next.getContext('2d');
     c.clearRect(0, 0, 64, 40);
-    c.filter = 'blur(7px) saturate(1.5)';
-    try { c.drawImage(source, -10, -8, 84, 56); } catch { return; } // past the edges, so the blur has no dark border
+    c.imageSmoothingQuality = 'high';
+    try { c.drawImage(source, 0, 0, 64, 40); } catch { return; }
     layers[st.layer].classList.remove('is-on');
     next.classList.add('is-on');
     st.layer = 1 - st.layer;

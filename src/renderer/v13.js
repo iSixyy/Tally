@@ -125,7 +125,7 @@ async function fillSyncHistory() {
   let rows = [];
   try { rows = await V13.call('v13:sync:history'); } catch { /* none */ }
   const items = rows.flatMap((r) => r.backups.map((b) => ({ ...b, id: r.id, label: r.label })));
-  box.innerHTML = items.length ? `<div class="side-label" style="padding:10px 0 6px">Recent syncs</div>` + items.slice(0, 8).map((b) => `
+  box.innerHTML = items.length ? `<div class="side-label">Recent syncs</div>` + items.slice(0, 8).map((b) => `
     <div class="share-row"><span>${E(b.label)} <em class="hint" style="margin:0;font-style:normal">from ${E(b.from)} · ${b.count} change${b.count === 1 ? '' : 's'} · ${Fmt.ago(b.at)}</em></span>
       ${b.undone ? '<em class="int-chip">Undone</em>' : `<button class="btn" data-v13="sync-undo" data-id="${b.id}" data-stamp="${E(b.stamp)}">Undo</button>`}</div>`).join('') : '';
 }
@@ -267,7 +267,7 @@ function drawLibraryList() {
         ${i.kind === 'claudemd' ? `<button class="btn" data-v13="lib-apply" data-id="${i.id}">Apply to folder…</button>` : ''}
         <button class="btn" data-v13="lib-edit" data-id="${i.id}">Edit</button>
         <button class="btn danger" data-v13="lib-delete" data-id="${i.id}">Delete</button>
-      </div></div>`).join('') || `<div class="empty"><h2>${lib.items.length ? 'Nothing matches' : 'Your library is empty'}</h2><p>${lib.tab === 'prompt' ? 'Save prompts you use often to copy them in one click.' : 'Save CLAUDE.md templates and apply them to any project folder.'}</p></div>`;
+      </div></div>`).join('') || `<div class="empty"><tally-pet state="${lib.items.length ? 'look' : 'sleep'}"></tally-pet><h2>${lib.items.length ? 'Nothing matches' : 'Your library is empty'}</h2><p>${lib.tab === 'prompt' ? 'Save prompts you use often to copy them in one click.' : 'Save CLAUDE.md templates and apply them to any project folder.'}</p></div>`;
 }
 
 document.addEventListener('click', (e) => {
@@ -308,8 +308,8 @@ async function applyTemplateFlow(item) {
   if (!p.ok) { toast(p.error, 5000); return; }
   const m = $('#modal');
   const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
-  m.innerHTML = `<div class="modal lib-apply"><h2>Apply “${E(item.title)}”</h2>
-    <p>${p.exists ? 'This folder already has a CLAUDE.md. It will be backed up before it changes.' : 'This folder has no CLAUDE.md yet. One will be created.'}<br/><span class="path">${E(p.file)}</span></p>
+  m.innerHTML = `<div class="modal lib-apply"><h2>Apply template</h2>
+    <p><b>${E(item.title)}</b><br/>${p.exists ? 'This folder already has a CLAUDE.md. It will be backed up before it changes.' : 'This folder has no CLAUDE.md yet. One will be created.'}<br/><span class="path">${E(p.file)}</span></p>
     <div class="lib-compare">
       ${p.exists ? `<div><div class="side-label">Current</div><pre class="lib-body">${E(p.current.slice(0, 3000))}</pre></div>` : ''}
       <div><div class="side-label">Template</div><pre class="lib-body">${E(item.body.slice(0, 3000))}</pre></div>
@@ -338,19 +338,19 @@ V13.handlers['lib-copy'] = async (btn) => {
 V13.handlers['lib-apply'] = (btn) => applyTemplateFlow(libItem(btn.dataset.id));
 V13.handlers['lib-delete'] = async (btn) => {
   const it = libItem(btn.dataset.id);
-  if (!it || !confirm(`Delete “${it.title}”?`)) return;
+  if (!it || !await askUser({ title: it.kind === 'claudemd' ? 'Delete template?' : 'Delete prompt?', text: `“${it.title}” is removed from your library.`, ok: 'Delete', danger: true })) return;
   await V13.call('v13:library:remove', it.id);
   loadLibrary();
 };
 
 // ---------- Sessions: hand off a chat to another AI ----------
-const HANDOFF_ICON = '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
-TallyExt.sessionActions.push((s) => `<button class="icon-btn sess-handoff" title="Hand off to another AI (Markdown)" data-v13="handoff" data-id="${s.id}">${HANDOFF_ICON}</button>`);
+
+TallyExt.sessionActions.push((s) => `<button class="icon-btn sess-handoff" title="Hand off to another AI (Markdown)" aria-label="Hand off to another AI" data-v13="handoff" data-id="${s.id}">${ICONS.external}</button>`);
 
 async function openHandoff(id) {
   const m = $('#modal');
   const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; };
-  m.innerHTML = '<div class="modal lib-apply"><h2>Hand off to another AI</h2><p>Preparing a summary of this chat…</p></div>';
+  m.innerHTML = `<div class="modal lib-apply"><h2>Hand off to another AI</h2><div class="loading">${Pixel.counting()}Preparing a summary of this chat…</div></div>`;
   m.hidden = false;
   const r = await V13.call('v13:handoff', { id, action: 'preview' });
   if (m.hidden) return;

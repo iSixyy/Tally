@@ -3,8 +3,8 @@ const js = require('@eslint/js');
 const globals = require('globals');
 
 // Page-global helpers from app.js that feature scripts loaded after it may use.
-const APP_GLOBALS = ['Fmt', 'tally', 'TallyExt', 'ANIM', 'state', 'main', '$', 'E', 'acc', 'avatar', 'toast', 'ICONS',
-  'go', 'render', 'setHTML', 'tipHtml', 'tipAttr', 'sessionTitle', 'folderName'];
+const APP_GLOBALS = ['Fmt', 'tally', 'TallyExt', 'ANIM', 'state', 'main', '$', 'E', 'acc', 'avatar', 'toast', 'ICONS', 'Pixel',
+  'go', 'render', 'setHTML', 'tipHtml', 'tipAttr', 'sessionTitle', 'folderName', 'askUser', 'switchHtml', 'nameSwitches'];
 
 module.exports = [
   { ignores: ['node_modules/**', 'dist/**'] },
@@ -23,7 +23,7 @@ module.exports = [
   },
   {
     files: ['src/renderer/app.js'],
-    languageOptions: { globals: { Fmt: 'readonly', tally: 'readonly', Hub: 'readonly', SavingsUI: 'readonly' } },
+    languageOptions: { globals: { Pixel: 'readonly', Fmt: 'readonly', tally: 'readonly', Hub: 'readonly', SavingsUI: 'readonly' } },
   },
   {
     // hub.js runs after app.js in the same page and uses its helpers.
@@ -31,7 +31,7 @@ module.exports = [
     languageOptions: {
       globals: {
         Fmt: 'readonly', tally: 'readonly', state: 'readonly', main: 'readonly', E: 'readonly', ICONS: 'readonly',
-        ANIM: 'readonly', setHTML: 'readonly', toast: 'readonly', tipHtml: 'readonly', tipAttr: 'readonly', bar: 'readonly',
+        Pixel: 'readonly', ANIM: 'readonly', setHTML: 'readonly', toast: 'readonly', askUser: 'readonly', tipHtml: 'readonly', tipAttr: 'readonly', bar: 'readonly',
         fillTimes: 'readonly', $: 'readonly', go: 'readonly', sess: 'readonly', renderSessionList: 'readonly',
       },
     },

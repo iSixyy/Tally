@@ -1,0 +1,97 @@
+/* =====================================================================
+   Pixel kit: what the pages are built with. Tokens come from styles.css.
+   =====================================================================
+
+   .pi              An icon from Pixel.icon(). Sized by its own grid; never stretched.
+   .tm              A tally meter from Pixel.tally(). Colour: --c. Size: --u (one art pixel).
+   .tc              Pixel.counting(): five strokes that count themselves, "working".
+   <tally-pet>      A mascot (mascot.js). Attributes: state, pose, level, zoom, who.
+   <tally-scene>    The savannah behind the greeting (scene.js).
+
+   .px-surface      Main section container (the whole Chat page).
+   .px-panel        Secondary container inside a surface (its sidebar).
+   .px-card         Card or row that can be picked (account, model).
+   .px-chip         Small control: model, effort, mode, filters.
+   .px-btn          Button; add --primary (chalk), --ghost (flat until hover) or --danger.
+   .px-input        Inputs, textareas and boxes that hold one.
+   .px-menu         Floating menu.
+   .px-divider      Dotted separator.
+   .px-scroll       Scroll area that keeps the wheel to itself.
+   .is-active       Selected, for cards, chips and buttons.
+   .is-disabled     Disabled look (also applies to [disabled]).
+
+   Rules: no blur, no gradients that blend, no shadows with a radius. Motion is steps() on
+   transform, translate, clip-path or opacity, and it stops with html.px-hidden (pixel.js sets
+   it while the window is hidden) and with prefers-reduced-motion.
+   ===================================================================== */
+
+/* ---------------- drawings ---------------- */
+.pi, .tm, .tc { display: block; flex-shrink: 0; width: calc(var(--u, var(--px)) * var(--w)); height: calc(var(--u, var(--px)) * var(--h)); shape-rendering: crispEdges; }
+.pi { fill: currentColor; }
+.tm-off { fill: color-mix(in oklab, var(--c, var(--line-2)) 36%, var(--well)); }
+.tm-on { fill: var(--c, var(--chalk)); }
+.tm-gap { fill: var(--well); }
+.tc { fill: var(--accent); }
+.tc path { animation: count 1.5s steps(1) infinite; animation-delay: calc(var(--i) * 0.2s); }
+@keyframes count { 0% { opacity: 1; } 80%, 100% { opacity: 0.12; } }
+
+tally-pet { display: inline-block; vertical-align: bottom; width: calc(var(--px) * var(--w, 46)); height: calc(var(--px) * var(--h, 36)); }
+tally-pet canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+tally-scene { display: block; overflow: hidden; }
+tally-scene canvas { display: block; image-rendering: pixelated; }
+html.no-pets tally-pet, html.no-pets .pet-btn { display: none; }
+html.px-hidden *, html.px-hidden *::before, html.px-hidden *::after { animation-play-state: paused !important; }
+
+/* ---------------- containers ---------------- */
+.px-surface { background: var(--panel); border: var(--px) solid var(--line-2); border-radius: var(--n2); }
+.px-panel { background: var(--well); }
+.px-menu {
+  padding: 4px; border-radius: var(--n2); background: var(--ink); border: var(--px) solid var(--chalk-2); box-shadow: 0 0 0 var(--px) var(--ink);
+  animation: menu 0.12s steps(3);
+}
+@keyframes menu { from { clip-path: inset(0 0 70% 0); } to { clip-path: inset(-4px); } }
+
+/* ---------------- controls ---------------- */
+.px-card { position: relative; background: var(--well); border: var(--px) solid var(--line); border-radius: var(--n1); }
+button.px-card { cursor: pointer; text-align: left; }
+button.px-card:hover:not(:disabled) { border-color: var(--line-2); background: var(--raise); }
+.px-card.is-active { border-color: var(--accent); background: var(--accent-soft); }
+
+.px-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 10px 4px; border-radius: var(--n1); font: var(--t-s); color: var(--text-2); white-space: nowrap;
+  background: var(--raise);
+}
+button.px-chip { cursor: pointer; }
+button.px-chip:hover:not(:disabled) { color: var(--text); background: var(--raise-2); }
+button.px-chip:active:not(:disabled) { translate: 0 var(--px); }
+.px-chip.is-active { color: var(--accent); background: var(--accent-soft); }
+
+.px-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 32px; padding: 4px 13px 6px; border-radius: var(--n1); font: var(--t-s); color: var(--text); white-space: nowrap; cursor: pointer;
+  background: var(--raise); border: var(--px) solid var(--line-2); box-shadow: inset 0 calc(var(--px) * -1) 0 var(--panel);
+}
+.px-btn:hover:not(:disabled) { background: var(--raise-2); border-color: var(--text-3); }
+.px-btn:active:not(:disabled) { translate: 0 var(--px); box-shadow: inset 0 var(--px) 0 var(--panel); }
+.px-btn--primary { background: var(--chalk); color: var(--ink); border-color: var(--chalk); box-shadow: inset 0 calc(var(--px) * -1) 0 var(--chalk-2); }
+.px-btn--primary:hover:not(:disabled) { background: #fff; border-color: #fff; }
+.px-btn--primary:active:not(:disabled) { box-shadow: inset 0 var(--px) 0 var(--chalk-2); }
+.px-btn--ghost { background: none; border-color: transparent; box-shadow: none; color: var(--text-2); }
+.px-btn--ghost:hover:not(:disabled) { color: var(--text); background: var(--raise); border-color: transparent; }
+.px-btn--ghost:active:not(:disabled) { box-shadow: none; }
+.px-btn--danger { color: var(--crit-text); }
+.px-btn--danger:hover:not(:disabled) { background: var(--crit-soft); border-color: var(--crit); }
+.px-btn.is-active { color: var(--accent); background: var(--accent-soft); }
+
+.px-input { color: var(--text); background: var(--well); border: var(--px) solid var(--line); border-radius: var(--n1); outline: none; user-select: text; }
+.px-input:hover { border-color: var(--line-2); }
+.px-input:focus, .px-input:focus-within { border-color: var(--accent); }
+.px-input ::placeholder, .px-input::placeholder { color: var(--text-3); }
+
+.px-divider { height: var(--px); border: 0; margin: 6px 4px; background: var(--dots); }
+.px-scroll { overflow-y: auto; overscroll-behavior: contain; }
+
+.is-disabled, .px-btn[disabled], .px-card[disabled], .px-chip[disabled], .px-input[disabled] { opacity: 0.45; cursor: not-allowed; }
+
+@media (prefers-reduced-motion: reduce) {
+  .px-menu, .tc path { animation: none; }
+}

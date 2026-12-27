@@ -1,4 +1,5 @@
 'use strict';
+/* global Pixel */
 // Chat message renderer: safe Markdown, highlighted code blocks, tool and permission cards.
 // Every function returns an HTML string built from ESCAPED text: nothing the model or a tool
 // writes can become markup, a link that navigates, an image or a script.
@@ -11,24 +12,11 @@ const ChatRender = (() => {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MAX_INPUT = 400000; // characters rendered as Markdown; the rest is shown as plain text
 
-  const ICON = {
-    copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
-    branch: '<svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11 7"/></svg>',
-    retry: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>',
-    chevron: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
-    read: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
-    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
-    bash: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>',
-    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
-    web: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
-    mcp: '<svg viewBox="0 0 24 24"><path d="M8 4v6M16 4v6M6 10h12v3a6 6 0 0 1-12 0zM12 19v2"/></svg>',
-    tool: '<svg viewBox="0 0 24 24"><path d="M14 6a4 4 0 0 0 5 5l-9 9a2 2 0 0 1-3-3l9-9a4 4 0 0 0-2-2z"/></svg>',
-    shield: '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
-    alert: '<svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
-    compact: '<svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>',
-    file: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
-    mark: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>',
-  };
+  // Our own drawings (pixel.js), never anything from the text.
+  const ICON = Object.fromEntries(Object.entries({
+    copy: 'copy', branch: 'branch', retry: 'refresh', chevron: 'next', shield: 'shield', alert: 'alert', compact: 'compact', file: 'file', mark: 'prompt',
+    read: 'file', edit: 'edit', bash: 'terminal', search: 'search', web: 'globe', mcp: 'plug', tool: 'hammer',
+  }).map(([name, drawing]) => [name, Pixel.icon(drawing)]));
 
   const tokens = (n) => {
     n = Number(n) || 0;
@@ -383,7 +371,9 @@ ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" da
       return `<div class="cr-msg cr-msg--user" data-id="${id}"><div class="cr-main">${gallery(m.images)}${attachments(m.attachments)}${m.text || !((m.images || []).length + (m.attachments || []).length) ? `<div class="cr-bubble"><div class="cr-body">${markdown(m.text) || '&nbsp;'}</div></div>` : ''}
 <div class="cr-foot">${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
     }
-    return `<div class="cr-msg cr-msg--assistant" data-id="${id}"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>
+    // Steps without a word of their own: the page shows them together, as one list (chatRender.css).
+    const steps = tools && !String(m.text || '').trim() ? ' cr-msg--steps' : '';
+    return `<div class="cr-msg cr-msg--assistant${steps}" data-id="${id}"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>
 <div class="cr-main"><div class="cr-body">${markdown(m.text)}</div>${tools}
 <div class="cr-foot">${m.model ? `<span class="cr-model" title="${esc(m.model)}">${esc(modelName(m.model))}</span>` : ''}${usageLine(m.usage)}${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
   }
@@ -448,7 +438,7 @@ ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" da
     return `<div class="cr-tool cr-tool--${kind} cr-tool--${status}${open}">
 <button type="button" class="cr-tool-head" data-cr="toggle"${body ? '' : ' disabled'}><span class="cr-tool-icon">${ICON[kind]}</span>
 <span class="cr-tool-name">${esc(prettyName(t.name))}</span>${arg ? `<span class="cr-tool-arg">${esc(arg)}</span>` : '<span class="cr-tool-arg"></span>'}
-${t.truncated ? '<span class="cr-badge">trimmed</span>' : ''}<span class="cr-status cr-status--${status}">${status === 'running' ? '<i class="cr-spin"></i>Running' : status === 'error' ? 'Failed' : 'Done'}</span>
+${t.truncated ? '<span class="cr-badge">trimmed</span>' : ''}<span class="cr-status cr-status--${status}">${status === 'running' ? `${Pixel.counting()}Running` : status === 'error' ? 'Failed' : 'Done'}</span>
 ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</div>${gallery(t.images)}${made ? `<div class="cr-gallery">${thumb({ path: made })}</div>` : ''}`;
   }
 
@@ -470,7 +460,7 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
 <div><b>Claude wants to ${verb}</b><span class="cr-perm-tool">${esc(prettyName(p.tool))}</span></div></div>${preview}
 <div class="cr-perm-actions">${decided
     ? `<span class="cr-badge cr-badge--${p.decision}">${p.always ? 'Allowed for this chat' : { allow: 'Allowed', deny: 'Denied', cancelled: 'Not answered' }[p.decision]}</span>`
-    : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Allow</button>${canAlways ? `<button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="allowchat" data-req="${req}" title="Runs ${esc(prettyName(p.tool))} without asking for the rest of this chat only. Take it back from the mode menu.">Allow in this chat</button>` : ''}<button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
+    : `<button type="button" class="px-btn px-btn--primary" data-cr="allow" data-req="${req}">Allow</button>${canAlways ? `<button type="button" class="px-btn px-btn--ghost" data-cr="allowchat" data-req="${req}" title="Runs ${esc(prettyName(p.tool))} without asking for the rest of this chat only. Take it back from the mode menu.">Allow in this chat</button>` : ''}<button type="button" class="px-btn px-btn--ghost" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
   }
 
   // The plan Claude wrote in plan mode, waiting for a yes.
@@ -479,7 +469,7 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
 <div><b>Claude's plan</b><span class="cr-perm-tool">Nothing changes until you approve it</span></div></div><div class="cr-plan-body">${markdown(text)}</div>
 <div class="cr-perm-actions">${decided
     ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: 'Approved', deny: 'Keep planning', cancelled: 'Not answered' }[p.decision]}</span>`
-    : `<button type="button" class="lg-btn cr-btn cr-btn--primary" data-cr="allow" data-req="${req}">Approve and start</button><button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="deny" data-req="${req}">Keep planning</button>`}</div></div>`;
+    : `<button type="button" class="px-btn px-btn--primary" data-cr="allow" data-req="${req}">Approve and start</button><button type="button" class="px-btn px-btn--ghost" data-cr="deny" data-req="${req}">Keep planning</button>`}</div></div>`;
   }
 
   // ---------------------------------------------------------------- summary & error
@@ -490,7 +480,7 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
     const label = from && to ? `Context compacted · ${from} → ${to}` : text.replace(/:\s*/, ' · ');
     const kept = m.summary ? `<div class="cr-summary-body">${markdown(m.summary)}</div>` : '';
     // A summary the next message has not used yet: the user can check it and correct it.
-    const review = m.editable ? `<div class="cr-summary-review"><span>Claude continues from this summary. Check it, and fix anything it got wrong before you send the next message.</span><button type="button" class="lg-btn cr-btn" data-cr="editsummary" data-id="${esc(m.id || '')}">Review summary</button></div>` : '';
+    const review = m.editable ? `<div class="cr-summary-review"><span>Claude continues from this summary. Check it, and fix anything it got wrong before you send the next message.</span><button type="button" class="px-btn" data-cr="editsummary" data-id="${esc(m.id || '')}">Review summary</button></div>` : '';
     return `<div class="cr-summary"><div class="cr-summary-line"><span class="cr-rule"></span>
 <button type="button" class="cr-summary-pill" data-cr="toggle"${kept ? '' : ' disabled'}>${ICON.compact}<span>${esc(label)}</span>${kept ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>
 <span class="cr-rule"></span></div>${kept}${review}</div>`;
@@ -499,7 +489,7 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
   function error(m) {
     return `<div class="cr-error" data-id="${esc(m.id || '')}"><span class="cr-error-icon">${ICON.alert}</span>
 <div class="cr-error-text">${esc(m.text || 'Something went wrong.')}</div>
-<button type="button" class="lg-btn lg-btn--ghost cr-btn" data-cr="retry"${m.id ? ` data-id="${esc(m.id)}"` : ''}>${ICON.retry}Retry</button></div>`;
+<button type="button" class="px-btn px-btn--ghost" data-cr="retry"${m.id ? ` data-id="${esc(m.id)}"` : ''}>${ICON.retry}Retry</button></div>`;
   }
 
   // ---------------------------------------------------------------- copy + toggle (delegated)

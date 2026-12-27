@@ -34,6 +34,7 @@ app.setAppUserModelId('local.tally.monitor');
 if (process.env.TALLY_USER_DATA) app.setPath('userData', process.env.TALLY_USER_DATA);
 const motion = motionSwitch(app.getPath('userData'));
 if (motion) app.commandLine.appendSwitch(motion);
+app.commandLine.appendSwitch('disable-lcd-text'); // ClearType leaves coloured edges on the pixel fonts
 
 // Lets the chat page play video files (served in chat-main.js).
 protocol.registerSchemesAsPrivileged([{ scheme: 'tally-media', privileges: { standard: true, secure: true, stream: true } }]);
@@ -50,61 +51,20 @@ const monitors = new Map();
 const notified = new Map(); // limitKey -> highest level notified
 
 // ---------- icons (drawn procedurally so the app ships without binary assets) ----------
-function logoIcon(size) {
-  const px = logo.render(size);
-  // Electron takes premultiplied BGRA
-  for (let i = 0; i < px.length; i += 4) {
-    const a = px[i + 3] / 255, r = px[i];
-    px[i] = Math.round(px[i + 2] * a); px[i + 1] = Math.round(px[i + 1] * a); px[i + 2] = Math.round(r * a);
-  }
+function logoIcon(size, meter) {
+  const px = logo.render(size, meter);
+  // Electron takes BGRA; every pixel of the logo is either solid or empty
+  for (let i = 0; i < px.length; i += 4) [px[i], px[i + 2]] = [px[i + 2], px[i]];
   return nativeImage.createFromBitmap(px, { width: size, height: size });
 }
 
-// The usage ring of the tray and of limit alerts.
-function hexToRgb(hex) {
-  const n = parseInt(hex.replace('#', ''), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function drawIcon(size, pct, colorHex) {
-  const buf = Buffer.alloc(size * size * 4);
-  const c = size / 2;
-  const rOuter = size * 0.47;
-  const rInner = size * 0.30;
-  const [r, g, b] = hexToRgb(colorHex);
-  const frac = pct == null ? 1 : Math.min(1, Math.max(0, pct / 100));
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = x + 0.5 - c;
-      const dy = y + 0.5 - c;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      const i = (y * size + x) * 4;
-      let a = 0, R = 0, G = 0, B = 0;
-      if (d <= rOuter + 0.5) {
-        const edge = Math.min(1, rOuter + 0.5 - d);
-        if (d >= rInner) {
-          let ang = Math.atan2(dx, -dy) / (2 * Math.PI);
-          if (ang < 0) ang += 1;
-          const on = ang <= frac;
-          [R, G, B] = on ? [r, g, b] : [62, 62, 68];
-          a = 255 * edge;
-        } else {
-          [R, G, B] = [14, 14, 16];
-          a = 255 * edge;
-          if (d <= size * 0.11) [R, G, B] = [r, g, b];
-        }
-      }
-      buf[i] = B; buf[i + 1] = G; buf[i + 2] = R; buf[i + 3] = Math.round(a);
-    }
-  }
-  return nativeImage.createFromBitmap(buf, { width: size, height: size });
-}
+// The tray and the limit alerts use the logo as a meter: one stroke for every 20%.
+const meterIcon = (size, pct) => logoIcon(size, pct == null ? null : { pct, color: levelColor(pct) });
 
 function levelColor(pct) {
-  if (pct == null) return '#E4E4E7';
-  if (pct >= 90) return '#FF5D6C';
-  if (pct >= 75) return '#FFB84D';
-  return '#3DD6B5';
+  if (pct >= 90) return '#F2605A';
+  if (pct >= 75) return '#F59A3D';
+  return '#7FD18B';
 }
 
 // ---------- window ----------
@@ -117,7 +77,7 @@ function createWindow() {
     minHeight: 600,
     frame: false,
     show: false,
-    backgroundColor: '#0A0A0B',
+    backgroundColor: '#0E1614',
     title: 'Tally',
     icon: logoIcon(256),
     alwaysOnTop: !!s.alwaysOnTop,
@@ -231,14 +191,13 @@ function updateTray(accounts) {
   }
   const tip = lines.join('\n').slice(0, 127);
   if (tip !== trayState.tip) { trayState.tip = tip; tray.setToolTip(tip); }
-  const icon = max + '|' + levelColor(max);
-  if (icon !== trayState.icon) { trayState.icon = icon; tray.setImage(drawIcon(32, max, levelColor(max))); }
+  if (max !== trayState.icon) { trayState.icon = max; tray.setImage(meterIcon(32, max)); }
   if (v12 && v12.trayKey() !== trayState.menu) { trayState.menu = v12.trayKey(); tray.setContextMenu(buildTrayMenu()); }
 }
 const trayState = { tip: '', icon: '', menu: '' }; // only touch the shell when the tray really changes
 
 function createTray() {
-  tray = new Tray(drawIcon(32, null, '#E4E4E7'));
+  tray = new Tray(meterIcon(32, null));
   tray.setToolTip('Tally');
   tray.on('click', () => (win.isVisible() && win.isFocused() ? win.hide() : showWindow()));
   tray.setContextMenu(buildTrayMenu());
@@ -262,7 +221,7 @@ function notifyLimit(acc, l, level) {
   const body = level >= 100
     ? `Limit reached. Resets ${formatReset(l.resetsAt)}.`
     : `${Math.round(l.percent)}% used. Resets ${formatReset(l.resetsAt)}.`;
-  const n = new Notification({ title, body, icon: drawIcon(64, l.percent, levelColor(l.percent)) });
+  const n = new Notification({ title, body, icon: meterIcon(64, l.percent) });
   n.on('click', showWindow);
   n.show();
 }
@@ -388,7 +347,7 @@ function registerIpc() {
   ipcMain.handle('state:get', () => fullState());
 
   ipcMain.handle('settings:update', (_e, patch) => {
-    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'discordPresence'];
+    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'mascot', 'discordPresence'];
     const clean = {};
     for (const k of allowed) if (k in patch) clean[k] = patch[k];
     if ('interval' in clean) clean.interval = clampInterval(clean.interval);
