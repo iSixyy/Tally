@@ -1,9 +1,10 @@
 'use strict';
 
-// Onyx theme: shaded whites first, then muted tones that still tell accounts apart.
-const PALETTE = ['#F4F4F5', '#BDBDC4', '#8A8A94', '#D8CBB5', '#A9B9CB', '#BBADC9', '#A3C2B5', '#C9ADAD'];
-const MODEL_COLORS = { Opus: '#F4F4F5', Sonnet: '#B4B4BB', Haiku: '#7C7C85', Fable: '#D8CBB5', Other: '#4A4A52' };
-const SHADES = { output: '#FAFAFA', input: '#B4B4BB', cacheWrite: '#7C7C85', cacheRead: '#3A3A41' };
+// Eight account colours that stay apart, also for colour-blind people, in this order (new
+// accounts take them in turn, see core/store.js). Warnings have their own: Fmt.level.
+const PALETTE = ['#2DA8DE', '#B29E00', '#B75D8E', '#6E7E01', '#6378D6', '#BA6924', '#B682E2', '#1A9485'];
+const SHADES = { output: '#EEF2E6', input: '#A9BAB0', cacheWrite: '#6F877D', cacheRead: '#3F574F' };
+const CHALK = '#EEF2E6'; // chat history that belongs to several accounts, so to none of their colours
 
 const state = { accounts: [], settings: {}, view: 'overview', detailId: null };
 // Extension points for feature scripts loaded after this one (see v13.js): extra pages,
@@ -14,27 +15,23 @@ let ANIM = 'fade-in'; // entrance animation only on full renders
 const $ = (sel, root = document) => root.querySelector(sel);
 const main = $('#main');
 const E = Fmt.esc;
+const ICONS = Object.fromEntries(Object.keys(Pixel.GRIDS).map((name) => [name, Pixel.icon(name)]));
 
-// Bars, rings and chart columns move from their old value to the new one instead of jumping,
-// and grow from zero the first time they are drawn. Only transform and opacity move, so the
-// page is not laid out or painted again on every frame.
+// Meters are counted, not poured: what is new since the last drawing appears in steps, and
+// everything does the first time. A value that goes down just changes.
 const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const METERS = '.bar > span, .mini-bars span, .ring .val, .chart .stack';
-function meterValue(n) { // 0 to 1
-  if (n.classList.contains('val')) return 1 - n.getAttribute('stroke-dashoffset') / n.getAttribute('stroke-dasharray');
-  return parseFloat(n.classList.contains('stack') ? n.style.height : n.style.width) / 100 || 0;
-}
-function glideMeters(el, before) {
+const METERS = '.bar > span, .mini-bars span, .tm-on, .chart .stack, .spark i';
+const meterValue = (n) => (parseFloat((n.ownerSVGElement || n).style.getPropertyValue('--v')) || 0) / 100;
+function countMeters(el, before) {
   const now = el.querySelectorAll(METERS);
   if (before && before.length !== now.length) return;
   now.forEach((n, i) => {
     const to = meterValue(n);
     const from = before ? before[i] : 0;
-    if (to < 0.005 || Math.abs(to - from) < 0.001) return;
-    const start = n.classList.contains('val') ? { transform: `rotate(${(from - to) * 360}deg)` }
-      : { transform: n.classList.contains('stack') ? `scaleY(${from / to})` : `scaleX(${from / to})` };
-    if (!before) start.opacity = 0;
-    n.animate([start, {}], { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    if (to < 0.005 || to - from < 0.001) return;
+    const missing = Math.round((1 - from / to) * 100);
+    const start = n.matches('.stack, .spark i') ? `inset(${missing}% 0 0 0)` : `inset(0 ${missing}% 0 0)`;
+    n.animate([{ clipPath: start }, { clipPath: 'inset(0)' }], { duration: 420, easing: `steps(${Math.max(3, Math.round((to - from) * 20))})` });
   });
 }
 
@@ -45,30 +42,9 @@ function setHTML(el, html) {
   const before = animate && el._html != null ? [...el.querySelectorAll(METERS)].map(meterValue) : null;
   el._html = html;
   el.innerHTML = html;
-  if (animate) glideMeters(el, before);
+  if (animate) countMeters(el, before);
   return true;
 }
-
-const ICONS = {
-  terminal: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>',
-  refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>',
-  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
-  key: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg>',
-  alert: '<svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
-  back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
-  user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
-  bolt: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
-  gauge: '<svg viewBox="0 0 24 24"><path d="M12 14l4-4M3.3 17a9 9 0 1 1 17.4 0"/></svg>',
-  cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
-  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
-  import: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
-  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4"/></svg>',
-  clear: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>',
-  copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1"/></svg>',
-  export: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
-  chat: '<svg viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>',
-  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
-};
 
 // ---------- helpers ----------
 function acc(id) { return state.accounts.find((a) => a.id === id); }
@@ -78,20 +54,19 @@ function emailButton(a) {
   return `<button class="email-toggle" data-email="${a.id}" title="${shown ? 'Hide email' : 'Show email'}" aria-pressed="${shown}">${E(privateText(a, a.profile.email))}</button>`;
 }
 function colorFor(a, p, meter) { return Fmt.level(p, meter) || a.color; }
+const inRange = (p) => (p == null ? 0 : Math.min(100, Math.max(0, p)));
 
-function ring(p, color, size = 74, stroke = 7) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const v = p == null ? 0 : Math.min(100, Math.max(0, p));
-  return `<div class="ring"><svg viewBox="0 0 ${size} ${size}">
-    <circle class="track" cx="${size / 2}" cy="${size / 2}" r="${r}"/>
-    <circle class="val" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${color}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v / 100)}"/>
-  </svg><div class="pct num"><span>${p == null ? '–' : Fmt.pct(p)}<small>${p == null ? '' : '%'}</small></span></div></div>`;
+// A percentage as a number. Past the critical level it also gets a sign, not only a colour.
+function percent(p, meter) {
+  const critical = p != null && p >= ((meter && meter.critical) || 90);
+  return `<span class="pct num">${critical ? ICONS.alert : ''}${p == null ? '–' : Fmt.pct(p)}<small>${p == null ? '' : '%'}</small></span>`;
 }
+const strokes = (name, p) => Pixel.tally(p, { label: E(`${name}: ${p == null ? 'no data yet' : Fmt.pct(p) + '% used'}`) });
 
+// What is above zero always shows at least one block.
 function bar(p, color, tip) {
-  const v = p == null ? 0 : Math.min(100, Math.max(0, p));
-  return `<div class="bar" ${tip ? `data-tip="${E(tip)}"` : ''}><span style="width:${v}%;background:${color}"></span></div>`;
+  const v = inRange(p);
+  return `<div class="bar" style="--c:${color}" ${tip ? `data-tip="${E(tip)}"` : ''}><span style="--v:${v}%${v ? ';--least:calc(var(--px) * 2)' : ''}"></span></div>`;
 }
 
 // ---------- tooltips ----------
@@ -112,7 +87,7 @@ function hourStarts(n) {
   return Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 3600000);
 }
 
-function breakdownRows(d, color) {
+function breakdownRows(d) {
   return [
     [SHADES.output, 'Output', Fmt.tokens(d.output)],
     [SHADES.input, 'Input', Fmt.tokens(d.input)],
@@ -124,25 +99,17 @@ function breakdownRows(d, color) {
 function limitTip(name, l, color, localTokens) {
   if (!l) return tipHtml(E(name), [], 'No data yet');
   const p = Math.min(100, l.percent);
-  const rows = [[color, 'Used', Fmt.pct(p) + '%'], ['#3a3a48', 'Remaining', Fmt.pct(Math.max(0, 100 - p)) + '%']];
+  const rows = [[color, 'Used', Fmt.pct(p) + '%'], ['#35504A', 'Remaining', Fmt.pct(Math.max(0, 100 - p)) + '%']];
   if (localTokens != null) rows.push(['', 'Tokens in window (this PC)', Fmt.tokens(localTokens)]);
   const foot = l.resetsAt ? `Resets ${E(Fmt.resetDay(l.resetsAt))} · in <span data-reset="${E(l.resetsAt)}"></span>` : '';
   return tipHtml(E(name), rows, foot);
 }
 
+// Tokens per hour, one small column each.
 function sparkline(values, color) {
-  const w = 200, h = 30, n = values.length;
   const max = Math.max(1, ...values);
-  const pts = values.map((v, i) => [((i + 0.5) / n) * w, h - 3 - (v / max) * (h - 8)]);
-  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-  const id = 'g' + color.replace('#', '');
-  const starts = hourStarts(n);
-  const hits = values.map((v, i) => `<div ${tipAttr(tipHtml(`${hourLabel(starts[i])} – ${hourLabel(starts[i] + 3600000)}`, [[color, 'Tokens', Fmt.tokens(v)]], i === n - 1 ? 'Current hour' : ''))} style="--y:${(pts[i][1] / h) * 100}%"><i></i></div>`).join('');
-  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-    <path d="${line} L${pts[n - 1][0]} ${h} L${pts[0][0]} ${h} Z" fill="url(#${id})" stroke="none"/>
-    <path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
-  </svg><div class="spark-hits">${hits}</div>`;
+  const starts = hourStarts(values.length);
+  return values.map((v, i) => `<div ${tipAttr(tipHtml(`${hourLabel(starts[i])} – ${hourLabel(starts[i] + 3600000)}`, [[color, 'Tokens', Fmt.tokens(v)]], i === values.length - 1 ? 'Current hour' : ''))}><i class="${v ? 'on' : ''}" style="--v:${v ? Math.max(12, (v / max) * 100).toFixed(1) : 0}%"></i></div>`).join('');
 }
 
 // Accounts that share chat history read the same transcripts: count their tokens once.
@@ -160,41 +127,35 @@ function historyGroups(list) {
     shared: g.accounts.length > 1,
     label: g.accounts.length > 1 ? 'Shared history' : g.accounts[0].label,
     labelHtml: g.accounts.length > 1 ? `Shared · ${g.accounts.map((a) => E(a.label)).join(', ')}` : E(g.accounts[0].label),
-    color: g.accounts.length > 1 ? '#E4E4E7' : g.accounts[0].color,
+    color: g.accounts.length > 1 ? CHALK : g.accounts[0].color,
   }));
 }
 const sharedTag = (a) => (a.sharedWith > 1 ? ` <span class="stag" ${tipAttr(tipHtml('Shared chat history', [], `Tokens of all ${a.sharedWith} accounts that share history — transcripts don't record which account sent each message.`))}>shared</span>` : '');
 
 function planBadge(a) {
   const plan = a.profile && a.profile.plan;
-  if (!plan) return '<span class="badge">Detecting…</span>';
+  if (!plan) return a.status === 'loading' || a.status === 'ok' ? '<span class="badge">Detecting…</span>' : '';
   return `<span class="badge ${E(plan.key)}">${E(plan.name)}</span>`;
 }
+const liveBadge = (a) => (a.active ? '<span class="badge live"><i class="dot-live"></i>Live</span>' : '');
 
 function avatar(a, size) {
-  const dim = size ? `width:${size}px;height:${size}px;border-radius:${Math.round(size / 3.1)}px;font-size:${Math.round(size * 0.38)}px;` : '';
-  return `<div class="avatar" style="${dim}background:${a.color}">${E(Fmt.initials(a.label))}</div>`;
+  return `<div class="avatar" style="--c:${a.color};color:${Fmt.inkOn(a.color)}${size ? `;width:${size}px;height:${size}px` : ''}" aria-hidden="true">${E(Fmt.initials(a.label))}</div>`;
 }
 
 function stateBlock(a) {
+  const box = (icon, title, text, button = '') => `<div class="overlay-state"><div class="ico">${icon}</div><div class="txt"><b>${title}</b><span>${text}</span></div>${button}</div>`;
+  const login = `<button class="btn primary" data-act="login" data-id="${a.id}">${ICONS.key}Log in</button>`;
   if (a.status === 'ok' || (a.status === 'loading' && a.usage)) return '';
-  if (a.status === 'loading') {
-    return `<div class="overlay-state"><div class="ico">${ICONS.refresh}</div><div class="txt"><b>Connecting…</b><span>Reading credentials and usage</span></div></div>`;
-  }
-  if (a.status === 'signed_out') {
-    return `<div class="overlay-state"><div class="ico">${ICONS.key}</div><div class="txt"><b>Waiting for sign-in</b><span>Finish logging in from the terminal window.</span></div>
-      <button class="btn primary" data-act="login" data-id="${a.id}">${ICONS.key}Log in</button></div>`;
-  }
-  if (a.status === 'expired') {
-    return `<div class="overlay-state"><div class="ico">${ICONS.key}</div><div class="txt"><b>Session expired</b><span>${E(a.error || 'Log in again to resume tracking.')}</span></div>
-      <button class="btn primary" data-act="login" data-id="${a.id}">${ICONS.key}Log in</button></div>`;
-  }
+  if (a.status === 'loading') return box(Pixel.counting(), 'Connecting…', 'Reading credentials and usage');
+  if (a.status === 'signed_out') return box(ICONS.key, 'Waiting for sign-in', 'Finish logging in from the terminal window.', login);
+  if (a.status === 'expired') return box(ICONS.key, 'Session expired', E(a.error || 'Log in again to resume tracking.'), login);
   return '';
 }
 
 function errorLine(a) {
   if (a.status !== 'error') return '';
-  return `<div class="hint" style="color:#ff8f99;margin:0 0 10px">⚠ ${E(a.error || 'Could not reach the API')} — showing last known data.</div>`;
+  return `<div class="err-line">${ICONS.alert}<span>${E(a.error || 'Could not reach the API')} — showing last known data.</span></div>`;
 }
 
 // ---------- sidebar ----------
@@ -209,24 +170,87 @@ function renderSidebar() {
       [colorFor(a, s, meter), 'Session', s == null ? '–' : Fmt.pct(s) + '%'],
       [colorFor(a, w, meter), 'Weekly', w == null ? '–' : Fmt.pct(w) + '%'],
     ], E(a.profile && a.profile.email ? privateText(a, a.profile.email) : a.configDir));
-    return `<button class="side-acc ${state.view === 'detail' && state.detailId === a.id ? 'active' : ''}" data-open="${a.id}" ${tipAttr(tip)}>
-      ${avatar(a, 30)}
-      <div class="meta"><div class="name">${E(a.label)}${a.active ? '<i class="dot-live"></i>' : ''}</div><div class="sub">${E(sub)}</div></div>
-      <div class="mini-bars">
-        <div><span style="width:${s || 0}%;background:${colorFor(a, s, meter)}"></span></div>
-        <div><span style="width:${w || 0}%;background:${colorFor(a, w, meter)}"></span></div>
-      </div>
+    const here = state.view === 'detail' && state.detailId === a.id;
+    const ticks = (p) => `<div style="--c:${colorFor(a, p, meter)}"><span style="--v:${inRange(p)}%${p ? ';--least:var(--px)' : ''}"></span></div>`;
+    return `<button class="side-acc ${here ? 'active' : ''}" data-open="${a.id}" ${here ? 'aria-current="page"' : ''} ${tipAttr(tip)}>
+      ${avatar(a, 28)}
+      <div class="meta"><div class="name"><span>${E(a.label)}</span>${a.active ? '<i class="dot-live"></i>' : ''}</div><div class="sub">${E(sub)}</div></div>
+      <div class="mini-bars">${ticks(s)}${ticks(w)}</div>
     </button>`;
   }).join(''));
 }
 
 // ---------- overview ----------
+// The limit of an account that is closest to its end, among the ones that still count.
+function tightest(a) {
+  const { session, weekly } = Fmt.currentLimits(a);
+  return [session && { name: 'session', l: session }, weekly && { name: 'week', l: weekly }].filter(Boolean)
+    .sort((x, y) => y.l.percent - x.l.percent)[0] || null;
+}
+
+// What Tally has to say, the most useful first. A click on it goes to the next one.
+function petFacts(list, groups) {
+  const b = (a) => `<b>${E(a.label)}</b>`;
+  const left = (iso) => `<span data-reset="${E(iso || '')}"></span>`;
+  const facts = [];
+  const near = list.map((a) => ({ a, t: tightest(a) })).filter(({ a, t }) => t && Fmt.level(t.l.percent, a.usage.meter))
+    .sort((x, y) => y.t.l.percent - x.t.l.percent);
+  if (near.length) {
+    const { a, t } = near[0];
+    facts.push(`${b(a)} has used ${Fmt.pct(t.l.percent)}% of its ${t.name}. It resets in ${left(t.l.resetsAt)}.`);
+  }
+  const room = Fmt.mostHeadroom(list);
+  if (room && list.length > 1) facts.push(`${b(room.a)} has the most room: ${Fmt.pct(Math.max(0, 100 - room.p))}% left.`);
+  const out = list.filter((a) => !Fmt.signedIn(a));
+  if (out.length) facts.push(out.length === 1 ? `${b(out[0])} needs you to log in again.` : `${out.length} accounts need you to log in again.`);
+  const live = list.filter((a) => a.active);
+  if (live.length) facts.push(live.length === 1 ? `${b(live[0])} is working right now.` : `${live.length} accounts are working right now.`);
+  const days = groups.filter((g) => g.local).reduce((sum, g) => {
+    g.local.days.forEach((d) => sum.set(d.date, (sum.get(d.date) || 0) + d.total));
+    return sum;
+  }, new Map());
+  const [date, most] = [...days].sort((x, y) => y[1] - x[1])[0] || [];
+  if (most) facts.push(`The busiest day this week was ${new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' })}: ${Fmt.tokens(most)} tokens.`);
+  if (!near.length) facts.unshift('All quiet. No limit is close.');
+  return facts;
+}
+
+const talk = { at: 0 };
+function drawPet(list, groups) {
+  const facts = list.length ? petFacts(list, groups) : ["Hi! I'm Tally. Add an account and I'll keep count for you."];
+  const say = $('#ovSay');
+  const pet = $('#ovPet tally-pet');
+  if (!say || !pet) return;
+  if (setHTML(say, facts[talk.at % facts.length])) {
+    say.classList.remove('is-new');
+    void say.offsetWidth; // starts the animation again
+    say.classList.add('is-new');
+  }
+  const busiest = Fmt.busiestSession(list);
+  const level = busiest ? busiest.usage.session.percent : null;
+  const hour = new Date().getHours();
+  const mood = !list.length ? 'idle' : busiest && Fmt.level(level, { ...busiest.usage.meter, warning: 90 }) ? 'worry'
+    : !list.some((a) => a.active) && (hour >= 23 || hour < 6) ? 'sleep' : 'idle';
+  if (pet.getAttribute('state') !== mood) pet.setAttribute('state', mood);
+  if (pet.getAttribute('level') !== String(level ?? '')) pet.setAttribute('level', level ?? '');
+  $('#ovPet').dataset.tip = tipHtml('Tally', busiest ? [[colorFor(busiest, level, busiest.usage.meter), `${E(busiest.label)} · session`, Fmt.pct(level) + '%']] : [], 'Each lit ring on the tail is 20% of the busiest session.');
+}
+
+// The greeting, with Tally on the savannah at this hour of the day.
+const heroHtml = () => `<section class="hero ${ANIM}"><tally-scene></tally-scene><div class="hero-say" id="ovHead"></div>
+    <div class="hero-pet"><button class="bubble" id="ovSay" data-act="petsay" aria-live="polite"></button>
+      <button class="pet-btn" id="ovPet" data-act="petsay" aria-label="Tally, the mascot. Press to hear something else"><tally-pet zoom="2"></tally-pet></button></div></section>`;
+
 function renderOverview() {
   const list = state.accounts;
   if (!list.length) {
-    setHTML(main, `<div class="page-head"><div><h1>${Fmt.greeting()}</h1><p>Connect your Claude Code accounts to start tracking usage.</p></div></div>
-      <div class="empty ${ANIM}"><h2>No accounts yet</h2><p>Tally looks for signed-in Claude Code folders like <span class="path">%USERPROFILE%\\.claude</span>.<br/>Add a new account or import an existing folder.</p>
-      <div class="row"><button class="btn primary" data-act="add">${ICONS.plus}Add account</button><button class="btn" data-act="discover">${ICONS.search}Scan again</button></div></div>`);
+    if (setHTML(main, `${heroHtml()}<div class="empty ${ANIM}" style="border-top:0;border-radius:0 0 var(--n2) var(--n2)"><h2>No accounts yet</h2><p>Tally looks for signed-in Claude Code folders like <span class="path">%USERPROFILE%\\.claude</span>.<br/>Add a new account or import an existing folder.</p>
+      <div class="row"><button class="btn primary" data-act="add">${ICONS.plus}Add account</button><button class="btn" data-act="discover">${ICONS.search}Scan again</button></div></div>`)) {
+      $('#ovHead').innerHTML = `<h1>${Fmt.greeting()}</h1><p>Nothing to count yet</p>`;
+      $('#ovPet tally-pet').play('wave');
+    }
+    main.dataset.ids = '';
+    drawPet(list, []);
     return;
   }
   const ok = list.filter((a) => a.usage && Fmt.signedIn(a));
@@ -241,15 +265,16 @@ function renderOverview() {
   if (main.dataset.ids !== ids || !$('#ovGrid')) {
     main._html = null;
     main.dataset.ids = ids;
-    main.innerHTML = `<div class="page-head" id="ovHead"></div><div class="tiles ${ANIM}" id="ovTiles"></div>
+    main.innerHTML = `${heroHtml()}<div class="tiles ${ANIM}" id="ovTiles"></div>
       <div class="grid" id="ovGrid">${list.map((a) => `<div class="card-slot ${ANIM}" data-slot="${a.id}"></div>`).join('')}</div>`;
   }
-  setHTML($('#ovHead'), `<div><h1>${Fmt.greeting()}</h1><p>${list.length} account${list.length === 1 ? '' : 's'} · ${active ? `<b style="color:var(--ok)">${active} active now</b>` : 'no live sessions'}</p></div>`);
+  setHTML($('#ovHead'), `<h1>${Fmt.greeting()}</h1><p>${list.length} account${list.length === 1 ? '' : 's'} · ${active ? `<span class="on">${active} active now</span>` : 'no live sessions'}</p>`);
+  drawPet(list, groups);
   setHTML($('#ovTiles'), `
-      <div class="tile"><div class="k">${ICONS.user}Accounts</div><div class="v num">${list.length}<small>${ok.length} online</small></div><div class="h">${planSummary(list)}</div></div>
-      <div class="tile"><div class="k">${ICONS.gauge}Busiest session</div><div class="v num">${hottest ? Fmt.pct(hottest.usage.session.percent) + '<small>%</small>' : '–'}</div><div class="h">${hottest ? E(hottest.label) + ' · resets in <span data-reset="' + E(hottest.usage.session.resetsAt || '') + '"></span>' : 'No data yet'}</div></div>
+      <div class="tile"><div class="k">${ICONS.cal}Tokens today</div><div class="v num">${Fmt.tokens(tokensToday)}</div><div class="h">${Fmt.tokens(tokensWeek)} this week · all accounts</div></div>
       <div class="tile"><div class="k">${ICONS.bolt}Most headroom</div><div class="v num">${coolest ? Fmt.pct(Math.max(0, 100 - coolest.p)) + '<small>% left</small>' : '–'}</div><div class="h">${coolest ? E(coolest.a.label) : 'No data yet'}</div></div>
-      <div class="tile"><div class="k">${ICONS.cal}Tokens today</div><div class="v num">${Fmt.tokens(tokensToday)}</div><div class="h">${Fmt.tokens(tokensWeek)} this week · all accounts</div></div>`);
+      <div class="tile"><div class="k">${ICONS.gauge}Busiest session</div><div class="v num">${hottest ? Fmt.pct(hottest.usage.session.percent) + '<small>%</small>' : '–'}</div><div class="h">${hottest ? E(hottest.label) + ' · resets in <span data-reset="' + E(hottest.usage.session.resetsAt || '') + '"></span>' : 'No data yet'}</div></div>
+      <div class="tile"><div class="k">${ICONS.user}Accounts</div><div class="v num">${list.length}<small> ${ok.length} online</small></div><div class="h">${planSummary(list)}</div></div>`);
   for (const a of list) setHTML(main.querySelector(`[data-slot="${a.id}"]`), card(a));
 }
 
@@ -263,36 +288,43 @@ function planSummary(list) {
   return parts.length ? parts.join(' · ') : 'Detecting plans…';
 }
 
+// One limit on a card: its strokes (each one is 5%), the number and when it starts again.
+function limitMeter(a, name, longName, l, tokens) {
+  const meter = a.usage && a.usage.meter;
+  const p = l ? l.percent : null;
+  const color = colorFor(a, p, meter);
+  return `<div class="meter" style="--c:${color}" ${tipAttr(limitTip(longName, l, color, tokens))}>
+      <div class="meter-top"><span class="t">${name}</span>${percent(p, meter)}</div>${strokes(name, p)}
+      <div class="meter-foot"><div>Resets in <b data-reset="${E((l && l.resetsAt) || '')}"></b></div><div>${tokens != null ? Fmt.tokens(tokens) + ' tokens' + sharedTag(a) : '&nbsp;'}</div></div></div>`;
+}
+
+function limitBar(a, l) {
+  const color = colorFor(a, l.percent, a.usage.meter);
+  return `<div class="bar-row"><div class="top"><span>${E(l.label)}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, color, limitTip(l.label, l, color))}</div>`;
+}
+
 function card(a) {
   const u = a.usage;
-  const meter = u && u.meter;
   const s = u && u.session;
   const w = u && u.weekly;
   const others = u ? u.limits.filter((l) => l !== s && l.kind !== (s && s.kind) && l.kind !== (w && w.kind)) : [];
   const email = a.profile && a.profile.email ? emailButton(a) : E(a.configDir);
   const body = stateBlock(a) || `
     ${errorLine(a)}
-    <div class="rings">
-      <div class="ring-box" ${tipAttr(limitTip('Current session · 5h', s, colorFor(a, s && s.percent, meter), a.local && a.local.session.total))}>${ring(s ? s.percent : null, colorFor(a, s && s.percent, meter))}
-        <div class="ring-info"><div class="t">Session</div><div class="r">Resets in <b data-reset="${E(s && s.resetsAt || '')}"></b></div>
-        <div class="r">${a.local ? Fmt.tokens(a.local.session.total) + ' tokens' + sharedTag(a) : ''}</div></div></div>
-      <div class="ring-box" ${tipAttr(limitTip('Weekly · all models', w, colorFor(a, w && w.percent, meter), a.local && a.local.week.total))}>${ring(w ? w.percent : null, colorFor(a, w && w.percent, meter))}
-        <div class="ring-info"><div class="t">Weekly</div><div class="r">Resets in <b data-reset="${E(w && w.resetsAt || '')}"></b></div>
-        <div class="r">${a.local ? Fmt.tokens(a.local.week.total) + ' tokens' + sharedTag(a) : ''}</div></div></div>
-    </div>
-    ${others.length ? `<div class="bars">${others.map((l) => `<div class="bar-row"><div class="top"><span>${E(l.label)}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, colorFor(a, l.percent, meter), limitTip(l.label, l, colorFor(a, l.percent, meter)))}</div>`).join('')}</div>` : ''}`;
+    <div class="meters">${limitMeter(a, 'Session', 'Current session · 5h', s, a.local && a.local.session.total)}${limitMeter(a, 'Weekly', 'Weekly · all models', w, a.local && a.local.week.total)}</div>
+    ${others.length ? `<div class="bars">${others.map((l) => limitBar(a, l)).join('')}</div>` : ''}`;
   return `<div class="card" style="--c:${a.color}" data-open="${a.id}">
     <div class="card-head">${avatar(a)}
-      <div class="card-title"><div class="name">${E(a.label)}${a.active ? '<span class="badge live"><i class="dot-live"></i>Live</span>' : ''}</div><div class="email">${email}</div></div>
+      <div class="card-title"><div class="name"><button class="card-open" data-open="${a.id}">${E(a.label)}</button>${liveBadge(a)}</div><div class="email">${email}</div></div>
       ${planBadge(a)}
     </div>
     ${body}
     <div class="card-foot">
-      <div class="foot-stat">Today<br/><b class="num">${a.local ? Fmt.tokens(a.local.today.total) : '–'}</b></div>
+      <div class="foot-stat">Today<b class="num">${a.local ? Fmt.tokens(a.local.today.total) : '–'}</b></div>
       <div class="spark" style="--c:${a.color}">${a.local ? sparkline(a.local.hours, a.color) : ''}</div>
       <div class="card-actions">
-        <button class="icon-btn" title="Open Claude Code with this account" data-act="terminal" data-id="${a.id}">${ICONS.terminal}</button>
-        <button class="icon-btn" title="Refresh now" data-act="refresh" data-id="${a.id}">${ICONS.refresh}</button>
+        <button class="icon-btn" title="Open Claude Code with this account" aria-label="Open Claude Code with ${E(a.label)}" data-act="terminal" data-id="${a.id}">${ICONS.terminal}</button>
+        <button class="icon-btn" title="Refresh now" aria-label="Refresh ${E(a.label)}" data-act="refresh" data-id="${a.id}">${ICONS.refresh}</button>
       </div>
     </div>
   </div>`;
@@ -308,7 +340,7 @@ function renderDetail(full) {
       <button class="back" data-act="back">${ICONS.back}All accounts</button>
       <div class="page-head" id="detailHead"></div>
       <div class="detail-grid">
-        <div id="detailStats"></div>
+        <div class="detail-main"><tally-pet class="detail-pet" pose="peek"></tally-pet><div id="detailStats"></div></div>
         <div>
           <div class="panel" id="detailInfo"></div>
           <div class="panel">${accountForm(a)}</div>
@@ -316,43 +348,49 @@ function renderDetail(full) {
       </div>`;
   }
   const u = a.usage;
-  const meter = u && u.meter;
   const s = u && u.session;
   const w = u && u.weekly;
-  setHTML($('#detailHead'), `<div style="display:flex;align-items:center;gap:14px">${avatar(a, 52)}
-      <div><h1 style="display:flex;align-items:center;gap:10px">${E(a.label)} ${planBadge(a)}${a.active ? '<span class="badge live"><i class="dot-live"></i>Live</span>' : ''}</h1>
+  setHTML($('#detailHead'), `<div class="detail-id">${avatar(a)}
+      <div><h1>${E(a.label)} ${planBadge(a)}${liveBadge(a)}</h1>
       <p>${a.profile && a.profile.email ? emailButton(a) : 'Not signed in'}${a.profile && a.profile.orgName ? ' · ' + E(privateText(a, a.profile.orgName)) : ''}</p></div></div>
-    <div style="display:flex;gap:8px">
+    <div class="detail-go">
       <button class="btn" data-act="refresh" data-id="${a.id}">${ICONS.refresh}Refresh</button>
       <button class="btn primary" data-act="terminal" data-id="${a.id}">${ICONS.terminal}Open Claude Code</button>
     </div>`);
+  const pet = $('.detail-pet');
+  const tight = tightest(a);
+  pet.setAttribute('level', tight ? tight.l.percent : '');
+  pet.setAttribute('state', !Fmt.signedIn(a) ? 'wait' : tight && tight.l.percent >= ((u.meter && u.meter.critical) || 90) ? 'worry' : a.active ? 'look' : 'idle');
 
   const L = a.local;
   const days = L ? L.days : [];
   const dayMax = Math.max(1, ...days.map((d) => d.total));
   const todayStr = days.length ? days[days.length - 1].date : '';
+  const limitRow = (name, l, tokens, note) => {
+    const p = l ? l.percent : null;
+    const color = colorFor(a, p, u && u.meter);
+    return `<div class="limit" style="--c:${color}" ${tipAttr(limitTip(name, l, color, tokens))}><span class="t">${name}</span>${percent(p, u && u.meter)}${strokes(name, p)}
+        <div class="hint">${note}${tokens != null ? `<br/>${Fmt.tokens(tokens)} tokens on this PC` : ''}</div></div>`;
+  };
   setHTML($('#detailStats'), `
     ${stateBlock(a) ? `<div class="panel">${stateBlock(a)}</div>` : ''}
     ${a.status === 'error' ? `<div class="panel">${errorLine(a)}</div>` : ''}
     <div class="panel">
       <h3>Plan limits <span>updated <span data-ago="${(u && u.fetchedAt) || ''}"></span></span></h3>
-      <div class="big-rings">
-        <div class="ring-col" ${tipAttr(limitTip('Current session · 5h', s, colorFor(a, s && s.percent, meter), L && L.session.total))}>${ring(s ? s.percent : null, colorFor(a, s && s.percent, meter), 120, 10)}<div><b>Current session</b><div class="hint" style="margin:2px 0 0">Resets in <span data-reset="${E(s && s.resetsAt || '')}"></span></div></div></div>
-        <div class="ring-col" ${tipAttr(limitTip('Weekly · all models', w, colorFor(a, w && w.percent, meter), L && L.week.total))}>${ring(w ? w.percent : null, colorFor(a, w && w.percent, meter), 120, 10)}<div><b>Weekly</b><div class="hint" style="margin:2px 0 0">${w && w.resetsAt ? 'Resets ' + E(Fmt.resetDay(w.resetsAt)) : '—'}</div></div></div>
-        <div style="flex:1;display:flex;flex-direction:column;gap:12px">
-          ${(u ? u.limits.filter((l) => l !== s && l !== w) : []).map((l) => `<div class="bar-row"><div class="top"><span>${E(l.label)}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, colorFor(a, l.percent, meter), limitTip(l.label, l, colorFor(a, l.percent, meter)))}
-            <div class="hint" style="margin:5px 0 0">Resets in <span data-reset="${E(l.resetsAt || '')}"></span></div></div>`).join('') || `<div class="hint" style="margin:0">${u ? 'No model-specific weekly limits on this plan.' : 'No limit data yet.'}</div><div class="hint" style="margin:0">Session window: 5 hours from your first message. Weekly window: 7 days.</div>`}
-          ${u && u.extra ? `<div class="bar-row"><div class="top"><span>Extra usage</span><b class="num">${u.extra.used != null ? u.extra.used.toFixed(2) : '–'} / ${u.extra.limit != null ? u.extra.limit.toFixed(2) : '∞'} ${E(u.extra.currency)}</b></div>${bar(u.extra.percent, a.color)}</div>` : ''}
-        </div>
+      <div class="limits">
+        ${limitRow('Current session', s, L && L.session.total, `Resets in <span data-reset="${E((s && s.resetsAt) || '')}"></span>`)}
+        ${limitRow('Weekly', w, L && L.week.total, w && w.resetsAt ? 'Resets ' + E(Fmt.resetDay(w.resetsAt)) : '—')}
+        ${(u ? u.limits.filter((l) => l !== s && l !== w) : []).map((l) => `<div>${limitBar(a, l)}<div class="hint" style="margin:5px 0 0">Resets in <span data-reset="${E(l.resetsAt || '')}"></span></div></div>`).join('')
+          || `<div class="hint" style="margin:0">${u ? 'No model-specific weekly limits on this plan.' : 'No limit data yet.'} Session window: 5 hours from your first message. Weekly window: 7 days.</div>`}
+        ${u && u.extra ? `<div class="bar-row"><div class="top"><span>Extra usage</span><b class="num">${u.extra.used != null ? u.extra.used.toFixed(2) : '–'} / ${u.extra.limit != null ? u.extra.limit.toFixed(2) : '∞'} ${E(u.extra.currency)}</b></div>${bar(u.extra.percent, a.color)}</div>` : ''}
       </div>
     </div>
     <div class="panel">
       <h3>Local activity · last 7 days <span>${a.sharedWith > 1 ? `shared history · ${a.sharedWith} accounts` : "from this machine's Claude Code logs"}</span></h3>
       <div class="chart">${days.map((d) => {
-        const h = Math.max(2, (d.total / dayMax) * 100);
         const title = new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-        const tip = tipHtml(title + (d.date === todayStr ? ' · Today' : ''), breakdownRows(d, a.color), `<b>${Fmt.tokens(d.total)}</b> tokens · ${d.messages} replies`);
-        return `<div class="col ${d.date === todayStr ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${d.total ? Fmt.tokens(d.total) : ''}</div><div class="stack" style="height:${h}%;background:linear-gradient(180deg,${a.color},${a.color}55)"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
+        const tip = tipHtml(title + (d.date === todayStr ? ' · Today' : ''), breakdownRows(d), `<b>${Fmt.tokens(d.total)}</b> tokens · ${d.messages} replies`);
+        return `<div class="col ${d.date === todayStr ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${d.total ? Fmt.tokens(d.total) : ''}</div><div class="stack" style="--v:${((d.total / dayMax) * 100).toFixed(1)}%;background:${d.total ? a.color : 'var(--line)'}"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
       }).join('')}</div>
       <div class="legend"><span>Week so far: <b class="num">${L ? Fmt.tokens(L.week.output) : '–'}</b> output · <b class="num">${L ? Fmt.tokens(L.week.input + L.week.cacheWrite) : '–'}</b> input + cache write · <b class="num">${L ? Fmt.tokens(L.week.cacheRead) : '–'}</b> cache read</span></div>
     </div>
@@ -363,8 +401,8 @@ function renderDetail(full) {
     <div class="panel">
       <h3>This week by model <span>${L ? L.week.messages + ' replies' : ''}</span></h3>
       ${L && Object.keys(L.models).length ? Object.entries(L.models).sort((x, y) => y[1].total - x[1].total).map(([m, v]) => `
-        <div class="bar-row" style="margin-bottom:12px"><div class="top"><span>${E(m)}</span><b class="num">${Fmt.tokens(v.total)} · ${v.messages} replies</b></div>${bar((v.total / Math.max(1, L.week.total)) * 100, MODEL_COLORS[m] || '#6c6c7e',
-          tipHtml(E(m) + ' · this week', breakdownRows(v, a.color), `${Fmt.pct((v.total / Math.max(1, L.week.total)) * 100)}% of the week's tokens · ${v.messages} replies`))}</div>`).join('') : '<div class="hint">No local activity this week.</div>'}
+        <div class="bar-row" style="margin-bottom:12px"><div class="top"><span>${E(m)}</span><b class="num">${Fmt.tokens(v.total)} · ${v.messages} replies</b></div>${bar((v.total / Math.max(1, L.week.total)) * 100, a.color,
+          tipHtml(E(m) + ' · this week', breakdownRows(v), `${Fmt.pct((v.total / Math.max(1, L.week.total)) * 100)}% of the week's tokens · ${v.messages} replies`))}</div>`).join('') : '<div class="hint">No local activity this week.</div>'}
     </div>`);
 
   setHTML($('#detailInfo'), `<h3>Details</h3>
@@ -387,12 +425,12 @@ function hourChart(values, color) {
   return `<div class="chart hours">${values.map((v, i) => {
     const tip = tipHtml(`${hourLabel(starts[i])} – ${hourLabel(starts[i] + 3600000)}${i === values.length - 1 ? ' · now' : ''}`, [[color, 'Tokens', Fmt.tokens(v)]]);
     const lbl = i % 6 === 0 || i === values.length - 1 ? hourLabel(starts[i]) : '';
-    return `<div class="col ${i === values.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="height:${v ? Math.max(3, (v / max) * 100) : 2}%;background:${v ? `linear-gradient(180deg,${color},${color}66)` : 'rgba(255,255,255,0.05)'}"></div><div class="lbl">${lbl}</div></div>`;
+    return `<div class="col ${i === values.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="--v:${v ? Math.max(4, (v / max) * 100).toFixed(1) : 0}%;background:${v ? color : 'var(--line)'}"></div><div class="lbl">${lbl}</div></div>`;
   }).join('')}</div>`;
 }
 
 function historyLabel(a) {
-  if (a.shareError) return `<span style="color:#ff8f99" ${tipAttr(tipHtml('Could not link history', [], E(a.shareError)))}>Not linked ⚠</span>`;
+  if (a.shareError) return `<span class="bad" ${tipAttr(tipHtml('Could not link history', [], E(a.shareError)))}>Not linked</span>`;
   if (a.history === 'hub') return a.sharedWith > 1 ? 'Shared · main copy' : 'Main copy';
   if (a.history === 'shared') return 'Shared';
   return 'Separate';
@@ -400,10 +438,10 @@ function historyLabel(a) {
 
 function accountForm(a) {
   return `<h3>Account settings</h3>
-    <div class="field"><label>Name</label><input class="input" id="fLabel" value="${E(a.label)}" maxlength="40"/></div>
-    <div class="field"><label>Color</label><div class="swatches">${PALETTE.map((c) => `<button class="swatch ${c.toLowerCase() === String(a.color).toLowerCase() ? 'on' : ''}" style="background:${c}" data-color="${c}"></button>`).join('')}</div></div>
-    <div class="field"><label>Default folder (pre-selected when opening Claude Code)</label><div class="row-inline"><input class="input" id="fWork" value="${E(a.workDir || '')}" placeholder="Most recent folder"/><button class="btn" data-act="pickwork">${ICONS.folder}</button></div></div>
-    <div class="field"><label>Notes / context</label><textarea class="input" id="fNotes" placeholder="What is this account used for?">${E(a.notes || '')}</textarea></div>
+    <div class="field"><label for="fLabel">Name</label><input class="input" id="fLabel" value="${E(a.label)}" maxlength="40"/></div>
+    <div class="field"><label>Color</label><div class="swatches">${PALETTE.map((c, i) => `<button class="swatch ${c.toLowerCase() === String(a.color).toLowerCase() ? 'on' : ''}" style="background:${c}" data-color="${c}" aria-label="Color ${i + 1}"></button>`).join('')}</div></div>
+    <div class="field"><label for="fWork">Default folder (pre-selected when opening Claude Code)</label><div class="row-inline"><input class="input" id="fWork" value="${E(a.workDir || '')}" placeholder="Most recent folder"/><button class="btn" data-act="pickwork" aria-label="Choose a folder">${ICONS.folder}</button></div></div>
+    <div class="field"><label for="fNotes">Notes / context</label><textarea class="input" id="fNotes" placeholder="What is this account used for?">${E(a.notes || '')}</textarea></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn primary" data-act="save" data-id="${a.id}">Save</button>
       <button class="btn" data-act="folder" data-id="${a.id}">${ICONS.folder}Open folder</button>
@@ -433,21 +471,23 @@ function renderActivity(full) {
   // combined 7-day chart, stacked by chat history (shared accounts count once)
   const groups = historyGroups(list).filter((g) => g.local);
   const days = groups.length ? groups[0].local.days.map((d) => d.date) : [];
-  const totals = days.map((date) => groups.reduce((s, g) => s + (g.local.days.find((d) => d.date === date) || { total: 0 }).total, 0));
+  const dayOf = (g, date) => g.local.days.find((d) => d.date === date);
+  const totals = days.map((date) => groups.reduce((s, g) => s + (dayOf(g, date) || { total: 0 }).total, 0));
   const max = Math.max(1, ...totals);
   const chart = days.map((date, i) => {
     const segs = groups.map((g) => {
-      const d = g.local.days.find((x) => x.date === date);
-      return d && totals[i] ? `<span style="height:${(d.total / totals[i]) * 100}%;background:${g.color}"></span>` : '';
+      const d = dayOf(g, date);
+      return d && d.total ? `<span style="flex:${d.total} 0 var(--px);background:${g.color}"></span>` : '';
     }).join('');
     const rows = groups.map((g) => {
-      const d = g.local.days.find((x) => x.date === date);
+      const d = dayOf(g, date);
       return [g.color, g.labelHtml, `${Fmt.tokens(d ? d.total : 0)} · ${d ? d.messages : 0} replies`];
     });
     const title = new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
     const tip = tipHtml(title + (i === days.length - 1 ? ' · Today' : ''), rows, `<b>${Fmt.tokens(totals[i])}</b> tokens total`);
-    return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${totals[i] ? Fmt.tokens(totals[i]) : ''}</div><div class="stack" style="height:${Math.max(2, (totals[i] / max) * 100)}%">${segs}</div><div class="lbl">${Fmt.dayLabel(date)}</div></div>`;
+    return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${totals[i] ? Fmt.tokens(totals[i]) : ''}</div><div class="stack" style="--v:${((totals[i] / max) * 100).toFixed(1)}%${totals[i] ? '' : ';background:var(--line)'}">${segs}</div><div class="lbl">${Fmt.dayLabel(date)}</div></div>`;
   }).join('');
+  const weekTotal = totals.reduce((s, t) => s + t, 0);
 
   // Each panel has its own slot, so a live update only touches the one that changed.
   if (full || !$('#actChart')) {
@@ -455,8 +495,8 @@ function renderActivity(full) {
     main.innerHTML = `<div class="page-head"><div><h1>Activity</h1><p>Token activity recorded by Claude Code on this machine, per account.</p></div></div>
       <div class="panel ${ANIM}" id="actChart"></div><div class="panel ${ANIM}" id="actSavings"></div><div class="panel ${ANIM}" id="actTable"></div>`;
   }
-  setHTML($('#actChart'), `<h3>Last 7 days · all accounts</h3><div class="chart">${chart || '<div class="hint">No activity yet.</div>'}</div>
-      <div class="legend">${groups.map((g) => `<span><i style="background:${g.color}"></i>${g.labelHtml}</span>`).join('')}</div>`);
+  setHTML($('#actChart'), `<h3>Last 7 days · all accounts <span>${Fmt.tokens(weekTotal)} tokens</span></h3>${chart ? `<div class="chart-with"><div class="chart">${chart}</div>
+      <div class="legend">${groups.map((g) => `<span><i style="background:${g.color}"></i>${g.labelHtml}<b class="num">${Fmt.tokens(g.local.days.reduce((s, d) => s + d.total, 0))}</b></span>`).join('')}</div></div>` : '<div class="hint" style="margin:0">No activity yet.</div>'}`);
   SavingsUI.draw($('#actSavings'), groups.map((g) => g.local));
   setHTML($('#actTable'), `<table class="table"><thead><tr><th>Account</th><th>Plan</th><th class="r">Session</th><th class="r">Weekly</th><th class="r">Today</th><th class="r">This week</th><th class="r">Replies</th><th class="r">Last active</th></tr></thead><tbody>${rows}</tbody></table>`);
 }
@@ -487,7 +527,7 @@ function renderSessions(full) {
     main._html = null;
     main.innerHTML = `<div class="page-head"><div><h1>Sessions</h1><p>Your saved chats. Continue any of them with the account you choose.</p></div></div>
       <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="Search by name or folder…" value="${E(sess.filter)}"/>
-          <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.clear}</button></div>
+          <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.x}</button></div>
         ${Hub.sessionsToolbar()}<button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
       <div id="hubSmartInfo"></div><div id="sessList" class="${ANIM}"></div>`;
     Hub.drawSmartInfo();
@@ -558,7 +598,7 @@ async function exportSessions() {
 function renderSessionList() {
   const el = $('#sessList');
   if (!el) return;
-  if (!sess.list) { setHTML(el, '<div class="panel"><div class="hint" style="margin:0">Loading chats…</div></div>'); return; }
+  if (!sess.list) { setHTML(el, `<div class="panel loading">${Pixel.counting()}Loading chats…</div>`); return; }
   const q = sess.filter.trim().toLowerCase();
   const groups = filteredGroups();
   // A chat and its copies stay together, so they are all listed as open if one of them is.
@@ -567,8 +607,12 @@ function renderSessionList() {
   const rest = groups.filter((g) => !isOpen(g));
   const shown = sess.all || q ? rest : rest.slice(0, SESSIONS_SHOWN);
   const more = rest.length - shown.length;
+  if (!groups.length) {
+    setHTML(el, `<div class="empty"><tally-pet state="${q ? 'look' : 'sleep'}"></tally-pet><h2>${q ? 'No chat matches' : 'No saved chats yet'}</h2><p>${q ? 'Try another word, or part of the folder name.' : 'Chats you have with Claude Code show up here.'}</p></div>`);
+    return;
+  }
   setHTML(el, `${open.length ? `<div class="panel"><h3>Open now <span>${open.flatMap(members).filter((s) => s.open).length}</span></h3>${open.map(groupRows).join('')}</div>` : ''}
-    <div class="panel"><h3>Recent <span>${rest.length}</span></h3>${shown.map(groupRows).join('') || `<div class="hint" style="margin:0">${q ? 'No chat matches.' : 'No saved chats yet.'}</div>`}
+    <div class="panel"><h3>Recent <span>${rest.length}</span></h3>${shown.map(groupRows).join('') || '<div class="hint" style="margin:0">Nothing else.</div>'}
       ${more ? `<div style="text-align:center;margin-top:12px"><button class="btn" data-act="sessall">Show ${more} more</button></div>` : ''}</div>`);
 }
 
@@ -583,8 +627,8 @@ function openSessionModal(id) {
   const owner = acc(s.ownerId);
   let opening = false; // checking the chat takes a moment, and a double click must not open it twice
   m.ondblclick = null;
-  m.innerHTML = `<div class="modal"><h2>Continue “${E(sessionTitle(s))}”</h2>
-    <p>Choose the account to continue with. It opens in <span class="path">${E(s.folder)}</span></p>
+  m.innerHTML = `<div class="modal"><h2>Continue chat</h2>
+    <p><b>${E(sessionTitle(s))}</b><br/>Choose the account to continue with. It opens in <span class="path">${E(s.folder)}</span></p>
     <div class="folder-list">${list.map((a) => {
       const left = Fmt.headroom(a.usage);
       const tag = !owner && !s.ownerGone ? '' : owner && a.id === owner.id ? '<em>This chat</em>' : '<em class="warn">Makes a copy</em>';
@@ -628,10 +672,17 @@ function openRenameModal(id) {
 }
 
 // ---------- settings ----------
+// An on/off control. nameSwitches() gives it the title of its row, for screen readers.
+const switchHtml = (on, attrs) => `<button class="toggle ${on ? 'on' : ''}" role="switch" aria-checked="${!!on}" ${attrs}></button>`;
+function flip(el, on) { el.classList.toggle('on', !!on); el.setAttribute('aria-checked', String(!!on)); }
+function nameSwitches(root) {
+  root.querySelectorAll('.set-row .toggle:not([aria-label])').forEach((t) => t.setAttribute('aria-label', t.closest('.set-row').querySelector('.l b').textContent));
+}
+
 function renderSettings() {
   const s = state.settings;
-  const toggle = (key) => `<button class="toggle ${s[key] ? 'on' : ''}" data-toggle="${key}"></button>`;
-  const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(s[key]) === String(v) ? 'on' : ''}" data-seg="${key}" data-val="${v}">${l}</button>`).join('')}</div>`;
+  const toggle = (key) => switchHtml(s[key], `data-toggle="${key}"`);
+  const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => { const on = String(s[key]) === String(v); return `<button class="${on ? 'on' : ''}" aria-pressed="${on}" data-seg="${key}" data-val="${v}">${l}</button>`; }).join('')}</div>`;
   main._html = null;
   main.dataset.ids = '';
   main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Tally ${E(state.version || '')} · everything stays on this computer.</p></div></div>
@@ -644,6 +695,7 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>Keep running in tray</b><span>Closing the window keeps Tally monitoring in the system tray.</span></div>${toggle('closeToTray')}</div>
       <div class="set-row"><div class="l"><b>Launch at sign-in</b><span>Start Tally minimized when Windows starts.</span></div>${toggle('launchAtLogin')}</div>
       <div class="set-row"><div class="l"><b>Always on top</b><span>Keep the window above other apps.</span></div>${toggle('alwaysOnTop')}</div>
+      <div class="set-row"><div class="l"><b>Show Tally</b><span>The lemur that keeps count: on the Overview, on top of the chat box and in dialogs. Its tail lights a ring for every 20% of a limit.</span></div>${toggle('mascot')}</div>
       <div class="set-row"><div class="l"><b>Animations</b><span>Windows can turn animations off for every app. Choose On to keep them in Tally anyway. Applies the next time Tally starts.</span></div>${seg('animations', [['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']])}</div>
       ${state.discord ? `<div class="set-row"><div class="l"><b>Show in Discord</b><span>Your Discord profile shows that you use Tally, and the model and effort while Claude works in a Tally chat. Never your chats, folders, accounts or usage.</span></div>${toggle('discordPresence')}</div>` : ''}
     </div>
@@ -651,7 +703,7 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>API keys, Ollama and summaries</b><span>API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.</span></div><button class="btn" data-act="hubgo">Open AI Hub</button></div>
     </div>
     <div class="panel settings ${ANIM}"><h3>Chat history</h3>
-      <div class="set-row"><div class="l"><b>Share chat history across accounts</b><span>Every account reads and writes the same chats, so after switching accounts “Continue last” and “Pick a chat” show the same conversations. Chats live in <span class="path">${E(state.hub || '')}</span>.</span></div><button class="toggle ${s.shareHistory ? 'on' : ''}" data-share-toggle></button></div>
+      <div class="set-row"><div class="l"><b>Share chat history across accounts</b><span>Every account reads and writes the same chats, so after switching accounts “Continue last” and “Pick a chat” show the same conversations. Chats live in <span class="path">${E(state.hub || '')}</span>.</span></div>${switchHtml(s.shareHistory, 'data-share-toggle')}</div>
       <div class="share-list">${state.accounts.map((a) => `<div class="share-row">${avatar(a, 26)}<span>${E(a.label)}</span><em class="hs ${a.shareError ? 'err' : a.history}">${historyLabel(a)}</em></div>`).join('')}</div>
       <div class="hint" style="margin:10px 0 0">Prompt history (↑ in the terminal) and per-folder permissions stay per account. Close Claude Code windows before turning this on or off.</div>
     </div>
@@ -659,6 +711,7 @@ function renderSettings() {
       <div class="set-row"><div class="l"><b>Scan for accounts</b><span>Looks for signed-in folders: %USERPROFILE%\\.claude, .claude-*, and %USERPROFILE%\\.claude-accounts\\*.</span></div><button class="btn" data-act="discover">${ICONS.search}Scan</button></div>
     </div>`;
   for (const panel of TallyExt.settings) main.insertAdjacentHTML('beforeend', panel());
+  nameSwitches(main);
 }
 
 // ---------- modal: add account ----------
@@ -731,7 +784,7 @@ async function openLaunchModal(id) {
   const drawList = () => {
     const list = $('#flist', m);
     if (!list) return;
-    if (!folders) { list.innerHTML = '<div class="hint" style="padding:14px">Loading folders…</div>'; return; }
+    if (!folders) { list.innerHTML = `<div class="loading" style="padding:14px">${Pixel.counting()}Loading folders…</div>`; return; }
     const q = filter.toLowerCase();
     const shown = folders.filter((f) => !q || f.path.toLowerCase().includes(q));
     list.innerHTML = shown.map((f) => {
@@ -763,7 +816,7 @@ async function openLaunchModal(id) {
   };
 
   m.innerHTML = `<div class="modal launch">
-    <div style="display:flex;align-items:center;gap:12px;margin-bottom:4px">${avatar(a, 36)}<div><h2>Open Claude Code</h2><div class="hint" style="margin:0">${E(a.label)}${a.profile && a.profile.email ? ' · ' + emailButton(a) : ''}</div></div></div>
+    <div class="launch-id">${avatar(a)}<div><h2>Open Claude Code</h2><div class="hint" style="margin:0">${E(a.label)}${a.profile && a.profile.email ? ' · ' + emailButton(a) : ''}</div></div></div>
     <p>Choose the folder to work in. Chats are saved per folder, so opening the same folder keeps its history.</p>
     <div class="row-inline" style="margin-bottom:10px">
       <input class="input" id="ffilter" placeholder="Filter folders…"/>
@@ -872,7 +925,11 @@ function refreshTip() { if (mouse.x >= 0) updateTip(document.elementFromPoint(mo
 function go(view, id) {
   state.view = view;
   if (id) state.detailId = id;
-  document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.view === view));
+  document.querySelectorAll('.nav-item').forEach((n) => {
+    const here = n.dataset.view === view;
+    n.classList.toggle('active', here);
+    if (here) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
+  });
   render(true);
   main.scrollTop = 0;
 }
@@ -931,10 +988,70 @@ function toast(msg, ms = 2600) {
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
+// ---------- dialogs ----------
+// Tally asks before something that can't be taken back with a click. Resolves to true or false.
+let closeAsk = null;
+function askUser({ title, text, ok = 'Continue', cancel = 'Cancel', danger = false }) {
+  if (closeAsk) closeAsk(false);
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-backdrop ask-backdrop';
+    back.innerHTML = `<div class="modal ask" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askText"><tally-pet pose="peek" state="wait"></tally-pet>
+      <h2 id="askTitle">${E(title)}</h2><p id="askText">${E(text)}</p>
+      <div class="modal-actions"><button class="btn" data-ask="no">${E(cancel)}</button><button class="btn primary ${danger ? 'danger' : ''}" data-ask="yes">${E(ok)}</button></div></div>`;
+    const focused = document.activeElement;
+    const behind = [$('.shell'), $('#modal')].filter((n) => !n.inert);
+    behind.forEach((n) => { n.inert = true; });
+    closeAsk = (yes) => {
+      closeAsk = null;
+      behind.forEach((n) => { n.inert = false; });
+      back.remove();
+      if (focused && focused.isConnected) focused.focus();
+      resolve(yes);
+    };
+    back.onclick = (e) => {
+      const b = e.target.closest('[data-ask]');
+      if (b || e.target === back) closeAsk(!!b && b.dataset.ask === 'yes');
+    };
+    document.body.append(back);
+    back.querySelector(danger ? '[data-ask="no"]' : '[data-ask="yes"]').focus();
+  });
+}
+
+// Escape does what a click next to the dialog does, so each one ends the way it should.
+function dismissModal() {
+  const m = $('#modal');
+  m.click();
+  if (m.hidden) return;
+  m.hidden = true;
+  m.innerHTML = '';
+  m.onclick = null;
+  m.ondblclick = null;
+}
+
+// The page behind a dialog can't be reached with the keyboard, and gets the focus back later.
+let focusedBefore = null;
+document.addEventListener('focusin', (e) => { if (!e.target.closest('#modal, .ask-backdrop')) focusedBefore = e.target; });
+
 // Dialogs are emptied at once when they close; what was removed fades out in a copy that
 // nothing can click or find.
 new MutationObserver((list) => {
   const m = $('#modal');
+  const shell = $('.shell');
+  if (!m.hidden && m.firstElementChild) {
+    const box = m.firstElementChild;
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const title = box.querySelector('h2');
+    if (title) box.setAttribute('aria-label', title.textContent);
+    const back = focusedBefore;
+    shell.inert = true;
+    focusedBefore = back;
+    if (!box.contains(document.activeElement)) { box.tabIndex = -1; box.focus({ preventScroll: true }); }
+  } else if (m.hidden && shell.inert && !closeAsk) {
+    shell.inert = false;
+    if (focusedBefore && focusedBefore.isConnected) focusedBefore.focus({ preventScroll: true });
+  }
   const box = list.flatMap((r) => [...r.removedNodes]).filter((n) => n.nodeType === 1 && n.classList.contains('modal')).pop();
   if (!m.hidden || !box || calmMotion.matches || document.hidden) return;
   const ghost = document.createElement('div');
@@ -943,8 +1060,7 @@ new MutationObserver((list) => {
   box.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
   ghost.append(box);
   document.body.append(ghost);
-  box.animate([{}, { transform: 'scale(0.98)' }], { duration: 140, easing: 'ease-in' });
-  ghost.animate([{}, { opacity: 0 }], { duration: 140, easing: 'ease-in' }).finished.finally(() => ghost.remove());
+  box.animate([{ clipPath: 'inset(-4px)' }, { clipPath: 'inset(48% 0)' }], { duration: 110, easing: 'steps(3)' }).finished.finally(() => ghost.remove());
 }).observe($('#modal'), { childList: true, attributes: true, attributeFilter: ['hidden'] });
 
 // ---------- events ----------
@@ -975,6 +1091,7 @@ document.addEventListener('click', async (e) => {
       case 'refresh': spinOnce(act); await tally.refresh(id); break;
       case 'folder': tally.openFolder(id); break;
       case 'back': go('overview'); break;
+      case 'petsay': talk.at++; $('#ovPet tally-pet').play('pet'); drawPet(state.accounts, historyGroups(state.accounts)); fillTimes($('#ovSay')); break;
       case 'sesscontinue': openSessionModal(id); break;
       case 'sessrename': openRenameModal(id); break;
       case 'sesscopyfolder': copySession(id, 'folder'); break;
@@ -991,7 +1108,7 @@ document.addEventListener('click', async (e) => {
       }
       case 'remove': {
         const a = acc(id);
-        if (confirm(`Remove “${a.label}” from Tally?\n\nThe Claude Code folder and its sign-in are not deleted.`)) {
+        if (await askUser({ title: 'Remove account?', text: `“${a.label}” leaves Tally. Its Claude Code folder and its sign-in are not deleted.`, ok: 'Remove', danger: true })) {
           await tally.removeAccount(id);
           go('overview');
         }
@@ -1011,10 +1128,10 @@ document.addEventListener('click', async (e) => {
   const sh = e.target.closest('[data-share-toggle]');
   if (sh) {
     const on = !state.settings.shareHistory;
-    const msg = on
-      ? 'Share chat history across all accounts?\n\nEach account\'s existing chats are merged into the main history and its chat folders are linked to it. Nothing is deleted; if two files clash, the older one is kept in a backup folder.\n\nClose all Claude Code windows first.'
-      : 'Stop sharing chat history?\n\nShared chats stay in the main account. The other accounts start with their own, empty history.';
-    if (!confirm(msg)) return;
+    const sure = on
+      ? { title: 'Share chat history?', text: 'Each account\'s existing chats are merged into the main history and its chat folders are linked to it. Nothing is deleted; if two files clash, the older one is kept in a backup folder.\n\nClose all Claude Code windows first.', ok: 'Share' }
+      : { title: 'Stop sharing?', text: 'Shared chats stay in the main account. The other accounts start with their own, empty history.', ok: 'Stop sharing' };
+    if (!await askUser(sure)) return;
     sh.classList.add('busy');
     const r = await tally.setSharedHistory(on);
     state.settings = r.settings;
@@ -1029,8 +1146,9 @@ document.addEventListener('click', async (e) => {
   if (tg) {
     const key = tg.dataset.toggle;
     state.settings = await tally.updateSettings({ [key]: !state.settings[key] });
-    tg.classList.toggle('on', !!state.settings[key]);
-    if (key === 'alwaysOnTop') $('#btnPin').classList.toggle('on', !!state.settings.alwaysOnTop);
+    flip(tg, state.settings[key]);
+    if (key === 'alwaysOnTop') showPin();
+    if (key === 'mascot') showPets();
     return;
   }
 
@@ -1039,13 +1157,24 @@ document.addEventListener('click', async (e) => {
     const key = sg.dataset.seg;
     const raw = sg.dataset.val;
     state.settings = await tally.updateSettings({ [key]: isNaN(Number(raw)) ? raw : Number(raw) });
-    sg.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === sg));
+    pick(sg);
     return;
   }
 
   const open = e.target.closest('[data-open]');
   if (open) go('detail', open.dataset.open);
 });
+
+// Marks the chosen option of a .seg.
+function pick(button) {
+  button.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === button); b.setAttribute('aria-pressed', String(b === button)); });
+}
+
+function showPin() {
+  $('#btnPin').classList.toggle('on', !!state.settings.alwaysOnTop);
+  $('#btnPin').setAttribute('aria-pressed', String(!!state.settings.alwaysOnTop));
+}
+const showPets = () => document.documentElement.classList.toggle('no-pets', state.settings.mascot === false);
 
 function spinOnce(btn) {
   btn.classList.add('spin');
@@ -1059,12 +1188,13 @@ $('#btnClose').onclick = () => tally.close();
 $('#btnRefreshAll').onclick = () => { spinOnce($('#btnRefreshAll')); tally.refreshAll(); };
 $('#btnPin').onclick = async () => {
   state.settings = await tally.updateSettings({ alwaysOnTop: !state.settings.alwaysOnTop });
-  $('#btnPin').classList.toggle('on', !!state.settings.alwaysOnTop);
+  showPin();
   if (state.view === 'settings') renderSettings();
 };
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'r') { e.preventDefault(); $('#btnRefreshAll').click(); }
-  if (e.key === 'Escape' && !$('#modal').hidden) { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+  if (closeAsk) { if (e.key === 'Escape') closeAsk(false); return; }
+  if (e.key === 'Escape' && !$('#modal').hidden) { dismissModal(); return; }
   if (e.key === 'Enter' && !$('#modal').hidden) {
     const g = $('#fgo');
     // Enter on a focused button, such as Cancel, presses that button.
@@ -1089,7 +1219,8 @@ document.addEventListener('visibilitychange', () => {
 (async function init() {
   const s = await tally.getState();
   Object.assign(state, s);
-  $('#btnPin').classList.toggle('on', !!state.settings.alwaysOnTop);
+  showPin();
+  showPets();
   render(true);
   setInterval(tick, 1000);
   setInterval(() => { if (state.view === 'sessions' && !document.hidden) loadSessions(); }, 5000);

@@ -22,8 +22,8 @@ const TallyBrain = (() => {
     const draw = () => {
       const signedIn = state.accounts.filter((a) => a.status !== 'signed_out');
       m.innerHTML = `<div class="modal brain-mem">
-        <h2>Project memory · ${E(folderName(folder))}</h2>
-        <p>Sent at the start of every chat in this folder so the model doesn't re-read the repo. Keep it short: architecture, conventions, decisions, gotchas.</p>
+        <h2>Project memory</h2>
+        <p><b>${E(folderName(folder))}</b><br/>Sent at the start of every chat in this folder so the model doesn't re-read the repo. Keep it short: architecture, conventions, decisions, gotchas.</p>
         <div class="hint" style="margin:0 0 8px">${mem.saved ? `Saved${mem.updatedAt ? ' <span data-ago="' + mem.updatedAt + '"></span>' : ''} · ${E(mem.source || 'user')}` : 'Not saved yet: this is a first draft from the project\'s files.'} · <b class="num" id="brainMemTok">${approxTokens(mem.text).toLocaleString('en-US')}</b> tokens approx.</div>
         <textarea class="input brain-mem-text" id="brainMemText" spellcheck="false">${E(mem.text)}</textarea>
         <div class="brain-mem-refresh">
@@ -53,7 +53,7 @@ const TallyBrain = (() => {
       b.disabled = true;
       let res;
       if (act === 'save') res = await B.saveMemory(folder, $('#brainMemText', m).value);
-      else if (act === 'reset') { if (!confirm('Reset this memory to a draft from the project files?')) { b.disabled = false; return; } res = await B.resetMemory(folder); }
+      else if (act === 'reset') { if (!await askUser({ title: 'Reset memory?', text: 'The saved memory of this project is replaced with a draft made from its files.', ok: 'Reset', danger: true })) { b.disabled = false; return; } res = await B.resetMemory(folder); }
       else if (act === 'export') res = await B.exportMemory(folder);
       else if (act === 'refresh') { b.textContent = 'Refreshing…'; res = await B.refreshMemory(folder, provider, provider === 'claude' ? ($('#brainMemAcc', m) || {}).value : null); }
       if (!res || !res.ok) { toast((res && res.error) || 'Something went wrong', 6000); b.disabled = false; if (act === 'refresh') b.textContent = 'Refresh'; return; }
@@ -81,12 +81,13 @@ const TallyBrain = (() => {
     const s = await B.routerSettings();
     const seg = (val) => ['haiku', 'sonnet', 'opus'].map((x) => `<button class="${s.defaultModel === x ? 'on' : ''}" data-brain="router-default" data-val="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('');
     box.innerHTML = `
-      <div class="set-row"><div class="l"><b>Model router</b><span>Suggests Haiku, Sonnet or Opus for each message. It only suggests: you always choose.</span></div><button class="toggle ${s.enabled ? 'on' : ''}" data-brain="router-toggle"></button></div>
+      <div class="set-row"><div class="l"><b>Model router</b><span>Suggests Haiku, Sonnet or Opus for each message. It only suggests: you always choose.</span></div>${switchHtml(s.enabled, 'data-brain="router-toggle"')}</div>
       <div class="set-row"><div class="l"><b>Default model</b><span>Used when nothing points to a cheaper or stronger one.</span></div><div class="seg">${seg()}</div></div>
       <div class="set-row"><div class="l"><b>Thresholds</b><span>Short simple asks up to this many characters go to Haiku; asks longer than the second go to Opus.</span></div>
         <div class="brain-nums"><label>Haiku ≤ <input class="input" type="number" id="brainHaiku" value="${s.haikuMaxChars}" min="50" max="5000"/></label><label>Opus ≥ <input class="input" type="number" id="brainOpus" value="${s.opusMinChars}" min="500" max="50000"/></label><button class="btn" data-brain="router-save">Save</button></div></div>
-      <div class="set-row"><div class="l"><b>Ask a local model when unsure</b><span>Uses Ollama to rate hard or easy when the rules land on the default. Stays on this computer.</span></div><button class="toggle ${s.useLocalClassifier ? 'on' : ''}" data-brain="router-local"></button></div>
+      <div class="set-row"><div class="l"><b>Ask a local model when unsure</b><span>Uses Ollama to rate hard or easy when the rules land on the default. Stays on this computer.</span></div>${switchHtml(s.useLocalClassifier, 'data-brain="router-local"')}</div>
       <div class="set-row"><div class="l"><b>Try it</b><span id="brainTryOut">Type a message to see the suggestion.</span></div><input class="input" id="brainTry" style="max-width:320px" placeholder="e.g. fix the typo in the README"/></div>`;
+    nameSwitches(box);
     const input = $('#brainTry');
     let timer;
     input.oninput = () => {
@@ -163,7 +164,7 @@ const TallyBrain = (() => {
     if (what === 'index-add') { const f = await B.pickFolder(); if (f) buildIndex(f); return; }
     if (what === 'index-build') { buildIndex(folder); return; }
     if (what === 'index-cancel') { B.cancelIndex(); return; }
-    if (what === 'index-remove') { if (confirm(`Remove the code index of ${folderName(folder)}?`)) { await B.removeIndex(folder); fillIndexes(); } return; }
+    if (what === 'index-remove') { if (await askUser({ title: 'Remove index?', text: `Claude can no longer search the code of ${folderName(folder)} through Tally until you index it again.`, ok: 'Remove', danger: true })) { await B.removeIndex(folder); fillIndexes(); } return; }
     if (what === 'memory') { openMemory(folder); return; }
     if (what === 'memory-add') { const f = await B.pickFolder(); if (f) { await openMemory(f); } return; }
     if (what === 'waste-refresh') { loadWaste(true); return; }
@@ -191,7 +192,7 @@ const TallyBrain = (() => {
     }
   }
 
-  const SUGGEST_ICON = { compact: '⤓', trim: '✂', split: '⇆', memory: '✎' };
+  const SUGGEST_ICON = { compact: ICONS.compact, trim: ICONS.minus, split: ICONS.branch, memory: ICONS.memory };
 
   function drawWaste() {
     const box = $('#brainWaste');
@@ -199,7 +200,7 @@ const TallyBrain = (() => {
     const w = st.waste;
     const head = `<h3>Where tokens go to re-reading <span>${w ? `last ${w.days} days · budget ${Fmt.tokens(w.budget)} · updated <span data-ago="${w.generatedAt}"></span>` : ''} <button class="btn hub-dash" data-brain="waste-refresh">${st.wasteLoading ? 'Reading chats…' : 'Refresh'}</button></span></h3>`;
     if (st.wasteError) { setHTML(box, head + `<div class="hint">${E(st.wasteError)}</div>`); return; }
-    if (!w) { setHTML(box, head + '<div class="hint">Reading your recent chats…</div>'); return; }
+    if (!w) { setHTML(box, head + `<div class="loading">${Pixel.counting()}Reading your recent chats…</div>`); return; }
     if (!w.chats.length) { setHTML(box, head + '<div class="hint">No recent chats to analyse.</div>'); return; }
     const t = w.totals;
     const tiles = `<div class="brain-tiles">
@@ -214,7 +215,7 @@ const TallyBrain = (() => {
       return `<div class="brain-chat" ${tipAttr(tip)}>
         <div class="brain-chat-top"><b>${E(c.title || 'Untitled chat')}</b><span class="hint" style="margin:0">${E(folderName(c.folder) || '')} · <span data-ago="${c.lastUsed}"></span></span>
           <span class="brain-chat-num"><b class="num">${Fmt.tokens(c.avoidable)}</b> avoidable</span><button class="btn hub-dash" data-brain="waste-open" data-id="${E(c.id)}" data-folder="${E(c.folder || '')}">Open in Chat</button></div>
-        ${c.suggestions.map((s) => `<div class="brain-sugg"><i>${SUGGEST_ICON[s.kind] || '•'}</i>${E(s.text)}</div>`).join('')}
+        ${c.suggestions.map((s) => `<div class="brain-sugg"><i>${SUGGEST_ICON[s.kind] || ICONS.bulb}</i>${E(s.text)}</div>`).join('')}
       </div>`;
     }).join('');
     setHTML(box, head + tiles + `<div class="brain-chats">${rows}</div>`);

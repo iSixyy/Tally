@@ -94,10 +94,16 @@ const Fmt = {
   level(p, meter) {
     const warn = (meter && meter.warning) || 75;
     const crit = (meter && meter.critical) || 90;
-    if (p == null) return '#6c6c7e';
-    if (p >= crit) return '#ff5d6c';
-    if (p >= warn) return '#ffb84d';
+    if (p == null) return '#6F877D';
+    if (p >= crit) return '#F2605A';
+    if (p >= warn) return '#F59A3D';
     return null; // use account color
+  },
+  // Ink or chalk for a letter on an account's colour, whichever has more contrast.
+  inkOn(hex) {
+    const part = (i) => { const v = parseInt(String(hex).slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const light = 0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5);
+    return (light + 0.05) / 0.0575 >= 0.93 / (light + 0.05) ? '#0E1614' : '#EEF2E6';
   },
   // Limits that say something about now: the account can be checked and the window hasn't reset.
   currentLimits(a) {

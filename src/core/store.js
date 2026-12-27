@@ -9,11 +9,15 @@ const crypto = require('crypto');
 const HOME = process.env.TALLY_HOME || os.homedir(); // TALLY_HOME: isolated test profiles only
 const DEFAULT_DIR = path.join(HOME, '.claude');
 const MANAGED_ROOT = path.join(HOME, '.claude-accounts');
-// Onyx theme palette: shaded whites first, then muted tones.
-const PALETTE = ['#F4F4F5', '#BDBDC4', '#8A8A94', '#D8CBB5', '#A9B9CB', '#BBADC9', '#A3C2B5', '#C9ADAD'];
-// Defaults of the first theme, mapped once to the onyx palette by position.
-const OLD_PALETTE = ['#FF8A5B', '#8B7CFF', '#3DD6B5', '#FFC857', '#5BB8FF', '#FF6FA8', '#A3E06B', '#C08BFF'];
-const THEME_VERSION = 2;
+// Account colours, in the order new accounts take them (the same list as in renderer/app.js).
+// Neighbours stay apart for colour-blind people and all of them read well on the slate.
+const PALETTE = ['#2DA8DE', '#B29E00', '#B75D8E', '#6E7E01', '#6378D6', '#BA6924', '#B682E2', '#1A9485'];
+// Defaults of earlier themes, mapped once to the current palette by position.
+const OLD_PALETTES = [
+  ['#FF8A5B', '#8B7CFF', '#3DD6B5', '#FFC857', '#5BB8FF', '#FF6FA8', '#A3E06B', '#C08BFF'],
+  ['#F4F4F5', '#BDBDC4', '#8A8A94', '#D8CBB5', '#A9B9CB', '#BBADC9', '#A3C2B5', '#C9ADAD'],
+];
+const THEME_VERSION = 3;
 
 const DEFAULT_SETTINGS = {
   interval: 300, // seconds between usage polls per account
@@ -25,6 +29,7 @@ const DEFAULT_SETTINGS = {
   terminal: 'cmd', // cmd | powershell
   alwaysOnTop: false,
   animations: 'system', // system (Windows' own setting) | on | off
+  mascot: true, // show Tally, the lemur
   discordPresence: false, // show in Discord whether Claude is working, and with which model and effort
   shareHistory: true, // every account reads and writes the same chat history
 };
@@ -103,12 +108,13 @@ class Store {
     }
   }
 
-  // Moves accounts still on a first-theme default color to the matching onyx tone.
+  // Moves accounts still on a default color of an earlier theme to the matching current one.
   migrateTheme() {
     if ((this.data.themeVersion || 1) >= THEME_VERSION) return;
     for (const a of this.data.accounts) {
-      const i = OLD_PALETTE.indexOf(String(a.color).toUpperCase());
-      if (i >= 0) a.color = PALETTE[i];
+      const color = String(a.color).toUpperCase();
+      const old = OLD_PALETTES.find((p) => p.includes(color));
+      if (old) a.color = PALETTE[old.indexOf(color)];
     }
     this.data.themeVersion = THEME_VERSION;
     if (this.data.accounts.length) this.save();

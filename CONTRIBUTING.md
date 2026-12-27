@@ -39,6 +39,9 @@ CI runs lint, tests on Windows and Linux, a Windows packaging build, and depende
 | `src/core/sharing.js` | Shared chat history (junctions, merge, backup) |
 | `src/core/store.js` | Account list, settings and cache |
 | `src/renderer/` | The UI (plain HTML/CSS/JS, no build step) |
+| `src/renderer/pixel.js`, `pixel.css` | The pixel kit: icons and tally meters drawn from text grids, colors, type and shared components |
+| `src/renderer/mascot.js` | Tally the lemur, and `Mascots.add()` for new mascots |
+| `src/renderer/scene.js` | The savannah on the Overview |
 
 ## Releasing (maintainers)
 

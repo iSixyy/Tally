@@ -6,7 +6,7 @@
 /* exported Hub */
 const Hub = (() => {
   const st = { tools: null, loading: false, spend: null, keys: null, spendLoading: false, ollama: null, settings: null };
-  const TOOL_COLORS = { codex: '#F4F4F5', gemini: '#A9B9CB', cursor: '#BDBDC4', windsurf: '#A3C2B5' };
+  const COLOR = '#A9BAB0'; // other tools are drawn in chalk: the eight colours belong to accounts
   const KEY_FOR = { anthropic: 'anthropic-admin', openai: 'openai-admin', openrouter: 'openrouter', claudeapi: 'anthropic-api' };
   const KEY_NAME = { claudeapi: 'Anthropic API (summaries)' };
   const KEY_HELP = {
@@ -58,9 +58,9 @@ const Hub = (() => {
 
   const downloadButton = (id) => {
     const d = guidesCache && guidesCache[id] && guidesCache[id].download;
-    return d ? `<button class="btn primary" data-act="hubdownload" data-id="${id}" title="${E(d.hint || '')}">${ICONS.import}Download</button>` : '';
+    return d ? `<button class="btn" data-act="hubdownload" data-id="${id}" title="${E(d.hint || '')}">${ICONS.import}Download</button>` : '';
   };
-  const guideButton = (id, primary) => `<button class="btn ${primary ? 'primary' : 'hub-dash'}" data-act="hubguide" data-id="${id}">${primary ? 'How to set up' : 'Guide'}</button>`;
+  const guideButton = (id, only) => `<button class="btn ${only ? '' : 'ghost'}" data-act="hubguide" data-id="${id}">${only ? 'How to set up' : 'Guide'}</button>`;
 
   // ---------- coding tools ----------
   async function loadTools() {
@@ -80,18 +80,18 @@ const Hub = (() => {
     const w = l.primary;
     const span = w.windowMinutes >= 1440 ? `${Math.round(w.windowMinutes / 1440)}-day` : w.windowMinutes ? `${Math.round(w.windowMinutes / 60)}-hour` : '';
     const reset = w.resetsAt ? ` · resets ${E(Fmt.resetDay(new Date(w.resetsAt).toISOString()))}` : '';
-    const color = Fmt.level(w.usedPercent) || '#E4E4E7';
+    const color = Fmt.level(w.usedPercent) || COLOR;
     const plan = l.plan ? l.plan.charAt(0).toUpperCase() + l.plan.slice(1) + ' plan' : 'Plan';
     return `<div class="bar-row" style="margin-top:12px"><div class="top"><span>${E(plan)}${span ? ' · ' + span + ' window' : ''}</span><b class="num">${Fmt.pct(w.usedPercent)}%</b></div>
       ${bar(w.usedPercent, color, tipHtml('Plan limit (from Codex logs)', [[color, 'Used', Fmt.pct(w.usedPercent) + '%']], `As of <span data-ago="${l.at}"></span>${reset}`))}</div>`;
   }
 
   function toolCard(t) {
-    const color = TOOL_COLORS[t.id] || '#E4E4E7';
+    const color = COLOR;
     const status = t.installed ? (t.lastActivity ? `Last active <span data-ago="${t.lastActivity}"></span>` : 'Installed') : 'Not found on this computer';
-    const head = `<div class="card-head"><div class="avatar" style="background:${color}">${E(t.name.charAt(0))}</div>
+    const head = `<div class="card-head"><div class="avatar" style="--c:${color}">${E(t.name.charAt(0))}</div>
       <div class="card-title"><div class="name">${E(t.name)}</div><div class="email">${status}</div></div>
-      ${t.installed ? guideButton(t.id, false) : ''}<button class="btn hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">Dashboard</button></div>`;
+      ${t.installed ? guideButton(t.id, false) : ''}<button class="btn ghost hub-dash" data-act="hubopen" data-url="${E(t.dashboard)}" title="Open its usage dashboard">${ICONS.external}Dashboard</button></div>`;
     if (!t.installed) return `<div class="card hub-tool off" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div>
       <div class="hub-actions">${downloadButton(t.id)}${guideButton(t.id, !downloadButton(t.id))}</div></div>`;
     if (t.kind === 'presence') return `<div class="card hub-tool" style="--c:${color}">${head}<div class="hint" style="margin:14px 0 0">${E(t.note)}</div></div>`;
@@ -101,7 +101,7 @@ const Hub = (() => {
     const chart = days.map((d, i) => {
       const tip = tipHtml(new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }),
         [[color, 'Tokens', Fmt.tokens(d.total)], ['', 'Output', Fmt.tokens(d.output)], ['', 'Turns', String(d.turns)]]);
-      return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="height:${Math.max(2, (d.total / dayMax) * 100)}%;background:linear-gradient(180deg,${color},${color}55)"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
+      return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="--v:${((d.total / dayMax) * 100).toFixed(1)}%;background:${d.total ? color : 'var(--line)'}"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
     }).join('');
     return `<div class="card hub-tool" style="--c:${color}">${head}
       <div class="hub-stats">
@@ -120,7 +120,7 @@ const Hub = (() => {
   function drawTools() {
     const el = $('#hubTools');
     if (!el) return;
-    if (!st.tools) { setHTML(el, '<div class="hint">Looking for AI tools…</div>'); return; }
+    if (!st.tools) { setHTML(el, `<div class="loading">${Pixel.counting()}Looking for AI tools…</div>`); return; }
     setHTML(el, `<div class="grid">${st.tools.map(toolCard).join('')}</div>`);
     fillTimes(el);
   }
@@ -138,16 +138,16 @@ const Hub = (() => {
 
   function spendCard(p) {
     const status = p.connected ? (p.at ? `Updated <span data-ago="${p.at}"></span>` : 'Connected') : 'Not connected';
-    const head = `<div class="card-head"><div class="avatar" style="background:#BDBDC4">$</div>
+    const head = `<div class="card-head"><div class="avatar" style="--c:${COLOR}">$</div>
       <div class="card-title"><div class="name">${E(p.name)}</div><div class="email">${status}</div></div>
-      <button class="btn hub-dash" data-act="hubopen" data-url="${E(p.dashboard)}">Dashboard</button></div>`;
+      <button class="btn ghost hub-dash" data-act="hubopen" data-url="${E(p.dashboard)}">${ICONS.external}Dashboard</button></div>`;
     if (!p.connected) {
       return `<div class="card hub-tool off">${head}<div class="hint" style="margin:14px 0 0">${E(KEY_HELP[p.id])}</div>
-        <div class="hub-actions"><button class="btn primary" data-act="hubkey" data-id="${p.id}">Connect</button><button class="btn" data-act="hubguide" data-id="${p.id}">How to get a key</button></div></div>`;
+        <div class="hub-actions"><button class="btn" data-act="hubkey" data-id="${p.id}">${ICONS.plug}Connect</button><button class="btn ghost" data-act="hubguide" data-id="${p.id}">How to get a key</button></div></div>`;
     }
     const until = p.dataUntil ? new Date(p.dataUntil).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
     const body = p.error
-      ? `<div class="hint" style="margin:14px 0 0;color:#ff8f99">${E(p.error)}</div>`
+      ? `<div class="err-line">${ICONS.alert}<span>${E(p.error)}</span></div>`
       : `<div class="hub-stats" style="grid-template-columns:repeat(2,1fr)">
           <div><span>Today (UTC)</span><b class="num">${money(p.today)}</b></div>
           <div><span>This month</span><b class="num">${money(p.month)}</b></div></div>
@@ -162,7 +162,7 @@ const Hub = (() => {
     const el = $('#hubSpend');
     if (!el) return;
     if (!st.spend) { setHTML(el, '<div class="hint">Loading…</div>'); return; }
-    const warn = st.keys && !st.keys.secure ? '<div class="hint" style="color:#ff8f99">Secure storage is not available on this computer, so keys cannot be saved.</div>' : '';
+    const warn = st.keys && !st.keys.secure ? `<div class="err-line" style="margin:0 0 12px">${ICONS.alert}<span>Secure storage is not available on this computer, so keys cannot be saved.</span></div>` : '';
     setHTML(el, warn + `<div class="grid">${st.spend.map(spendCard).join('')}</div>`);
     fillTimes(el);
   }
@@ -204,7 +204,7 @@ const Hub = (() => {
     const o = st.ollama;
     if (!o) { setHTML(el, '<div class="hint">Checking…</div>'); return; }
     const url = (st.settings && st.settings.ollamaUrl) || o.url || '';
-    const head = `<div class="card-head"><div class="avatar" style="background:#E4E4E7">O</div>
+    const head = `<div class="card-head"><div class="avatar" style="--c:${COLOR}">O</div>
       <div class="card-title"><div class="name">Ollama ${o.version ? `<span class="hint" style="margin:0">v${E(o.version)}</span>` : ''}</div><div class="email">${E(url)}</div></div>
       <span class="hub-pill ${o.running ? 'ok' : ''}">${o.running ? 'Running' : 'Not running'}</span></div>`;
     const loaded = new Map((o.loaded || []).map((m) => [m.name, m]));
@@ -308,7 +308,7 @@ const Hub = (() => {
     const s = smart.status;
     let text;
     if (smart.progress && !smart.progress.finished) text = `Indexing chats… ${smart.progress.done || 0} of ${smart.progress.total || 0} <button class="btn hub-dash" data-act="hubsmartcancel">Stop</button>`;
-    else if (smart.error) text = `<span style="color:#ff8f99">${E(smart.error)}</span> Plain text search is used.`;
+    else if (smart.error) text = `<span class="bad">${E(smart.error)}</span> Plain text search is used.`;
     else if (s && s.indexed && s.model === s.embedModel) text = `Smart search on · ${s.indexed} chats indexed with ${E(s.model)}. <button class="btn hub-dash" data-act="hubsmartbuild">Update index</button>`;
     else text = `Smart search needs an index of your chats, made on this computer with ${E((s && s.embedModel) || 'an embedding model')}. <button class="btn hub-dash" data-act="hubsmartbuild">Build index</button>`;
     setHTML(el, `<div class="hint hub-smart">${text}</div>`);
@@ -429,7 +429,7 @@ const Hub = (() => {
     }
     if (act === 'hubkey') { keyModal(el.dataset.id); return true; }
     if (act === 'hubkeydel') {
-      if (confirm('Disconnect this provider? The saved key is deleted.')) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }
+      if (await askUser({ title: 'Disconnect?', text: 'The saved key is deleted from this computer.', ok: 'Disconnect', danger: true })) { await tally.hub.deleteKey(KEY_FOR[el.dataset.id]); loadSpend(true); }
       return true;
     }
     return false;

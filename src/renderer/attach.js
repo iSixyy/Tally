@@ -1,5 +1,5 @@
 'use strict';
-/* global $, E, ICONS, setHTML, toast, state */
+/* global $, E, ICONS, Pixel, setHTML, toast, state */
 // Files attached to the message being written: picking, dropping, pasting, previews and
 // warnings. Kept apart from chat.js, which only asks for the files when it sends.
 const Attach = (() => {
@@ -72,9 +72,6 @@ const Attach = (() => {
     try { return { ...out, data: await part.arrayBuffer() }; } catch { throw new Error(`${out.name} could not be read. Folders can't be attached.`); }
   }
 
-  const CLIP = '<svg viewBox="0 0 24 24"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.6"/></svg>';
-  const FILE = '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
-  const CROSS = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>';
 
   // o: { call(fn, ...args), pathOf(file), ready(), model(), target(), changed(), errText(e) }
   // Works inside #chatComposer: the tray goes on top of the text box and the paper clip at the
@@ -106,14 +103,14 @@ const Attach = (() => {
       const box = document.querySelector('#chatComposer .cp-composer');
       if (!box) return;
       if (!$('#chatFiles')) box.insertAdjacentHTML('afterbegin', '<div class="cp-files" id="chatFiles"><div class="cp-notes" role="alert"></div><div class="cp-file-row"></div></div>');
-      if (!$('#chatClip')) box.querySelector('.cp-composer-bar').insertAdjacentHTML('afterbegin', `<button class="cp-clip" id="chatClip" data-attach="pick" title="Attach files (you can also paste or drop them)" aria-label="Attach files">${CLIP}</button>`);
+      if (!$('#chatClip')) box.querySelector('.cp-composer-bar').insertAdjacentHTML('afterbegin', `<button class="cp-clip" id="chatClip" data-attach="pick" title="Attach files (you can also paste or drop them)" aria-label="Attach files">${ICONS.clip}</button>`);
       $('#chatClip').disabled = !o.ready();
       const model = o.model();
-      patch($('#chatFiles .cp-notes'), notes.map((x) => ({ key: x.key, cls: 'cp-filenote', title: '', html: `${ICONS.alert}<span>${E(x.text)}</span><button data-attach="dismiss" data-key="${x.key}" title="Dismiss" aria-label="Dismiss">${CROSS}</button>` })));
+      patch($('#chatFiles .cp-notes'), notes.map((x) => ({ key: x.key, cls: 'cp-filenote', title: '', html: `${ICONS.alert}<span>${E(x.text)}</span><button data-attach="dismiss" data-key="${x.key}" title="Dismiss" aria-label="Dismiss">${ICONS.x}</button>` })));
       patch($('#chatFiles .cp-file-row'), files.map((f) => {
         const bad = problem(f, model);
         return { key: f.key, cls: `cp-file${bad ? ' bad' : ''}${f.loading ? ' loading' : ''}`, title: bad || f.name,
-          html: `${f.thumb ? `<img src="${E(f.thumb)}" alt=""/>` : `<i>${f.loading ? '<i class="cr-spin"></i>' : FILE}</i>`}<span><b>${E(f.name)}</b><em>${E(detail(f, bad))}</em></span>${f.loading ? '' : `<button data-attach="remove" data-key="${f.key}" title="Remove" aria-label="Remove ${E(f.name)}">${CROSS}</button>`}` };
+          html: `${f.thumb ? `<img src="${E(f.thumb)}" alt=""/>` : `<i>${f.loading ? Pixel.counting() : ICONS.file}</i>`}<span><b>${E(f.name)}</b><em>${E(detail(f, bad))}</em></span>${f.loading ? '' : `<button data-attach="remove" data-key="${f.key}" title="Remove" aria-label="Remove ${E(f.name)}">${ICONS.x}</button>`}` };
       }));
     }
 
@@ -172,7 +169,7 @@ const Attach = (() => {
       const p = $('#chatPane');
       if (!p) return;
       if (on && !p.querySelector('.cp-drop')) {
-        p.insertAdjacentHTML('beforeend', `<div class="cp-drop" aria-hidden="true"><div>${CLIP}<b>Drop to attach</b><span>Images, PDFs, text and code</span></div></div>`);
+        p.insertAdjacentHTML('beforeend', `<div class="cp-drop" aria-hidden="true"><div><tally-pet state="wave"></tally-pet><b>Drop to attach</b><span>Images, PDFs, text and code</span></div></div>`);
         void p.offsetWidth; // so the first time fades in too
       }
       p.classList.toggle('dropping', on);

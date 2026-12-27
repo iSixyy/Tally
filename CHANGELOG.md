@@ -4,6 +4,26 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-28
+
+A new look, drawn pixel by pixel, and Tally the lemur.
+
+### Added
+- **Tally, the mascot:** a ring-tailed lemur that keeps count with its tail. Each of the five dark rings lights up for every 20% of a limit. It is on the Overview, on top of the chat box, in dialogs and on the update notice, and in a chat it shows what Claude is doing: thinking, writing, using a tool or waiting for your permission. Turn it off in Settings → **Show Tally**.
+
+### Changed
+- **Pixel style on every page,** in place of the liquid glass: hand-drawn icons, pixel lettering for titles and numbers, and a savannah on the Overview that follows the time of day. The drawing stays sharp at any Windows scale.
+- **Limits are counted in tally marks:** four strokes and the one that crosses them.
+- **Tray icon:** a tally with a stroke for every 20% of your highest limit, in place of the ring.
+- **Account colors:** eight new ones that are easier to tell apart, also with color blindness. Accounts that still had a default color move to the matching new one.
+- Questions such as removing an account or deleting a chat open inside Tally, not in a Windows box.
+
+### Fixed
+- Escape closes a dialog the same way as a click outside it, and the focus goes back to where it was.
+- The quick switch shortcut no longer replaces a dialog that is open.
+- Closing the "Tally is ready" notice of the portable version keeps it closed.
+- The text boxes for prompts and project memory open at their full height.
+
 ## [1.11.0] - 2026-12-26
 
 Tally in your Discord profile.
