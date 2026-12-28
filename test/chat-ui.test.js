@@ -268,3 +268,26 @@ test('the subagents chip adds up tokens, re-read share, tool calls and cost; the
   assert.equal(ChatUI.usdText(12.6), '$13');
   assert.equal(ChatUI.usdText(0), '$0.00');
 });
+
+test('what Claude Code says about a model is shown in the language of the app', () => {
+  // As version 2.1.358 sends them.
+  const says = {
+    'Opus 5.6 · For complex work and everyday tasks': 'Opus 5.6 · Para trabajo complejo y el día a día',
+    'Fable 5.2 · For your toughest challenges': 'Fable 5.2 · Para tus retos más difíciles',
+    'Sonnet 5.6 · Most efficient for simpler tasks': 'Sonnet 5.6 · El más eficiente para tareas sencillas',
+    'Haiku 5.5 · Fastest for quick answers': 'Haiku 5.5 · El más rápido para respuestas cortas',
+    'Newer version available · select Opus for Opus 5.6': 'Hay una versión más nueva · elige Opus para usar Opus 5.6',
+    'Sonnet 4.6 with 1M context · Draws from usage credits · $3/$15 per Mtok': 'Sonnet 4.6 con 1M de contexto · Gasta créditos de uso · 3 $/15 $ por millón de tokens',
+    'For complex work and everyday tasks (claude-opus-4-6[1m])': 'Para trabajo complejo y el día a día (claude-opus-4-6[1m])',
+    'Use the default model (currently Opus 5.6) · $0.10/$0.50 per Mtok': 'Usa el modelo por defecto (ahora Opus 5.6) · 0,10 $/0,50 $ por millón de tokens',
+    'Billed to your API key': 'Se cobra en tu clave API',
+    'Something new · For your toughest challenges': 'Something new · Para tus retos más difíciles',
+    'two\nlines (claude-x) {name}': 'two\nlines (claude-x) {name}',
+  };
+  const page = pageScript('chat.js', '({ I18N, ChatUI })');
+  page.I18N.add('es', require('../src/i18n/es'));
+  for (const text of Object.keys(says)) assert.equal(page.ChatUI.modelAbout(text), text);
+  page.I18N.use('es');
+  for (const [text, spanish] of Object.entries(says)) assert.equal(page.ChatUI.modelAbout(text).replaceAll('\u00a0', ' '), spanish);
+  assert.equal(page.ChatUI.modelAbout(undefined), '', 'the page shows the id instead');
+});

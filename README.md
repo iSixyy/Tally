@@ -117,7 +117,7 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 
 - **Project memory:** a short note per project, sent at the start of each Tally chat so Claude doesn't re-read the repository.
 - **Code index:** a local index of a project that Claude Code searches through the Tally MCP server, getting snippets instead of whole files. It skips `.gitignore`d, binary, large and private files such as `.env` and keys.
-- **Model suggestion:** while you write the first message, Tally suggests a lighter or stronger model, and the effort that fits it, from simple rules. It never changes your choice unless you press **Use it**.
+- **Model suggestion:** while you write the first message, Tally suggests a lighter or stronger model, and the effort that fits it, from simple rules that know English and Spanish. It never changes your choice unless you press **Use it**.
 - **Brief answers and diffs:** see [How Claude answers](#how-claude-answers).
 - **Pictures at 1568 px:** Tally resizes each picture you attach to 1568 px on its long edge before sending. On models that read high-resolution images, a bigger picture costs more tokens (up to 4,784 per picture); on other models the resize mainly makes the upload smaller.
 - **Local summaries and titles:** see [Keeping context small](#keeping-context-small).
@@ -175,6 +175,7 @@ After switching accounts, **Continue last** and **Pick a chat** show the same co
 ## Privacy and tokens
 
 - Sign-in tokens are read from each account's `.credentials.json` and stay in the main process. They are only sent to `api.anthropic.com` and `platform.claude.com`, to read your usage and renew the sign-in. Chats never use them: Claude Code signs in by itself.
+- To notice that someone else signed in to an account folder, Tally keeps a short one-way code of who it was. It can't be turned back into an account.
 - If an account's access token has **expired**, Tally renews it and writes the new tokens back so Claude Code keeps working. You can turn this off in Settings; Claude Code then renews it the next time you use that account.
 - API keys, bot tokens and webhooks are encrypted with Windows before they are saved, and each one is only sent to its own service.
 - **Show in Discord** is off by default. When it is on, Tally tells the Discord app on this computer whether Claude is working in a Tally chat and with which model and effort, and your Discord profile shows it. Chats, folders, accounts and usage are never shared.

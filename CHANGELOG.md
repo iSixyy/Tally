@@ -4,6 +4,17 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-28
+
+Fixes: accounts that changed hands while Tally was closed, the keyboard focus, and texts about models that were only in English.
+
+### Fixed
+- If you signed in to an account folder as someone else while Tally was closed, it no longer opens with the email, plan and limits of the previous person, and a wait that Anthropic gave to that person no longer counts for you.
+- The keyboard focus stays on its button when new data arrives, and goes back to it when you close a dialog. It was lost each time that part of the page was drawn again, every few seconds while Claude worked.
+- In Spanish, the descriptions in the model menu are in Spanish too, with prices written the Spanish way.
+- The model menu no longer runs past the right edge of the window.
+- **Model suggestion** also understands messages written in Spanish. It only knew English words, so it took almost any request in Spanish for a simple one and suggested Haiku, also for difficult work.
+
 ## [1.13.1] - 2026-12-28
 
 Two fixes: the Start menu shortcut of the single-file version, and the email and plan shown after signing in as someone else.

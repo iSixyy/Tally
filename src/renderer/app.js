@@ -37,13 +37,24 @@ function countMeters(el, before) {
   });
 }
 
-// Replace markup only when it changed, so hover and scroll survive live updates.
+// The control that took the place of one that was drawn again.
+function sameControl(el) {
+  if (el.isConnected) return el;
+  const selector = Fmt.selectorOf(el);
+  return selector ? document.querySelector(selector) : null;
+}
+
+// Replace markup only when it changed, so hover and scroll survive live updates. The keyboard
+// focus stays on its control; not in a text field, where what was being typed is gone.
 function setHTML(el, html) {
   if (!el || el._html === html) return false;
+  const focused = el.contains(document.activeElement) && !document.activeElement.matches('input, textarea') ? document.activeElement : null;
   const animate = !calmMotion.matches && !document.hidden;
   const before = animate && el._html != null ? [...el.querySelectorAll(METERS)].map(meterValue) : null;
   el._html = html;
   el.innerHTML = html;
+  const again = focused && sameControl(focused);
+  if (again) again.focus({ preventScroll: true });
   if (animate) countMeters(el, before);
   return true;
 }
@@ -995,6 +1006,12 @@ function toast(msg, ms = 2600) {
 }
 
 // ---------- dialogs ----------
+// After a dialog, the focus goes back to the control that had it; if that is gone, to the page in the menu.
+function giveFocusBack(el) {
+  const to = el && (sameControl(el) || $('.nav-item.active'));
+  if (to) to.focus({ preventScroll: true });
+}
+
 // Tally asks before something that can't be taken back with a click. Resolves to true or false.
 let closeAsk = null;
 function askUser({ title, text, ok = tr('Continue'), cancel = tr('Cancel'), danger = false }) {
@@ -1012,7 +1029,7 @@ function askUser({ title, text, ok = tr('Continue'), cancel = tr('Cancel'), dang
       closeAsk = null;
       behind.forEach((n) => { n.inert = false; });
       back.remove();
-      if (focused && focused.isConnected) focused.focus();
+      giveFocusBack(focused);
       resolve(yes);
     };
     back.onclick = (e) => {
@@ -1056,7 +1073,7 @@ new MutationObserver((list) => {
     if (!box.contains(document.activeElement)) { box.tabIndex = -1; box.focus({ preventScroll: true }); }
   } else if (m.hidden && shell.inert && !closeAsk) {
     shell.inert = false;
-    if (focusedBefore && focusedBefore.isConnected) focusedBefore.focus({ preventScroll: true });
+    giveFocusBack(focusedBefore);
   }
   const box = list.flatMap((r) => [...r.removedNodes]).filter((n) => n.nodeType === 1 && n.classList.contains('modal')).pop();
   if (!m.hidden || !box || calmMotion.matches || document.hidden) return;
