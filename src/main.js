@@ -241,7 +241,7 @@ function showToast({ title, body, icon = logoIcon(256), buttons = [], stay = fal
   n.on('click', () => { toasts.delete(n); onClick(); });
   n.on('action', (e) => { toasts.delete(n); if (onButton) onButton(e.actionIndex); });
   n.show();
-  fixShortcut(); // Electron has just written it
+  setTimeout(fixShortcut, 5000); // Electron writes it a moment later, in the background
   return { close };
 }
 
@@ -615,6 +615,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  fixShortcut(); // the last notification may be too recent
   if (v12) v12.stop();
   if (discord) discord.stop();
   if (chatEngine) chatEngine.stop();
