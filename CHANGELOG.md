@@ -6,6 +6,7 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ### Fixed
 - After signing in to an account folder as someone else, the new email and plan show at the next check instead of up to 30 minutes later.
+- The "Tally" shortcut in the Start menu now opens the `Tally.exe` you keep. It pointed at a temporary folder and stopped working when Tally was closed.
 
 ## [1.13.0] - 2026-12-28
 

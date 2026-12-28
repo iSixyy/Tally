@@ -15,6 +15,7 @@ const sessions = require('./core/sessions');
 const { LocalUsage } = require('./core/localUsage');
 const { AccountMonitor } = require('./core/monitor');
 const { watchAlerts } = require('./core/alerts');
+const { shortcutTarget } = require('./core/shortcut');
 const api = require('./core/api');
 const projects = require('./core/projects');
 const aiHub = require('./hub');
@@ -33,7 +34,8 @@ const gotLock = !!CAPTURE || app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else app.on('second-instance', () => showWindow());
 
-app.setAppUserModelId('local.tally.monitor');
+const APP_ID = 'local.tally.monitor';
+app.setAppUserModelId(APP_ID);
 app.setToastActivatorCLSID('{37245E5C-3760-419D-B4A4-2B79EFE8F63E}'); // else Windows gets a new one on every start
 // Isolated profile for testing; never set in normal use.
 if (process.env.TALLY_USER_DATA) app.setPath('userData', process.env.TALLY_USER_DATA);
@@ -239,7 +241,20 @@ function showToast({ title, body, icon = logoIcon(256), buttons = [], stay = fal
   n.on('click', () => { toasts.delete(n); onClick(); });
   n.on('action', (e) => { toasts.delete(n); if (onButton) onButton(e.actionIndex); });
   n.show();
+  setTimeout(fixShortcut, 5000); // Electron writes it a moment later, in the background
   return { close };
+}
+
+function fixShortcut() {
+  if (process.platform !== 'win32') return;
+  const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tally.lnk');
+  try {
+    if (!fs.existsSync(file)) return;
+    const target = shortcutTarget(shell.readShortcutLink(file).target);
+    if (target) shell.writeShortcutLink(file, 'update', { target, cwd: path.dirname(target), icon: target, iconIndex: 0, appUserModelId: APP_ID });
+  } catch (e) {
+    console.error('shortcut not updated', e);
+  }
 }
 
 function notifyLimit(acc, l, level) {
@@ -594,11 +609,13 @@ app.whenReady().then(() => {
   createWindow();
   if (!CAPTURE) discord.setEnabled(store.settings.discordPresence);
   if (!CAPTURE) createTray();
+  fixShortcut(); // an earlier version or run may have left it broken
   for (const acc of store.accounts) startMonitor(acc);
 });
 
 app.on('before-quit', () => {
   quitting = true;
+  fixShortcut(); // the last notification may be too recent
   if (v12) v12.stop();
   if (discord) discord.stop();
   if (chatEngine) chatEngine.stop();
