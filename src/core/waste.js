@@ -8,6 +8,9 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const { isLabel } = require('./chat/attachments');
+const I18N = require('./i18n');
+
+const { tr } = I18N;
 
 const DAY = 24 * 3600 * 1000;
 const SLICE = 4 * 1024 * 1024;
@@ -117,20 +120,15 @@ async function analyze(file, { budget = DEFAULT_BUDGET } = {}) {
 function suggestionsFor(c, budget) {
   const out = [];
   if (c.maxContext > 2 * budget && c.turns >= 15) {
-    out.push({ kind: 'compact', text: `Each message re-read up to ${fmt(c.maxContext)} tokens. Compact it or start a fresh chat from a summary; a ${fmt(budget)} budget would have avoided about ${fmt(c.avoidable)}.` });
+    out.push({ kind: 'compact', text: tr('Each message re-read up to {n} tokens. Compact it or start a fresh chat from a summary; a {budget} budget would have avoided about {avoidable}.', { n: I18N.about(c.maxContext), budget: I18N.about(budget), avoidable: I18N.about(c.avoidable) }) });
   }
   const big = c.topTools.find((t) => t.tokens >= 8000);
-  if (big) out.push({ kind: 'trim', text: `A ${big.tool} output of about ${fmt(big.tokens)} tokens stayed in the context and was re-read every message after it. Trim long outputs, or let the model fetch snippets with Tally's search_code.` });
-  if (c.turns >= 80) out.push({ kind: 'split', text: `${c.turns} replies in one chat. Split work into shorter chats that start from the project memory.` });
-  if (c.rereadRatio >= 0.9 && c.cacheRead >= 2e6) out.push({ kind: 'memory', text: 'Almost everything sent was old context. A curated project memory lets new chats start small.' });
+  if (big) out.push({ kind: 'trim', text: tr("A {tool} output of about {n} tokens stayed in the context and was re-read every message after it. Trim long outputs, or let the model fetch snippets with Tally's search_code.", { tool: big.tool, n: I18N.about(big.tokens) }) });
+  if (c.turns >= 80) out.push({ kind: 'split', text: tr('{n} replies in one chat. Split work into shorter chats that start from the project memory.', { n: I18N.number(c.turns) }) });
+  if (c.rereadRatio >= 0.9 && c.cacheRead >= 2e6) out.push({ kind: 'memory', text: tr('Almost everything sent was old context. A curated project memory lets new chats start small.') });
   return out;
 }
 
-function fmt(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e3) return Math.round(n / 1e3) + 'K';
-  return String(Math.round(n));
-}
 
 /**
  * Builds the report for the chat folders given (real `projects` folders, deduplicated).

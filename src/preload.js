@@ -2,7 +2,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Shared constants come from the main process (core/pricing.js: current model ids;
-// core/chat/answers.js: answer styles). A sandboxed preload cannot require app files.
+// core/chat/answers.js: answer styles; the language now in use). A sandboxed preload cannot
+// require app files.
 const shared = ipcRenderer.sendSync('app:shared');
 
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
@@ -10,8 +11,10 @@ const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 contextBridge.exposeInMainWorld('tally', {
   currentModels: shared.currentModels,
   answerStyles: shared.answerStyles,
+  language: shared.language,
   getState: invoke('state:get'),
   updateSettings: invoke('settings:update'),
+  setLanguage: invoke('settings:language'),
   setSharedHistory: invoke('history:set-shared'),
   discover: invoke('account:discover'),
   importAccount: invoke('account:import'),
@@ -88,6 +91,8 @@ contextBridge.exposeInMainWorld('tally', {
     image: invoke('chat:image'),
     fileImage: invoke('chat:file-image'),
     showImage: invoke('chat:show-image'),
+    openFile: invoke('chat:open-file'),
+    editor: invoke('chat:editor'),
     rename: invoke('chat:rename'),
     remove: invoke('chat:remove'),
     routeSuggest: invoke('chat:route-suggest'),
@@ -96,6 +101,9 @@ contextBridge.exposeInMainWorld('tally', {
     setAnswers: invoke('chat:set-answers'),
     editSummary: invoke('chat:edit-summary'),
     exportMarkdown: invoke('chat:export'),
+    // What "/" and "@" offer in the text box.
+    commands: invoke('chat:commands'),
+    files: invoke('chat:files'),
     // Files attached to a message; the path lets Claude Code read a long file in parts.
     attach: invoke('chat:attach'),
     detach: invoke('chat:detach'),
@@ -104,6 +112,9 @@ contextBridge.exposeInMainWorld('tally', {
     settings: invoke('chat:settings'),
     setSettings: invoke('chat:settings-set'),
     onEvent: (fn) => ipcRenderer.on('chat:event', (_e, ev) => fn(ev)),
+    // Tells which chat is on screen, so Tally only notifies about the others.
+    onScreen: (id) => ipcRenderer.send('chat:on-screen', id || null),
+    onShow: (fn) => ipcRenderer.on('chat:show', (_e, id) => fn(id)),
   },
   // AI Hub page (src/hub.js)
   hub: {

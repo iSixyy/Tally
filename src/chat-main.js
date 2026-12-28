@@ -8,6 +8,7 @@ const { Readable } = require('stream');
 const { shell, protocol, dialog, BrowserWindow } = require('electron');
 const { partOf } = require('./core/chat/images');
 const { ChatManager } = require('./core/chat/manager');
+const { ChatNotices } = require('./core/chat/notices');
 const { Secrets } = require('./core/secrets');
 const sessions = require('./core/sessions');
 const { findTranscript } = require('./core/handoff');
@@ -15,19 +16,35 @@ const { real } = require('./core/sharing');
 const ollama = require('./core/ollama');
 const { CURRENT_MODELS } = require('./core/pricing');
 const { STYLES: ANSWER_STYLES } = require('./core/chat/answers');
+const { findEditor, linkTo, localFile } = require('./core/chat/openFile');
+const I18N = require('./core/i18n');
+
+const { tr } = I18N;
 
 // A chat title as a file name: no characters Windows refuses, short enough for the dialog.
-const fileName = (title) => String(title || 'Chat').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Chat';
+const fileName = (title) => String(title || tr('Chat')).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || tr('Chat');
 
-// deps: { ipcMain, app, store, monitors, send, isDefaultDir, safeStorage }
-function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage }) {
+// deps: { ipcMain, app, store, monitors, send, isDefaultDir, safeStorage, showWindow,
+//         showToast(options), inFront() -> the user is in Tally's window }
+function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage, showWindow, showToast, inFront }) {
   const userData = app.getPath('userData');
+  let onScreen = null; // the chat the page shows, as it says
+  const notices = new ChatNotices({
+    wanted: () => store.settings.notifyChats,
+    sees: (chatId) => chatId === onScreen && inFront(),
+    chat: (chatId) => manager.chats.get(chatId),
+    open: (chatId) => { showWindow(); send('chat:show', chatId); },
+    answer: (a) => manager.permission(a),
+    show: showToast,
+  });
+  // What was said about a chat goes once the user is looking at it.
+  const looked = () => { if (onScreen && inFront()) notices.seen(onScreen); };
   const manager = new ChatManager({
     userData,
     store,
     isDefaultDir,
     snapshot: (id) => { const m = monitors.get(id); return m ? m.snapshot() : null; },
-    emit: (event) => send('chat:event', event),
+    emit: (event) => { send('chat:event', event); notices.onEvent(event); },
     listSessions: (accounts) => sessions.listSessions(accounts),
     findTranscript,
     realProjects: (acc) => real(path.join(acc.configDir, 'projects')),
@@ -51,7 +68,8 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
 
   const handle = (channel, fn) => ipcMain.handle(channel, (_e, arg) => fn(arg || {}));
   // A sandboxed preload cannot require app files, so it asks once, when a page loads.
-  ipcMain.on('app:shared', (e) => { e.returnValue = { currentModels: CURRENT_MODELS, answerStyles: ANSWER_STYLES }; });
+  ipcMain.on('app:shared', (e) => { e.returnValue = { currentModels: CURRENT_MODELS, answerStyles: ANSWER_STYLES, language: I18N.language }; });
+  ipcMain.on('chat:on-screen', (_e, chatId) => { onScreen = chatId ? String(chatId) : null; looked(); });
   handle('chat:accounts', () => manager.accounts());
   ipcMain.handle('chat:models', (_e, accountId) => manager.models(accountId));
   ipcMain.handle('chat:projects', (_e, accountId) => manager.projects(accountId));
@@ -69,6 +87,17 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   ipcMain.handle('chat:image', (_e, id) => manager.image(id));
   handle('chat:file-image', (a) => manager.fileImage(a));
   handle('chat:show-image', async (a) => { const f = await manager.fileImage(a); if (f) shell.showItemInFolder(f.path); return !!f; });
+  // A file Claude changed: in the code editor, at its line, or in its folder. The name of the
+  // editor is for the button.
+  const editor = () => findEditor((link) => app.getApplicationNameForProtocol(link));
+  handle('chat:editor', () => (editor() || {}).name || null);
+  handle('chat:open-file', async ({ file, line, folder }) => {
+    const p = localFile(file);
+    const ed = folder ? null : editor();
+    if (!p) return false;
+    if (ed) await shell.openExternal(linkTo(ed.scheme, p, Number(line) || 0)); else shell.showItemInFolder(p);
+    return true;
+  });
   handle('chat:rename', (a) => manager.rename(a));
   ipcMain.handle('chat:remove', (_e, chatId) => manager.remove(chatId));
   handle('chat:route-suggest', (a) => manager.routeSuggest(a));
@@ -80,7 +109,7 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
   handle('chat:export', async (a) => {
     const r = await manager.exportMarkdown(a);
     const pick = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow() || undefined, {
-      title: 'Export chat',
+      title: tr('Export chat'),
       defaultPath: path.join(app.getPath('documents'), `${fileName(r.title)}.md`),
       filters: [{ name: 'Markdown', extensions: ['md'] }],
     });
@@ -88,13 +117,15 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
     fs.writeFileSync(pick.filePath, r.markdown, 'utf8');
     return { ok: true, file: pick.filePath };
   });
+  handle('chat:commands', (a) => manager.commands(a));
+  handle('chat:files', (a) => manager.files(a));
   handle('chat:attach', (a) => manager.attach(a));
   ipcMain.handle('chat:detach', (_e, ids) => manager.detach(ids));
   handle('chat:savings', () => manager.savings.summary());
   handle('chat:settings', () => manager.chats.settings());
   handle('chat:settings-set', (a) => manager.chats.updateSettings(a));
 
-  return { manager, stop: () => manager.closeAll() };
+  return { manager, looked, stop: () => { notices.stop(); manager.closeAll(); } };
 }
 
 module.exports = { registerChat };

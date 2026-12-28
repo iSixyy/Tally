@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { tr } = require('./i18n');
 
 const HOME = process.env.TALLY_HOME || os.homedir(); // TALLY_HOME: isolated test profiles only
 const DEFAULT_DIR = path.join(HOME, '.claude');
@@ -20,9 +21,11 @@ const OLD_PALETTES = [
 const THEME_VERSION = 3;
 
 const DEFAULT_SETTINGS = {
+  language: 'system', // system (Windows' own language) | en | es
   interval: 300, // seconds between usage polls per account
   autoRefreshTokens: true,
   notify: true,
+  notifyChats: true, // tell when Claude finishes or needs a permission in a chat that is not on screen
   warnAt: 80,
   closeToTray: true,
   launchAtLogin: false,
@@ -220,8 +223,8 @@ class Store {
 }
 
 function defaultLabel(dir) {
-  if (isDefaultDir(dir)) return 'Main';
-  const base = path.basename(dir).replace(/^\.claude[-_.]?/i, '') || 'Account';
+  if (isDefaultDir(dir)) return tr('Main##account');
+  const base = path.basename(dir).replace(/^\.claude[-_.]?/i, '') || tr('Account');
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 

@@ -2,16 +2,18 @@
 // Tally's own chat records, in userData/chats.json: title, account, folder, engine, model,
 // budget, the chain of Claude Code sessions a chat went through (compactions start new
 // ones), the branch it came from, and timestamps. API-engine histories live in one file
-// per chat under userData/chats/.
+// per chat under userData/chats/, and so do the lines that commands changed.
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { clampBudget, DEFAULT_BUDGET } = require('./budget');
 const { cleanStyle, cleanRule } = require('./answers');
+const { join } = require('./changes');
 
 const ID = /^[a-z0-9-]{8,64}$/i;
 const SAVE_DELAY_MS = 1000;
+const MAX_CHANGES = 4 * 1024 * 1024; // of one chat; the oldest ones go first
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -117,7 +119,8 @@ class ChatStore {
       'base', // context a fresh session already has at its first answer
       'replaced', // sessions an edit left behind, hidden from the history list
       'answers', 'rule', // how Claude answers in this chat (answers.js)
-      'allowed']; // tool names allowed without asking in this chat
+      'allowed', // tool names allowed without asking in this chat
+      'places']; // other folders Claude worked in (folderWatch.js)
     for (const k of allowed) if (k in patch) chat[k] = k === 'budget' ? clampBudget(patch[k]) : patch[k];
     chat.updatedAt = Date.now();
     if (later) this.saveSoon(); else this.save();
@@ -128,7 +131,7 @@ class ChatStore {
     if (!this.get(id)) return false;
     delete this.data.chats[id];
     this.save();
-    try { fs.unlinkSync(this.stateFile(id)); } catch { /* none */ }
+    for (const file of [this.stateFile(id), this.changesFile(id)]) { try { fs.unlinkSync(file); } catch { /* none */ } }
     return true;
   }
 
@@ -144,6 +147,36 @@ class ChatStore {
   }
 
   writeState(id, state) { writeJson(this.stateFile(id), state); }
+
+  // What commands and subagents changed in files. Claude Code does not save it with the chat, so
+  // Tally does: one line per tool each time something is found.
+  changesFile(id) { return path.join(this.dir, `${id}.changes.jsonl`); }
+
+  addChanges(id, toolId, changes) {
+    if (!this.get(id)) return;
+    const file = this.changesFile(id);
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      fs.appendFileSync(file, JSON.stringify({ id: toolId, changes }) + '\n', { mode: 0o600 });
+      if (fs.statSync(file).size <= MAX_CHANGES) return;
+      const text = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file + '.tmp', text.slice(text.indexOf('\n', text.length - MAX_CHANGES / 2) + 1), { mode: 0o600 });
+      fs.renameSync(file + '.tmp', file);
+    } catch { /* the chat only shows less when it is opened again */ }
+  }
+
+  // tool id -> its changes
+  readChanges(id) {
+    const out = new Map();
+    let text = '';
+    try { text = fs.readFileSync(this.changesFile(id), 'utf8'); } catch { /* none */ }
+    for (const line of text.split('\n')) {
+      let o = null;
+      try { o = line && JSON.parse(line); } catch { /* cut short */ }
+      if (o && o.id && Array.isArray(o.changes)) out.set(o.id, join(out.get(o.id), o.changes));
+    }
+    return out;
+  }
 }
 
 module.exports = { ChatStore };

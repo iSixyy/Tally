@@ -9,6 +9,7 @@ const { encodeProjectPath, isDir, claudeJsonPath } = require('./projects');
 const { isDefaultDir } = require('./store');
 const { real } = require('./sharing');
 const { isLabel } = require('./chat/attachments');
+const { tr } = require('./i18n');
 
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const CHUNK = 256 * 1024; // chats can be hundreds of MB, so only the two ends are read
@@ -192,9 +193,9 @@ function nameSessions(list, names) {
 
 const resumeCommand = (id) => 'claude --resume ' + id;
 
-function mark(s) {
-  const who = s.owner || (s.ownerGone ? 'account not in Tally' : '');
-  if (s.copyOf) return ` (copy${who ? ', ' + who : ''})`;
+function about(s) {
+  const who = s.owner || (s.ownerGone ? tr('account not in Tally') : '');
+  if (s.copyOf) return ` (${tr('copy')}${who ? ', ' + who : ''})`;
   return s.ownerGone ? ` (${who})` : '';
 }
 
@@ -203,8 +204,8 @@ function exportText(list) {
   const named = list.filter((s) => s.name);
   const rest = list.filter((s) => !s.name);
   return [...named, ...rest].map((s) => [
-    String(s.name || s.title || 'Untitled').replace(/\s+/g, ' ').trim() + mark(s),
-    s.folder + (s.folderExists ? '' : ' (folder not found)'),
+    String(s.name || s.title || tr('Untitled')).replace(/\s+/g, ' ').trim() + about(s),
+    s.folder + (s.folderExists ? '' : ` (${tr('folder not found')})`),
     resumeCommand(s.id),
     '',
   ].join('\r\n')).join('\r\n');

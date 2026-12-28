@@ -7,6 +7,9 @@ const fs = require('fs');
 const path = require('path');
 const { userPrompts } = require('./semantic');
 const { CURRENT_MODELS } = require('./pricing');
+const I18N = require('./i18n');
+
+const { tr } = I18N;
 
 const WEEK = 7 * 24 * 3600 * 1000;
 const END = 128 * 1024;
@@ -68,12 +71,13 @@ function digest(chats, { now = Date.now(), read = readEnds } = {}) {
   return { text, chats: week.length, folders: byFolder.size, from: now - WEEK, to: now };
 }
 
-const SYSTEM = [
+// The recap is for the user, so it comes in the language of the app.
+const system = () => [
   'You write a short weekly recap for a developer from a digest of their Claude Code chats.',
-  'Use only what the digest says; do not invent work. Write in English, in Markdown, with these sections:',
-  '"## What you worked on" (one bullet per project folder, one sentence each),',
-  '"## Main tasks" (up to 6 bullets), and',
-  '"## Long or unfinished chats" (chats marked long or still open, with what seems left to do).',
+  `Use only what the digest says; do not invent work. Write in ${I18N.LANGUAGES[I18N.language].english}, in Markdown, with these sections:`,
+  `"## ${tr('What you worked on')}" (one bullet per project folder, one sentence each),`,
+  `"## ${tr('Main tasks')}" (up to 6 bullets), and`,
+  `"## ${tr('Long or unfinished chats')}" (chats marked long or still open, with what seems left to do).`,
   'Keep it under 250 words. No preamble.',
 ].join(' ');
 
@@ -82,7 +86,7 @@ function prompt(d) {
 }
 
 async function withOllama(d, { url, model, chat }) {
-  return chat(url, model, [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt(d) }]);
+  return chat(url, model, [{ role: 'system', content: system() }, { role: 'user', content: prompt(d) }]);
 }
 
 async function withAnthropic(d, { key, makeClient }) {
@@ -93,12 +97,12 @@ async function withAnthropic(d, { key, makeClient }) {
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     output_config: { effort: 'low' },
-    system: SYSTEM,
+    system: system(),
     messages: [{ role: 'user', content: prompt(d) }],
   });
-  if (res.stop_reason === 'refusal') throw new Error('The model declined to write this summary.');
+  if (res.stop_reason === 'refusal') throw new Error(tr('The model declined to write this summary.'));
   const text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-  if (!text) throw new Error('The model returned no text.');
+  if (!text) throw new Error(tr('The model returned no text.'));
   return { text, model: res.model || ANTHROPIC_MODEL };
 }
 
@@ -124,14 +128,14 @@ class Weekly {
   // opts: { provider: 'ollama'|'anthropic', ollama: { url, model, chat }, anthropic: { key, makeClient } }
   async generate(chats, opts) {
     const d = digest(chats, { now: opts.now });
-    if (!d.chats) throw new Error('No Claude Code chats in the last 7 days.');
+    if (!d.chats) throw new Error(tr('No Claude Code chats in the last 7 days.'));
     let text;
     let model;
     if (opts.provider === 'anthropic') {
-      if (!opts.anthropic || !opts.anthropic.key) throw new Error('Add an Anthropic API key first.');
+      if (!opts.anthropic || !opts.anthropic.key) throw new Error(tr('Add an Anthropic API key first.'));
       ({ text, model } = await withAnthropic(d, { makeClient: anthropicClient, ...opts.anthropic }));
     } else {
-      if (!opts.ollama || !opts.ollama.model) throw new Error('No Ollama chat model found. Run: ollama pull llama3.2');
+      if (!opts.ollama || !opts.ollama.model) throw new Error(tr('No Ollama chat model found. Run: ollama pull llama3.2'));
       text = await withOllama(d, opts.ollama);
       model = opts.ollama.model;
     }
@@ -141,4 +145,4 @@ class Weekly {
   }
 }
 
-module.exports = { Weekly, digest, SYSTEM, ANTHROPIC_MODEL };
+module.exports = { Weekly, digest, system, ANTHROPIC_MODEL };

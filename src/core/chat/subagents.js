@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
+const { linesWith } = require('../lines');
 const { recordCost } = require('../pricing');
 const { usageOf } = require('./transcript');
 
@@ -67,6 +67,28 @@ class Subagents {
     if (!e) return false;
     if (e.status === 'running') e.status = 'failed';
     return true;
+  }
+
+  // It works on by itself, also after the answer that started it.
+  background(id) {
+    const e = this.byId.get(id);
+    if (e) Object.assign(e, { background: true, status: 'running' }); // also when it had ended and is started again
+    return !!e;
+  }
+
+  end(id, status) {
+    const e = this.byId.get(id);
+    if (!e) return false;
+    e.background = false;
+    e.status = { completed: 'done', failed: 'failed' }[status] || 'stopped';
+    return true;
+  }
+
+  // Claude Code closed, and whatever still ran closed with it.
+  halt() {
+    const running = [...this.byId.values()].filter((e) => e.background);
+    for (const e of running) e.background = false;
+    return running.length > 0;
   }
 
   // One record of a subagent: its messages (assistant) and the results of its tools (user).
@@ -140,6 +162,7 @@ function view(e) {
     description: e.description,
     prompt: e.prompt,
     status: e.status,
+    ...(e.background ? { background: true } : {}),
     model,
     startedAt: e.startedAt,
     durationMs: Math.max(0, e.endedAt - e.startedAt),
@@ -153,17 +176,13 @@ function view(e) {
 
 // Feeds one subagent file into the ledger, line by line. Only message records are parsed.
 async function feedFile(ledger, id, file) {
-  let stream;
-  try { stream = fs.createReadStream(file, { encoding: 'utf8' }); } catch { return; }
-  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   try {
-    for await (const line of rl) {
-      if (line.indexOf('"type":"assistant"') < 0 && line.indexOf('"type":"user"') < 0) continue;
+    for await (const line of linesWith(file, ['"type":"assistant"', '"type":"user"'])) {
       let o;
       try { o = JSON.parse(line); } catch { continue; }
       ledger.feed(id, o);
     }
-  } catch { /* unreadable: keep what was read */ } finally { stream.destroy(); }
+  } catch { /* unreadable: keep what was read */ }
 }
 
 async function readMeta(file) {

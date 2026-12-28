@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { tr } = require('../i18n');
 
 function load(name) {
   try { return require(`../${name}`); } catch (e) {
@@ -83,9 +84,9 @@ async function routeSuggest({ text, folder, history }) {
     try { return await m.suggest({ text, folder, history }); } catch { /* fall back */ }
   }
   const t = String(text || '');
-  if (/\b(architect|design|refactor|debug|race|deadlock|security|migrat|plan)\w*/i.test(t) || t.length > 1500) return { model: 'opus', reason: 'Looks like a complex task.' };
-  if (t.length < 160 && !/[{}();=]/.test(t)) return { model: 'haiku', reason: 'Short, simple request.' };
-  return { model: 'sonnet', reason: 'Everyday coding task.' };
+  if (/\b(architect|design|refactor|debug|race|deadlock|security|migrat|plan)\w*/i.test(t) || t.length > 1500) return { model: 'opus', reason: tr('Looks like a complex task.') };
+  if (t.length < 160 && !/[{}();=]/.test(t)) return { model: 'haiku', reason: tr('Short, simple request.') };
+  return { model: 'sonnet', reason: tr('Everyday coding task.') };
 }
 
 // A small map of the folder for the API engine's stable prefix: top-level layout only.

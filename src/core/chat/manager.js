@@ -10,7 +10,9 @@ const { ChatStore } = require('./store');
 const { ClaudeCodeSession, runOneShot } = require('./claudeCodeEngine');
 const { ApiChat, API_MODELS } = require('./apiEngine');
 const catalog = require('./models');
-const { readMessages, lastContext, digest, findParent, usageOf, shownFiles } = require('./transcript');
+const commandList = require('./commands');
+const projectFiles = require('./files');
+const { readMessages, stopAgents, lastContext, digest, findParent, usageOf, shownFiles } = require('./transcript');
 const { ImageStore, resolveMedia } = require('./images');
 const budgetLib = require('./budget');
 const cli = require('./cli');
@@ -20,6 +22,11 @@ const { Savings, startSaving } = require('./savings');
 const { cleanStyle, cleanRule, answersText } = require('./answers');
 const { chatToMarkdown } = require('./exportMd');
 const { readSubagents, mergeSubagents } = require('./subagents');
+const { FolderWatch } = require('./folderWatch');
+const { join, preview } = require('./changes');
+const I18N = require('../i18n');
+
+const { tr, mark } = I18N;
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
 const BUDGET_WARN = 0.8; // a notice when a chat reaches this share of its budget
@@ -27,7 +34,7 @@ const TITLE_CHARS = 60;
 // Never allowed for a whole chat: approving a plan is a decision made each time.
 const NOT_ALWAYS = ['ExitPlanMode'];
 const MODELS_TTL_MS = 60 * 60 * 1000;
-const LIMIT_NAMES = { five_hour: 'session limit', seven_day: 'weekly limit', seven_day_opus: 'weekly Opus limit', seven_day_sonnet: 'weekly Sonnet limit' };
+const LIMIT_NAMES = { five_hour: mark('session limit'), seven_day: mark('weekly limit'), seven_day_opus: mark('weekly Opus limit'), seven_day_sonnet: mark('weekly Sonnet limit') };
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const ccId = (sessionId) => 'cc:' + sessionId;
 // Sent with every chat, so it stays short.
@@ -59,11 +66,12 @@ class ChatManager {
     this.media = new Map(); // token -> video file the page may play
     this.mediaKey = crypto.randomBytes(16).toString('hex');
     this.closing = new Map(); // chatId -> promise, while an old Claude Code process exits
-    this.modelLists = new Map(); // 'cli:<account>' | 'api' -> { at, list: Promise }
+    this.modelLists = new Map(); // 'cli:<account>' (models and commands) | 'api' -> { at, list: Promise }
     this.tray = new Tray(); // attached files that are not sent yet, or whose answer is pending
     this.savings = new Savings(deps.userData);
     this.promptDir = path.join(deps.userData, 'chat-prompts');
     this.budgetWarned = new Set(); // chats already told they are near their budget
+    this.edits = new Map(); // file -> the chat that edited it last (folderWatch.js)
   }
 
   // Streamed text is joined for a moment; any other event of that chat sends it first, so the
@@ -106,15 +114,15 @@ class ChatManager {
 
   // One message at a time per chat: a second one while the process starts would start two.
   async exclusive(chatId, fn) {
-    if (this.compacting.has(chatId)) throw new Error('This chat is being compacted; try again in a moment.');
-    if (this.working.has(chatId)) throw new Error('The last message is still being sent. Try again in a moment.');
+    if (this.compacting.has(chatId)) throw new Error(tr('This chat is being compacted; try again in a moment.'));
+    if (this.working.has(chatId)) throw new Error(tr('The last message is still being sent. Try again in a moment.'));
     this.working.add(chatId);
     try { return await fn(); } finally { this.working.delete(chatId); }
   }
 
   account(id) {
     const a = this.deps.store.find(id);
-    if (!a) throw new Error('Account not found');
+    if (!a) throw new Error(tr('Account not found'));
     return a;
   }
 
@@ -124,7 +132,7 @@ class ChatManager {
     if (this.cliFile && Date.now() - this.cliFile.at < MODELS_TTL_MS && fs.existsSync(this.cliFile.path)) return this.cliFile.path;
     const p = await cli.newestClaude();
     this.cliFile = p ? { path: p, at: Date.now() } : null;
-    if (!p) throw new Error('Claude Code was not found. Install it, sign in, and try again.');
+    if (!p) throw new Error(tr('Claude Code was not found. Install it, sign in, and try again.'));
     return p;
   }
 
@@ -135,7 +143,7 @@ class ChatManager {
 
   createApiClient() {
     const key = this.apiKey();
-    if (!key) throw new Error('Add an Anthropic API key on the AI Hub to use the API engine.');
+    if (!key) throw new Error(tr('Add an Anthropic API key on the AI Hub to use the API engine.'));
     if (this.deps.createApiClient) return this.deps.createApiClient(key);
     const Anthropic = require('@anthropic-ai/sdk');
     return new Anthropic({ apiKey: key, maxRetries: 2, timeout: 10 * 60 * 1000 });
@@ -160,7 +168,10 @@ class ChatManager {
     return list;
   }
 
-  cliModels(acc) {
+  async cliModels(acc) { return (await this.cliOffer(acc)).models; }
+
+  // What Claude Code offers an account outside of any project: { models, commands }.
+  cliOffer(acc) {
     return this.cachedList('cli:' + acc.id, async () => {
       fs.mkdirSync(this.deps.userData, { recursive: true });
       return catalog.askCli({
@@ -189,8 +200,8 @@ class ChatManager {
     if (own.status === 'rejected' && !(api.status === 'fulfilled' && api.value.length)) throw own.reason;
     const failed = (engine, label, e) => ({ key: engine + ':unavailable', id: null, label, description: e.message, engine, efforts: [], disabled: true });
     return [
-      ...(own.status === 'fulfilled' ? own.value : [failed('cli', 'Claude Code models unavailable', own.reason)]),
-      ...(api.status === 'fulfilled' ? api.value : [failed('api', 'API key models unavailable', api.reason)]),
+      ...(own.status === 'fulfilled' ? own.value : [failed('cli', tr('Claude Code models unavailable'), own.reason)]),
+      ...(api.status === 'fulfilled' ? api.value : [failed('api', tr('API key models unavailable'), api.reason)]),
     ];
   }
 
@@ -198,14 +209,14 @@ class ChatManager {
   async pickModel(accountId, model, engine) {
     const list = engine === 'api' ? await this.apiModels() : await this.cliModels(this.account(accountId));
     const m = catalog.findModel(list, model, engine);
-    if (!m) throw new Error(`${catalog.prettyModel(model) || 'That model'} is not available for this account. Pick another model.`);
+    if (!m) throw new Error(tr('{model} is not available for this account. Pick another model.', { model: catalog.prettyModel(model) || tr('That model') }));
     return m;
   }
 
   // Auto mode depends on the model; every other mode works everywhere.
   checkMode(m, mode) {
-    if (!['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) throw new Error('Unknown permission mode');
-    if (mode === 'auto' && m && !m.auto) throw new Error(`${m.label} does not support auto mode.`);
+    if (!['default', 'acceptEdits', 'auto', 'plan'].includes(mode)) throw new Error(tr('Unknown permission mode'));
+    if (mode === 'auto' && m && !m.auto) throw new Error(tr('{model} does not support auto mode.', { model: m.label }));
     return mode;
   }
 
@@ -217,7 +228,7 @@ class ChatManager {
 
   checkEffort(m, effort) {
     if (!effort) return null;
-    if (!m.efforts.includes(effort)) throw new Error(m.efforts.length ? `${m.label} supports these effort levels: ${m.efforts.join(', ')}.` : `${m.label} has no effort setting.`);
+    if (!m.efforts.includes(effort)) throw new Error(m.efforts.length ? tr('{model} supports these effort levels: {list}.', { model: m.label, list: m.efforts.join(', ') }) : tr('{model} has no effort setting.', { model: m.label }));
     return effort;
   }
 
@@ -241,7 +252,7 @@ class ChatManager {
       if (replaced.has(s.id) && !s.open) continue;
       if (!s.accountIds || !s.accountIds.includes(acc.id) || !s.folder) continue;
       if (this.chats.bySession(s.id)) continue;
-      add(s.folder, { id: ccId(s.id), title: s.name || s.title || 'Untitled chat', updatedAt: s.lastUsed, source: 'claude-code', engine: 'cli', model: null, contextTokens: null });
+      add(s.folder, { id: ccId(s.id), title: s.name || s.title || tr('Untitled chat'), updatedAt: s.lastUsed, source: 'claude-code', engine: 'cli', model: null, contextTokens: null });
     }
     const out = [...groups.values()];
     for (const g of out) g.chats.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -251,12 +262,12 @@ class ChatManager {
   // ---------- chats ----------
   async create({ accountId, folder, model, effort, mode, engine, answers, rule }) {
     this.account(accountId);
-    if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new Error('That folder does not exist.');
+    if (!folder || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new Error(tr('That folder does not exist.'));
     const eng = engine === 'api' ? 'api' : 'cli';
-    if (eng === 'api' && !this.apiKey()) throw new Error('Add an Anthropic API key on the AI Hub to use the API engine.');
+    if (eng === 'api' && !this.apiKey()) throw new Error(tr('Add an Anthropic API key on the AI Hub to use the API engine.'));
     const style = { answers: cleanStyle(answers), rule: cleanRule(rule) };
     if (!model) {
-      if (eng === 'api') throw new Error('Pick a model first.');
+      if (eng === 'api') throw new Error(tr('Pick a model first.'));
       return this.chats.create({ accountId, folder, mode: mode ? this.checkMode(null, mode) : undefined, engine: eng, ...style });
     }
     const m = await this.pickModel(accountId, model, eng);
@@ -288,29 +299,34 @@ class ChatManager {
     }
     const pending = compactions.find((x) => !x.toSession);
     if (pending) addSummary(pending, 'pending'); // the next message starts from it
+    const found = this.chats.readChanges(chat.id);
+    if (found.size) for (const m of msgs) for (const t of m.tools || []) if (found.has(t.id)) t.changes = join(t.changes, found.get(t.id));
     return msgs;
   }
 
   async open(chatId) {
     if (String(chatId).startsWith('cc:')) {
       const sid = String(chatId).slice(3);
-      if (!SESSION_ID.test(sid)) throw new Error('Unknown chat');
+      if (!SESSION_ID.test(sid)) throw new Error(tr('Unknown chat'));
       const linked = this.chats.bySession(sid);
       if (linked) return this.open(linked.id);
       const s = await this.findSession(sid);
-      if (!s) throw new Error('That chat no longer exists.');
+      if (!s) throw new Error(tr('That chat no longer exists.'));
       const roots = s.accountIds.map((id) => this.deps.store.find(id)).filter(Boolean).map((a) => this.deps.realProjects(a)).filter(Boolean);
       const file = this.deps.findTranscript(roots, sid);
       const messages = file ? await readMessages([file], { images: this.images }) : [];
-      const chat = { id: chatId, mode: this.chats.settings().permissionMode, title: s.name || s.title || 'Untitled chat', accountId: s.accountIds.includes(this.active) ? this.active : s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
+      if (!s.open) stopAgents(messages);
+      const chat = { id: chatId, mode: this.chats.settings().permissionMode, title: s.name || s.title || tr('Untitled chat'), accountId: s.accountIds.includes(this.active) ? this.active : s.ownerId || s.accountIds[0], folder: s.folder, engine: 'cli', model: this.lastModel(messages), effort: null, budget: this.chats.settings().budget, sessions: [sid], source: 'claude-code' };
       return { chat, messages, context: { tokens: lastContext(messages), budget: chat.budget }, busy: false, pending: [], subagents: await readSubagents([file]) };
     }
     const chat = this.chats.get(chatId);
-    if (!chat) throw new Error('Unknown chat');
+    if (!chat) throw new Error(tr('Unknown chat'));
     const messages = this.markReviewable(chat, await this.loadMessages(chat));
     const tokens = chat.contextTokens || lastContext(messages);
     // What is still going on, for a page that left this chat and came back.
     const live = this.live.get(chatId);
+    const agents = (live && live.subagents) || [];
+    stopAgents(messages, (id) => agents.some((a) => a.id === id && a.background));
     const busy = this.isBusy(chatId);
     return {
       chat: { ...chat, source: 'tally', applied: (live && live.applied) || null },
@@ -369,7 +385,7 @@ class ChatManager {
     const id = this.active;
     if (!id || id === chat.accountId || !this.deps.store.find(id)) return chat;
     if (this.isBusy(chat.id) || this.working.has(chat.id) || this.compacting.has(chat.id)) return chat;
-    if (!this.reaches(id, chat)) throw new Error('This chat is saved in an account that does not share its history with the one you picked. Turn on Settings → Chat history to use it from any account.');
+    if (!this.reaches(id, chat)) throw new Error(tr('This chat is saved in an account that does not share its history with the one you picked. Turn on Settings → Chat history to use it from any account.'));
     const patch = { accountId: id };
     let lost = null;
     if (chat.engine !== 'api' && chat.model) {
@@ -382,7 +398,7 @@ class ChatManager {
     this.closeLive(chat.id);
     this.chats.update(chat.id, patch);
     this.emit(chat.id, 'account', { accountId: id });
-    if (lost) this.emit(chat.id, 'notice', { text: `${lost} is not available for this account, so the chat continues with its default model.` });
+    if (lost) this.emit(chat.id, 'notice', { text: tr('{model} is not available for this account, so the chat continues with its default model.', { model: lost }) });
     return this.chats.get(chat.id);
   }
 
@@ -391,7 +407,7 @@ class ChatManager {
   async own(chatId, { move = true } = {}) {
     if (!String(chatId).startsWith('cc:')) {
       const chat = this.chats.get(chatId);
-      if (!chat) throw new Error('Unknown chat');
+      if (!chat) throw new Error(tr('Unknown chat'));
       return move ? this.toActive(chat) : chat;
     }
     const chat = await this.adopt(chatId);
@@ -411,16 +427,16 @@ class ChatManager {
     const linked = this.chats.bySession(sid);
     if (linked) return linked;
     const s = await this.findSession(sid);
-    if (!s) throw new Error('That chat no longer exists.');
+    if (!s) throw new Error(tr('That chat no longer exists.'));
     const known = (id) => !!id && !!this.deps.store.find(id);
     const accountId = [s.accountIds.includes(this.active) ? this.active : null, s.ownerId, ...s.accountIds].find(known);
-    if (!accountId) throw new Error('No account in Tally shares this chat.');
+    if (!accountId) throw new Error(tr('No account in Tally shares this chat.'));
     // Keep the model the chat was using if the account still has it, else Claude Code's default.
     const file = this.deps.findTranscript([this.deps.realProjects(this.account(accountId))].filter(Boolean), sid);
     const used = file ? this.lastModel(await readMessages([file])) : null;
     const m = used ? await this.pickModel(accountId, used, 'cli').catch(() => null) : null;
     // Another call may have adopted it during the waits above.
-    return this.chats.bySession(sid) || this.chats.create({ accountId, folder: s.folder, model: m && m.id, mode: this.defaultMode(m), engine: 'cli', title: s.name || s.title || 'Untitled chat', sessions: [sid], adopted: sid });
+    return this.chats.bySession(sid) || this.chats.create({ accountId, folder: s.folder, model: m && m.id, mode: this.defaultMode(m), engine: 'cli', title: s.name || s.title || tr('Untitled chat'), sessions: [sid], adopted: sid });
   }
 
   // ---------- engine B ----------
@@ -442,7 +458,7 @@ class ChatManager {
     if (this.closing.has(chat.id)) await this.closing.get(chat.id);
     const acc = this.account(chat.accountId);
     const settings = this.chats.settings();
-    if (!fs.existsSync(chat.folder)) throw new Error(`The folder of this chat no longer exists: ${chat.folder}`);
+    if (!fs.existsSync(chat.folder)) throw new Error(tr('The folder of this chat no longer exists: {folder}', { folder: chat.folder }));
     if (chat.model) {
       // Chats saved with a short alias, or with a model that was retired since.
       const m = await this.pickModel(chat.accountId, chat.model, 'cli');
@@ -464,10 +480,11 @@ class ChatManager {
     // Everything slow comes first: the model or mode may change until the process starts.
     const claudePath = await this.claudePath();
     const appendPromptFile = await this.promptFile(chat);
-    if (this.quit || !this.chats.get(chat.id)) throw new Error('This chat was closed.');
+    if (this.quit || !this.chats.get(chat.id)) throw new Error(tr('This chat was closed.'));
+    const cwd = longPath(chat.folder);
     const session = new ClaudeCodeSession({
       claudePath,
-      cwd: longPath(chat.folder),
+      cwd,
       env: cli.cliEnv({ configDir: acc.configDir, isDefault: this.deps.isDefaultDir(acc.configDir), extra: cli.outputLimitEnv(settings.outputLimits) }),
       model: chat.model,
       effort: chat.effort,
@@ -480,6 +497,15 @@ class ChatManager {
       spawnImpl: this.deps.spawnImpl,
     });
     const entry = { kind: 'cli', session, permissions: new Map(), timer: null, applied: null, failed: false, undo: undo || (fork ? this.snapshot(chat) : null) };
+    entry.watch = new FolderWatch({
+      folder: cwd,
+      places: chat.places || [],
+      edits: this.edits,
+      moved: (places) => this.chats.update(chat.id, { places }, { later: true }),
+      found: (toolId, changes) => { session.addChanges(toolId, changes); this.chats.addChanges(chat.id, toolId, changes); },
+    });
+    session.on('tool-start', (t) => entry.watch.begin(t));
+    session.on('tool-end', ({ id, ...result }) => entry.watch.end(id, result));
     let measured = !!resumeId; // the first answer of a fresh session shows its starting size
     session.on('session', ({ sessionId }) => {
       const c = this.chats.get(chat.id);
@@ -492,19 +518,19 @@ class ChatManager {
         const cuts = Object.fromEntries(Object.entries(c.cuts || {}).filter(([id]) => id !== from));
         this.chats.update(chat.id, { sessions: [...(c.sessions || []).filter((id) => id !== from), sessionId], compactions, cuts, resumeAt: null, pendingFresh: false }, { later: true });
         this.chats.flush();
-        if (elsewhere) this.emit(chat.id, 'notice', { text: 'This chat is also open in Claude Code, so it continues here in its own copy. The other window is not affected.' });
+        if (elsewhere) this.emit(chat.id, 'notice', { text: tr('This chat is also open in Claude Code, so it continues here in its own copy. The other window is not affected.') });
       }
       this.reportApplied(chat.id, entry);
     });
     session.on('mode', (mode) => { this.chats.update(chat.id, { mode }, { later: true }); this.emit(chat.id, 'mode', { mode }); });
     session.on('status', (s) => this.emit(chat.id, 'status', s));
-    session.on('subagents', (list) => { entry.subagents = list; this.emit(chat.id, 'subagents', { subagents: list }); });
+    session.on('subagents', (list) => { entry.subagents = list; this.touch(chat.id); this.emit(chat.id, 'subagents', { subagents: list }); });
     session.on('notice', (n) => this.emit(chat.id, 'notice', n));
     session.on('limit', ({ window: w, resetsAt }) => {
       if (entry.limitSaid) return;
       entry.limitSaid = true;
-      const at = resetsAt ? ` It resets ${new Date(resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : '';
-      this.emit(chat.id, 'notice', { text: `This account is close to its ${LIMIT_NAMES[w] || 'usage limit'}.${at}` });
+      const at = resetsAt ? ` ${tr('It resets {time}.', { time: I18N.dayTime(resetsAt) })}` : '';
+      this.emit(chat.id, 'notice', { text: tr('This account is close to its {limit}.', { limit: LIMIT_NAMES[w] ? tr(LIMIT_NAMES[w]) : tr('usage limit') }) + at });
     });
     session.on('delta', (text) => this.emit(chat.id, 'delta', { text }));
     session.on('tool', (t) => this.emit(chat.id, 'tool', t));
@@ -522,8 +548,10 @@ class ChatManager {
     session.on('permission', (p) => {
       // A tool the user allowed for this chat runs without asking again.
       if (this.allowedHere(chat.id, p.tool)) { session.answerPermission(p.requestId, true, p.input); return; }
-      entry.permissions.set(p.requestId, p);
-      this.emit(chat.id, 'permission', p);
+      const changes = preview(p.tool, p.input, cwd);
+      const asked = changes ? { ...p, changes } : p;
+      entry.permissions.set(p.requestId, asked);
+      this.emit(chat.id, 'permission', asked);
     });
     session.on('permission-cancel', ({ requestId }) => {
       if (entry.permissions.delete(requestId)) this.emit(chat.id, 'permission-cancel', { requestId });
@@ -532,8 +560,10 @@ class ChatManager {
       this.touch(chat.id);
       this.chats.flush();
       if (entry.undo && this.sessionSaved(chat.id)) entry.undo = null;
-      entry.permissions.clear();
+      // A subagent can work on after the answer, and still waits for what it asked.
+      for (const [id, p] of entry.permissions) if (!p.agent) entry.permissions.delete(id);
       entry.failed = !d.ok;
+      entry.watch.idle({ stopped: !!d.stopped });
       this.releaseFiles(entry, d.ok);
       if (d.ok) this.emit(chat.id, 'done', { stopped: !!d.stopped });
       else this.emit(chat.id, 'error', { message: d.error });
@@ -543,6 +573,8 @@ class ChatManager {
       const current = this.live.get(chat.id) === entry;
       if (current) this.live.delete(chat.id);
       clearTimeout(entry.timer);
+      entry.watch.close();
+      for (const requestId of entry.permissions.keys()) this.emit(chat.id, 'permission-cancel', { requestId });
       this.chats.flush();
       // It ended by itself before the copy it was writing existed. Without this the chat
       // would point at nothing and its history would be gone.
@@ -578,7 +610,7 @@ class ChatManager {
     const entry = this.live.get(chatId);
     if (!entry || entry.kind !== 'cli') return;
     clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => { if (!entry.session.busy) this.closeLive(chatId); }, IDLE_CLOSE_MS);
+    entry.timer = setTimeout(() => { if (!entry.session.busy && !entry.permissions.size) this.closeLive(chatId); }, IDLE_CLOSE_MS);
   }
 
   closeLive(chatId) {
@@ -638,6 +670,24 @@ class ChatManager {
 
   detach(ids) { this.tray.drop(ids); return true; }
 
+  // ---------- writing helpers: "/" and "@" ----------
+  // The commands and skills a message can start with in this chat, or in a new one of that folder.
+  async commands({ chatId, accountId, folder }) {
+    const entry = this.live.get(chatId);
+    const own = entry && entry.kind === 'cli' ? await entry.session.commands() : null;
+    if (own) return commandList.fromCli(own);
+    const offer = await this.cliOffer(this.account(accountId)).catch(() => null);
+    return commandList.merge(commandList.fromFolder(folder), (offer && offer.commands) || []);
+  }
+
+  // Files of the project that match what was typed after "@". recent: files of the chat, shown first.
+  async files({ folder, query, recent }) {
+    if (!folder) return [];
+    const base = path.resolve(folder);
+    const inside = (Array.isArray(recent) ? recent : []).slice(0, 20).map((f) => path.relative(base, path.resolve(base, String(f))).replace(/\\/g, '/'));
+    return projectFiles.find(await projectFiles.list(base), query, { recent: [...new Set(inside)] });
+  }
+
   // Files stay until their answer arrives, so a failed message can be sent again.
   releaseFiles(entry, ok) {
     if (ok && entry.files) this.tray.drop(entry.files);
@@ -655,7 +705,7 @@ class ChatManager {
   async send({ chatId, text, files }) {
     const body = String(text || '').trim();
     const ids = Array.isArray(files) ? files : [];
-    if (!body && !ids.length) throw new Error('Empty message');
+    if (!body && !ids.length) throw new Error(tr('Empty message'));
     const chat = await this.own(chatId);
     return this.exclusive(chat.id, () => this.deliver(chat, body, { ids }));
   }
@@ -663,13 +713,13 @@ class ChatManager {
   // edit: { messageId, files, attachments, undo } when the message replaces an earlier one;
   // its files are sent again with it.
   async deliver(chat, body, { ids = [], edit = null } = {}) {
-    if (this.isBusy(chat.id)) throw new Error('Claude is still answering. Stop it or wait.');
+    if (this.isBusy(chat.id)) throw new Error(tr('Claude is still answering. Stop it or wait.'));
     const attached = ids.length ? this.tray.take(ids, await this.reader(chat)) : [];
     let content = toContent(attached, body);
     if (edit && edit.files.length) content = [...edit.files, { type: 'text', text: body }];
     if (this.needsCompact(chat)) {
       await this.compactNow(chat);
-      if (!this.chats.get(chat.id)) throw new Error('This chat was closed.');
+      if (!this.chats.get(chat.id)) throw new Error(tr('This chat was closed.'));
     }
     if (chat.title === 'New chat') {
       const shown = (body || attached.map((f) => f.name).join(', ')).replace(/\s+/g, ' ').slice(0, TITLE_CHARS);
@@ -686,7 +736,8 @@ class ChatManager {
       const entry = this.live.get(chat.id) || await this.startCli(chat, edit && edit.undo);
       entry.failed = false;
       entry.files = ids;
-      if (!entry.session.send(content, userMsg.id)) throw new Error('Claude Code closed. Send the message again.');
+      entry.watch.turn();
+      if (!entry.session.send(content, userMsg.id)) throw new Error(tr('Claude Code closed. Send the message again.'));
       this.touch(chat.id);
     }
     // Only now is it certain that the message went out; answers always arrive later.
@@ -719,7 +770,8 @@ class ChatManager {
     } catch (e) {
       this.apiBusy.delete(chat.id);
       if (entry && !ok) { try { this.saveApi(chat, entry, shown); } catch { /* the error below matters more */ } }
-      this.emit(chat.id, 'error', { message: e && e.name === 'APIUserAbortError' ? 'Stopped.' : (e && e.message) || 'The API request failed' });
+      const stopped = !!e && e.name === 'APIUserAbortError';
+      this.emit(chat.id, 'error', { message: stopped ? tr('Stopped.') : (e && e.message) || tr('The API request failed'), stopped });
     }
     this.chats.flush();
     if (ok) this.afterTurn(chat.id);
@@ -736,7 +788,7 @@ class ChatManager {
   afterTurn(chatId) {
     const chat = this.chats.get(chatId);
     if (!chat || !this.needsCompact(chat) || this.working.has(chatId)) return;
-    this.toActive(chat).then((c) => this.compactNow(c)).catch((e) => this.emit(chatId, 'error', { message: `Compaction failed: ${e.message}` }));
+    this.toActive(chat).then((c) => this.compactNow(c)).catch((e) => this.emit(chatId, 'error', { message: tr('Compaction failed: {error}', { error: e.message }) }));
   }
 
   stop(chatId) {
@@ -751,10 +803,15 @@ class ChatManager {
   permission({ chatId, requestId, allow, always }) {
     const entry = this.live.get(chatId);
     if (!entry || entry.kind !== 'cli' || !entry.permissions.has(requestId)) return false;
-    const { input, tool } = entry.permissions.get(requestId);
+    const { input, tool, toolId } = entry.permissions.get(requestId);
     entry.permissions.delete(requestId);
+    this.touch(chatId);
     if (allow && always) this.allowTool(chatId, tool);
-    return entry.session.answerPermission(requestId, !!allow, input);
+    if (allow) entry.watch.started(toolId);
+    const sent = entry.session.answerPermission(requestId, !!allow, input);
+    // Answered on the page or in a notification: the other one has to know.
+    if (sent) this.emit(chatId, 'permission-answered', { requestId, allow: !!allow });
+    return sent;
   }
 
   allowedHere(chatId, tool) {
@@ -772,7 +829,7 @@ class ChatManager {
   // Takes back what was allowed for a chat: the tools named, or all of them.
   forgetTools({ chatId, tools }) {
     const c = this.chats.get(chatId);
-    if (!c) throw new Error('Unknown chat');
+    if (!c) throw new Error(tr('Unknown chat'));
     const drop = Array.isArray(tools) ? tools.map(String) : null;
     return this.chats.update(chatId, { allowed: drop ? (c.allowed || []).filter((t) => !drop.includes(t)) : [] });
   }
@@ -784,8 +841,7 @@ class ChatManager {
     if (ctx < b * BUDGET_WARN) { this.budgetWarned.delete(chatId); return; }
     if (this.budgetWarned.has(chatId)) return;
     this.budgetWarned.add(chatId);
-    const k = (n) => `${Math.round(n / 1000)}K`;
-    this.emit(chatId, 'notice', { text: `This chat is at ${Math.round((ctx / b) * 100)}% of its context budget (${k(ctx)} of ${k(b)}). When it goes over, Tally compacts it and shows you the summary to check. Finish the step you are on, or compact now.` });
+    this.emit(chatId, 'notice', { text: tr('This chat is at {pct}% of its context budget ({n} of {budget}). When it goes over, Tally compacts it and shows you the summary to check. Finish the step you are on, or compact now.', { pct: Math.round((ctx / b) * 100), n: I18N.about(ctx), budget: I18N.about(b) }) });
   }
 
   // ---------- compaction (ideas 1-2) ----------
@@ -799,7 +855,7 @@ class ChatManager {
     if (!model) {
       const st = await this.deps.ollama.status(url);
       const m = (st.models || []).find((x) => !x.embedding);
-      if (!m) throw new Error('Ollama has no chat model; pull one or switch the summarizer to Claude.');
+      if (!m) throw new Error(tr('Ollama has no chat model; pull one or switch the summarizer to Claude.'));
       model = m.name;
     }
     return { url, model };
@@ -830,7 +886,7 @@ class ChatManager {
       const local = await this.localModel();
       if (local) return (await this.deps.ollama.chat(local.url, local.model, [{ role: 'user', content: prompt }])).trim();
     } catch (e) { why = e.message; }
-    if (why) this.emit(chat.id, 'notice', { text: `Local summaries are on, but Ollama did not answer (${why}). Claude writes this summary.` });
+    if (why) this.emit(chat.id, 'notice', { text: tr('Local summaries are on, but Ollama did not answer ({error}). Claude writes this summary.', { error: why }) });
     if (chat.engine === 'api') {
       const client = this.createApiClient();
       const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] });
@@ -861,7 +917,7 @@ class ChatManager {
     if (this.compacting.has(chatId)) return null;
     this.compacting.add(chatId);
     try {
-      if (this.isBusy(chatId)) throw new Error('Wait until Claude finishes answering.');
+      if (this.isBusy(chatId)) throw new Error(tr('Wait until Claude finishes answering.'));
       const messages = await this.loadMessages(chat);
       if (!messages.length) return null;
       const summary = await this.summarize(chat, digest(messages));
@@ -916,7 +972,7 @@ class ChatManager {
       model: src.model,
       effort: src.effort,
       engine: src.engine === 'api' ? 'api' : 'cli',
-      title: `Branch: ${String(text || (picked && picked.text) || src.title).replace(/\s+/g, ' ').slice(0, 50)}`,
+      title: tr('Branch: {title}', { title: String(text || (picked && picked.text) || src.title).replace(/\s+/g, ' ').slice(0, 50) }),
       parent: { chatId: src.id, messageId: messageId || null },
     });
     // Asking in the main chat would have sent everything up to that message.
@@ -982,7 +1038,7 @@ class ChatManager {
   // Who approves what: ask every time, accept edits, auto (Claude Code decides) or plan only.
   async setMode({ chatId, mode }) {
     const chat = await this.own(chatId);
-    if (chat.engine === 'api') throw new Error('The API engine only reads files, so it has no permission modes.');
+    if (chat.engine === 'api') throw new Error(tr('The API engine only reads files, so it has no permission modes.'));
     const model = this.modelOf(chat);
     this.checkMode(mode === 'auto' && model ? await this.pickModel(chat.accountId, model, 'cli') : null, mode);
     const entry = this.live.get(chat.id); // after the waits above: it may have started meanwhile
@@ -999,11 +1055,11 @@ class ChatManager {
   // version stays in Claude Code's own history; files Claude changed meanwhile stay changed.
   async edit({ chatId, messageId, text }) {
     const body = String(text || '').trim();
-    if (!body) throw new Error('Empty message');
-    if (!messageId) throw new Error('That message can no longer be edited.');
+    if (!body) throw new Error(tr('Empty message'));
+    if (!messageId) throw new Error(tr('That message can no longer be edited.'));
     const chat = await this.own(chatId);
     return this.exclusive(chat.id, async () => {
-      if (this.isBusy(chat.id)) throw new Error('Stop the answer before editing a message.');
+      if (this.isBusy(chat.id)) throw new Error(tr('Stop the answer before editing a message.'));
       const old = (await this.loadMessages(chat)).find((m) => m.id === messageId);
       const undo = this.snapshot(chat);
       // A rewind that fails changes nothing.
@@ -1037,10 +1093,10 @@ class ChatManager {
     let i = -1;
     let found = null;
     for (let k = files.length - 1; k >= 0 && !found; k--) if (files[k]) { found = await findParent(files[k], messageId); i = k; }
-    if (!found) throw new Error('That message can no longer be edited.');
+    if (!found) throw new Error(tr('That message can no longer be edited.'));
     const sid = chat.sessions[i];
     const before = (await readMessages([files[i]], { until: messageId })).length > 0;
-    if (before && !found.parent) throw new Error('That message can no longer be edited.');
+    if (before && !found.parent) throw new Error(tr('That message can no longer be edited.'));
     const kept = chat.sessions.slice(0, i);
     const all = chat.compactions || [];
     const compactions = all.filter((c) => c.toSession === sid || kept.includes(c.toSession));
@@ -1069,7 +1125,7 @@ class ChatManager {
     const at = shown.findIndex((m) => m.id === messageId && m.role === 'user');
     const after = at >= 0 ? shown.slice(at + 1) : [];
     const files = at < 0 || after.some((m) => m.role === 'summary') ? null : entry.session.rewind(after.filter((m) => m.role === 'user').length);
-    if (!files) throw new Error('That message can no longer be edited.');
+    if (!files) throw new Error(tr('That message can no longer be edited.'));
     entry.state.display = shown.slice(0, at);
     this.saveApi(chat, entry);
     this.chats.update(chat.id, { contextTokens: lastContext(entry.state.display) });
@@ -1084,7 +1140,7 @@ class ChatManager {
     const next = { answers: cleanStyle(answers), rule: cleanRule(rule) };
     if (next.answers === (chat.answers || 'normal') && next.rule === (chat.rule || '')) return chat;
     return this.exclusive(chat.id, async () => {
-      if (this.isBusy(chat.id)) throw new Error('Wait until Claude finishes answering.');
+      if (this.isBusy(chat.id)) throw new Error(tr('Wait until Claude finishes answering.'));
       this.closeLive(chat.id);
       this.chats.update(chat.id, next);
       if (chat.engine === 'api') {
@@ -1099,11 +1155,11 @@ class ChatManager {
   // Corrects the summary the chat continues from. Only while no message has used it yet.
   async editSummary({ chatId, summary }) {
     const text = String(summary || '').trim();
-    if (!text) throw new Error('The summary cannot be empty.');
+    if (!text) throw new Error(tr('The summary cannot be empty.'));
     const chat = await this.own(chatId, { move: false });
     return this.exclusive(chat.id, async () => {
-      if (this.isBusy(chat.id)) throw new Error('Wait until Claude finishes answering.');
-      const inUse = 'The summary is already in use. Edit it before sending the next message.';
+      if (this.isBusy(chat.id)) throw new Error(tr('Wait until Claude finishes answering.'));
+      const inUse = tr('The summary is already in use. Edit it before sending the next message.');
       if (chat.engine === 'api') return this.editApiSummary(chat, text, inUse);
       const pending = (chat.compactions || []).find((c) => !c.toSession);
       if (!chat.pendingFresh || !pending) throw new Error(inUse);
@@ -1134,7 +1190,7 @@ class ChatManager {
     const opened = await this.open(chatId);
     const c = opened.chat;
     const model = c.model || this.lastModel(opened.messages);
-    return { title: c.title || 'Chat', markdown: chatToMarkdown({ title: c.title, folder: c.folder, model, engine: c.engine }, opened.messages) };
+    return { title: c.title || tr('Chat'), markdown: chatToMarkdown({ title: c.title, folder: c.folder, model, engine: c.engine }, opened.messages) };
   }
 
   // ---------- pictures ----------
@@ -1158,7 +1214,7 @@ class ChatManager {
 
   async rename({ chatId, title }) {
     const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-    if (!t) throw new Error('Empty title');
+    if (!t) throw new Error(tr('Empty title'));
     const chat = await this.own(chatId, { move: false });
     return this.chats.update(chat.id, { title: t });
   }

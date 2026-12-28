@@ -7,6 +7,7 @@ const os = require('os');
 const logo = require('./core/logo');
 const { Presence } = require('./core/discord');
 const { duration } = require('./core/duration');
+const I18N = require('./core/i18n');
 const { spawn } = require('child_process');
 const { Store, motionSwitch, clampInterval, isDefaultDir, newManagedDir, DEFAULT_DIR } = require('./core/store');
 const sharing = require('./core/sharing');
@@ -22,6 +23,9 @@ const { createV12 } = require('./v12');
 const { registerV13 } = require('./features/v13');
 const { registerChat } = require('./chat-main');
 
+const { tr } = I18N;
+I18N.add('es', require('./i18n/es'));
+
 const captureArg = process.argv.find((a) => a.startsWith('--capture='));
 const CAPTURE = captureArg ? captureArg.slice('--capture='.length) : null;
 
@@ -30,6 +34,7 @@ if (!gotLock) app.quit();
 else app.on('second-instance', () => showWindow());
 
 app.setAppUserModelId('local.tally.monitor');
+app.setToastActivatorCLSID('{37245E5C-3760-419D-B4A4-2B79EFE8F63E}'); // else Windows gets a new one on every start
 // Isolated profile for testing; never set in normal use.
 if (process.env.TALLY_USER_DATA) app.setPath('userData', process.env.TALLY_USER_DATA);
 const motion = motionSwitch(app.getPath('userData'));
@@ -101,6 +106,7 @@ function createWindow() {
   });
   win.on('maximize', () => send('window:state', { maximized: true }));
   win.on('unmaximize', () => send('window:state', { maximized: false }));
+  win.on('focus', () => { if (chatEngine) chatEngine.looked(); });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -175,6 +181,14 @@ function fullState() {
   };
 }
 
+// ---------- language ----------
+// What is made here and stays on screen (the tray) is written again in the new one.
+function useLanguage() {
+  I18N.use(I18N.pick(store.settings.language, app.getPreferredSystemLanguages()));
+  updateTray(snapshotAll());
+  for (const m of monitors.values()) if (m.error) m.poll(); // to write its error in the new language
+}
+
 // ---------- tray ----------
 function updateTray(accounts) {
   if (!tray) return;
@@ -186,8 +200,8 @@ function updateTray(accounts) {
     const old = a.status === 'signed_out' || a.status === 'expired'; // its data says nothing about now
     if (s != null && !old) max = Math.max(max || 0, s);
     if (w != null && !old) max = Math.max(max || 0, w);
-    const state = a.status === 'ok' ? `S ${s ?? '–'}% · W ${w ?? '–'}%` : a.status.replace('_', ' ');
-    lines.push(`${a.label}: ${state}`);
+    const other = { loading: tr('loading'), signed_out: tr('signed out'), expired: tr('expired'), error: tr('error') };
+    lines.push(`${a.label}: ${other[a.status] || tr('S {session}% · W {week}%', { session: s ?? '–', week: w ?? '–' })}`);
   }
   const tip = lines.join('\n').slice(0, 127);
   if (tip !== trayState.tip) { trayState.tip = tip; tray.setToolTip(tip); }
@@ -205,32 +219,40 @@ function createTray() {
 
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
-    { label: 'Open Tally', click: showWindow },
+    { label: tr('Open Tally'), click: showWindow },
     ...(v12 ? v12.trayItems() : []),
-    { label: 'Refresh all', click: () => refreshAll() },
+    { label: tr('Refresh all'), click: () => refreshAll() },
     { type: 'separator' },
-    { label: 'Quit', click: () => { quitting = true; app.quit(); } },
+    { label: tr('Quit'), click: () => { quitting = true; app.quit(); } },
   ]);
 }
 
 // ---------- notifications ----------
-function notifyLimit(acc, l, level) {
-  if (v12) v12.onLimitAlert(acc, l, level); // phone alerts have their own switch
-  if (!store.settings.notify || !Notification.isSupported()) return;
-  const title = `${acc.label} · ${l.label}`;
-  const body = level >= 100
-    ? `Limit reached. Resets ${formatReset(l.resetsAt)}.`
-    : `${Math.round(l.percent)}% used. Resets ${formatReset(l.resetsAt)}.`;
-  const n = new Notification({ title, body, icon: meterIcon(64, l.percent) });
-  n.on('click', showWindow);
+// buttons: their labels. stay: on screen until it is answered.
+const toasts = new Set(); // one that is not kept is collected, and a click on it does nothing
+function showToast({ title, body, icon = logoIcon(256), buttons = [], stay = false, onClick = showWindow, onButton }) {
+  if (!Notification.isSupported()) return null;
+  const n = new Notification({ title, body, icon, timeoutType: stay ? 'never' : 'default', actions: buttons.map((text) => ({ type: 'button', text })) });
+  const close = () => { toasts.delete(n); n.close(); };
+  toasts.add(n);
+  if (toasts.size > 30) toasts.delete(toasts.values().next().value);
+  n.on('click', () => { toasts.delete(n); onClick(); });
+  n.on('action', (e) => { toasts.delete(n); if (onButton) onButton(e.actionIndex); });
   n.show();
+  return { close };
 }
 
-function formatReset(iso) {
-  if (!iso) return 'soon';
+function notifyLimit(acc, l, level) {
+  if (v12) v12.onLimitAlert(acc, l, level); // phone alerts have their own switch
+  if (!store.settings.notify) return;
+  const used = level >= 100 ? tr('Limit reached.') : tr('{pct}% used.', { pct: Math.round(l.percent) });
+  showToast({ title: `${acc.label} · ${I18N.limit(l.label)}`, body: `${used} ${resetText(l.resetsAt)}`, icon: meterIcon(64, l.percent) });
+}
+
+function resetText(iso) {
+  if (!iso) return tr('Resets soon.');
   const ms = Date.parse(iso) - Date.now();
-  if (ms <= 0) return 'now';
-  return 'in ' + duration(ms);
+  return ms <= 0 ? tr('Resets now.') : tr('Resets in {time}.', { time: duration(ms) });
 }
 
 // ---------- monitors ----------
@@ -338,7 +360,7 @@ function openTerminal(acc, command, folder) {
     windowsVerbatimArguments: true,
     windowsHide: true,
   });
-  child.on('error', (e) => dialog.showErrorBox('Could not open terminal', e.message));
+  child.on('error', (e) => dialog.showErrorBox(tr('Could not open terminal'), e.message));
   child.unref();
 }
 
@@ -347,7 +369,7 @@ function registerIpc() {
   ipcMain.handle('state:get', () => fullState());
 
   ipcMain.handle('settings:update', (_e, patch) => {
-    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'mascot', 'discordPresence'];
+    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'notifyChats', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'mascot', 'discordPresence'];
     const clean = {};
     for (const k of allowed) if (k in patch) clean[k] = patch[k];
     if ('interval' in clean) clean.interval = clampInterval(clean.interval);
@@ -361,6 +383,13 @@ function registerIpc() {
     if ('discordPresence' in clean) discord.setEnabled(!!s.discordPresence);
     if ('interval' in clean) for (const m of monitors.values()) m.schedule();
     return s;
+  });
+
+  // Answers with the language in use too: for "system" the window can't tell which one it is.
+  ipcMain.handle('settings:language', (_e, choice) => {
+    store.updateSettings({ language: Object.hasOwn(I18N.LANGUAGES, choice) ? choice : 'system' });
+    useLanguage();
+    return { settings: store.settings, language: I18N.language };
   });
 
   ipcMain.handle('history:set-shared', (_e, on) => {
@@ -395,16 +424,16 @@ function registerIpc() {
 
   ipcMain.handle('account:import', async () => {
     const r = await dialog.showOpenDialog(win, {
-      title: 'Select a Claude Code config folder',
+      title: tr('Select a Claude Code config folder'),
       defaultPath: os.homedir(),
       properties: ['openDirectory', 'showHiddenFiles'],
     });
     if (r.canceled || !r.filePaths[0]) return { ok: false };
     const dir = r.filePaths[0];
     if (!fs.existsSync(api.credentialsPath(dir))) {
-      return { ok: false, error: 'That folder has no .credentials.json. Pick a folder Claude Code has signed in to (e.g. C:\\Users\\you\\.claude).' };
+      return { ok: false, error: tr('That folder has no .credentials.json. Pick a folder Claude Code has signed in to (e.g. C:\\Users\\you\\.claude).') };
     }
-    if (store.findByDir(dir)) return { ok: false, error: 'This folder is already in Tally.' };
+    if (store.findByDir(dir)) return { ok: false, error: tr('This folder is already in Tally.') };
     const acc = store.add({ configDir: dir });
     linkHistory(acc, true); // importing is an explicit choice, so folders outside the user folder link too
     startMonitor(acc);
@@ -413,7 +442,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('account:create', (_e, { label, workDir }) => {
-    const name = String(label || '').trim() || 'New account';
+    const name = String(label || '').trim() || tr('New account');
     const dir = newManagedDir(name);
     const acc = store.add({ configDir: dir, label: name, workDir: workDir || '' });
     startMonitor(acc);
@@ -454,8 +483,8 @@ function registerIpc() {
   // mode: new | continue | resume  — chats are stored per folder, so the folder decides the history.
   ipcMain.handle('account:terminal', (_e, { id, folder, mode, remember }) => {
     const acc = store.find(id);
-    if (!acc) return { ok: false, error: 'Account not found' };
-    if (!folder || !projects.isDir(folder)) return { ok: false, error: 'That folder does not exist.' };
+    if (!acc) return { ok: false, error: tr('Account not found') };
+    if (!folder || !projects.isDir(folder)) return { ok: false, error: tr('That folder does not exist.') };
     const flag = mode === 'continue' ? ' --continue' : mode === 'resume' ? ' --resume' : '';
     if (remember) { store.update(id, { workDir: folder }); broadcast(); }
     openTerminal(acc, 'claude' + flag, folder);
@@ -486,18 +515,18 @@ function registerIpc() {
   ipcMain.handle('sessions:export', async (_e, ids) => {
     const wanted = new Set(ids);
     const list = (await namedSessions()).filter((s) => wanted.has(s.id));
-    if (!list.length) return { ok: false, error: 'There is nothing to export.' };
+    if (!list.length) return { ok: false, error: tr('There is nothing to export.') };
     const r = await dialog.showSaveDialog(win, {
-      title: 'Export sessions',
+      title: tr('Export sessions'),
       defaultPath: path.join(app.getPath('documents'), 'claude-sessions.txt'),
-      filters: [{ name: 'Text file', extensions: ['txt'] }],
+      filters: [{ name: tr('Text file'), extensions: ['txt'] }],
     });
     if (r.canceled || !r.filePath) return { ok: false };
     try {
       fs.writeFileSync(r.filePath, sessions.exportText(list));
       return { ok: true, count: list.length };
     } catch (e) {
-      return { ok: false, error: 'Could not save the file: ' + e.message };
+      return { ok: false, error: tr('Could not save the file: {error}', { error: e.message }) };
     }
   });
 
@@ -505,10 +534,10 @@ function registerIpc() {
     // Looked up again, so only a real chat id ever reaches the command line.
     const s = (await sessions.listSessions(store.accounts, { fresh: true })).find((x) => x.id === id);
     const acc = store.find(accountId);
-    if (!s) return { ok: false, error: 'That chat no longer exists.' };
-    if (!acc || !s.accountIds.includes(accountId)) return { ok: false, error: 'That account does not share this chat.' };
-    if (s.open) return { ok: false, error: 'That chat is already open. Close it first to continue it here.' };
-    if (!s.folderExists) return { ok: false, error: 'The folder of that chat does not exist.' };
+    if (!s) return { ok: false, error: tr('That chat no longer exists.') };
+    if (!acc || !s.accountIds.includes(accountId)) return { ok: false, error: tr('That account does not share this chat.') };
+    if (s.open) return { ok: false, error: tr('That chat is already open. Close it first to continue it here.') };
+    if (!s.folderExists) return { ok: false, error: tr('The folder of that chat does not exist.') };
     openTerminal(acc, sessions.resumeCommand(s.id), s.folder);
     return { ok: true };
   });
@@ -526,7 +555,7 @@ function registerIpc() {
     return !!acc;
   });
   ipcMain.handle('account:pick-workdir', async () => {
-    const r = await dialog.showOpenDialog(win, { title: 'Default working folder', properties: ['openDirectory'] });
+    const r = await dialog.showOpenDialog(win, { title: tr('Default working folder'), properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
 
@@ -543,6 +572,7 @@ function registerIpc() {
 app.whenReady().then(() => {
   if (!gotLock) return;
   store = new Store(app.getPath('userData'));
+  useLanguage(); // before anything has a name or a text
   store.discover();
   // Tally.exe may have been moved since it was registered.
   if (app.isPackaged && store.settings.launchAtLogin && needsRegistering(app.getLoginItemSettings(loginItem(true)))) {
@@ -551,17 +581,15 @@ app.whenReady().then(() => {
   registerIpc();
   v12 = createV12({
     app, ipcMain, dialog, shell, globalShortcut, safeStorage, store, monitors, send, showWindow, openTerminal,
-    notify: (title, body) => {
-      if (!store.settings.notify || !Notification.isSupported()) return;
-      const n = new Notification({ title, body, icon: logoIcon(256) });
-      n.on('click', showWindow);
-      n.show();
-    },
+    notify: (title, body) => { if (store.settings.notify) showToast({ title, body }); },
   });
   v12.start();
   aiHub.register({ ipcMain, shell, app, getStore: () => store });
   require('./brain-main').register({ ipcMain, app, dialog, getStore: () => store, getWin: () => win });
-  chatEngine = registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeStorage });
+  chatEngine = registerChat({
+    ipcMain, app, store, monitors, send, isDefaultDir, safeStorage, showWindow, showToast,
+    inFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(),
+  });
   discord = new Presence({ getState: () => ({ working: chatEngine.manager.workingModel(), visible: !!win && !win.isDestroyed() && win.isVisible() }) });
   createWindow();
   if (!CAPTURE) discord.setEnabled(store.settings.discordPresence);

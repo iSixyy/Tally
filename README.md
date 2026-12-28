@@ -30,6 +30,8 @@ You need Windows 10 or 11, and [Claude Code](https://docs.claude.com/en/docs/cla
 
 The builds are not code-signed yet, so SmartScreen may warn on first launch. Choose **More info → Run anyway**.
 
+Tally speaks English and Spanish. It starts in the language of Windows, and you can change it in Settings → **Language**.
+
 ## Chat
 
 Pick an account and a folder, and write. Every account that shares its [chat history](#shared-chat-history) sees the same chats: switch the account at the top and the open chat continues with it, with all its context. Tally never switches by itself. Chats are grouped by project folder, and the chats you already have in Claude Code are listed too: write in one to continue it. Claude Code runs hidden in the background, so no terminal opens. If the chat is open in a terminal at that moment, Tally continues in a copy with the whole history and leaves that window alone.
@@ -44,6 +46,8 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 
 ### Files, pictures and editing
 
+- **`/`** at the start of a message lists the commands and skills of Claude Code, of the project and your own, the prompts of your Library, and Tally's actions, such as `/compact` or `/model`.
+- **`@`** lists the files and folders of the project, so Claude opens the ones you name. It leaves out what `.gitignore` ignores and private files such as `.env`.
 - **Attach** images, PDFs and text or code files with the paper clip, by dropping or by pasting. If the chosen model can't read a file, such as an `.mp3`, Tally says so and lists what it accepts.
 - **Pictures and videos** that Claude makes or names show in the chat. Click one to see it full size, zoom, copy it or show it in its folder.
 - **Edit** a message you sent to go back to that point and continue from there. Files Claude already changed are not undone.
@@ -58,13 +62,16 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 
 - A status line says what is happening: waiting, thinking, writing, using a tool, or retrying when the service is busy.
 - When Claude needs permission to run a command or change a file, the chat asks you: **Allow**, **Allow in this chat** or **Deny**. **Allow in this chat** runs that one tool without asking again, in that chat only. Take it back with **Ask again for these tools** in the mode menu. Plan approvals are never allowed this way.
+- **Changed files:** each file Claude changes has a row with its path and the lines added and removed, also when a command or a subagent changed it. Click it to see those lines. From there you can open the file at that place in VS Code, Cursor, Windsurf or VSCodium, show it in its folder or copy its path. Commands, readings and searches share one line above the files, which opens too.
 - **Queue:** a message written while Claude answers waits in a queue and is sent in order when the answer ends. **Send now** sends the queue at once, and **Discard** drops it. If you press **Stop**, the queue waits for you.
-- **Cold cache:** after about five minutes without a message, Claude's prompt cache has expired and the next message costs much more. Tally asks first, with **Compact first**, **Send anyway** or **Cancel**.
+- **Notifications:** when Claude finishes, stops with an error or needs a permission in a chat you are not looking at, Windows tells you. You can allow or deny from the notification: **Allow** is there when the whole request fits in it. Turn them off in Settings → **Chat notifications**.
+- **Cache countdown:** next to the text box, how long Claude's prompt cache still holds the chat: an hour after each message on a subscription, five minutes on the API. After that the next message costs much more, so Tally asks first, with **Compact first**, **Send anyway** or **Cancel**.
 - **Stop** ends the answer and keeps what was written.
 - **Subagents:** when Claude hands work to subagents, the chat header shows how many, next to the context meter. Click it to see what each one spent (tokens, tool calls, time, model and the API-equivalent cost), how it worked step by step, the task it was given and its answer. Subagents also show up when a chat is opened again.
 
 ### Finding and exporting
 
+- **Ctrl+K**, on any page, goes to a chat, an account, a folder, a page or a setting when you type part of its name.
 - **Find in this chat** (Ctrl+F, or the search button in the header): the newest match is shown first, with arrows to step through the others. Esc closes it.
 - **Export** (the download button in the header) saves the chat as a Markdown file: your messages, Claude's answers with the model that wrote them, and the tools it used by name.
 
@@ -172,6 +179,7 @@ After switching accounts, **Continue last** and **Pick a chat** show the same co
 - API keys, bot tokens and webhooks are encrypted with Windows before they are saved, and each one is only sent to its own service.
 - **Show in Discord** is off by default. When it is on, Tally tells the Discord app on this computer whether Claude is working in a Tally chat and with which model and effort, and your Discord profile shows it. Chats, folders, accounts and usage are never shared.
 - Tally keeps its data in `%APPDATA%\Tally`. Chats that run on Claude Code are saved by Claude Code in the account's own folder.
+- To show what a command changed, Tally compares the files of the project before and after it, in memory and only while Claude works. The lines that changed are saved with the chat in Tally's data folder and are deleted with it.
 - Removing an account from Tally never deletes its folder or signs it out.
 
 ## Development

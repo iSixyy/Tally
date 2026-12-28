@@ -10,6 +10,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { tr } = require('./i18n');
 
 const SEED_FILES = ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md', 'README.md', 'readme.md', 'CONTRIBUTING.md'];
 const SEED_BYTES = 8 * 1024; // per file
@@ -104,10 +105,10 @@ function get(folder) {
 }
 
 function save(folder, text, source = 'user') {
-  if (!baseDir) throw new Error('Project memory is not configured.');
-  if (!folder || !isDir(folder)) throw new Error('That folder does not exist.');
+  if (!baseDir) throw new Error(tr('Project memory is not configured.'));
+  if (!folder || !isDir(folder)) throw new Error(tr('That folder does not exist.'));
   const clean = String(text || '').replace(/\r\n/g, '\n').trim();
-  if (clean.length > MAX_MEMORY_CHARS) throw new Error(`Keep the memory under ${Math.round(MAX_MEMORY_CHARS / 1024)} KB: it is sent with every chat.`);
+  if (clean.length > MAX_MEMORY_CHARS) throw new Error(tr('Keep the memory under {n} KB: it is sent with every chat.', { n: Math.round(MAX_MEMORY_CHARS / 1024) }));
   writeAtomic(file(folder), clean + '\n');
   const idx = readJson(indexFile(), {});
   idx[norm(folder)] = { folder: path.resolve(folder), updatedAt: Date.now(), source };
@@ -179,7 +180,7 @@ function findClaude(env = process.env, home = os.homedir()) {
 // One answer from the user's own Claude Code CLI, with no tools and no saved session.
 function claudeOneShot(prompt, { configDir, isDefault, cwd, claude = findClaude(), spawnImpl = spawn, timeoutMs = 120000 } = {}) {
   return new Promise((resolve, reject) => {
-    if (!claude) { reject(new Error('Claude Code was not found on this computer.')); return; }
+    if (!claude) { reject(new Error(tr('Claude Code was not found on this computer.'))); return; }
     const env = { ...process.env };
     for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_CONFIG_DIR|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ELECTRON_RUN_AS_NODE)$/i.test(k)) delete env[k];
     if (configDir && !isDefault) env.CLAUDE_CONFIG_DIR = configDir;
@@ -191,14 +192,14 @@ function claudeOneShot(prompt, { configDir, isDefault, cwd, claude = findClaude(
     } catch (e) { reject(e); return; }
     let out = '';
     let err = '';
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } reject(new Error('Claude Code took too long to answer.')); }, timeoutMs);
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } reject(new Error(tr('Claude Code took too long to answer.'))); }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0 && out.trim()) resolve(out.trim());
-      else reject(new Error((err.trim().split('\n').pop() || `Claude Code exited with code ${code}`).slice(0, 300)));
+      else reject(new Error((err.trim().split('\n').pop() || tr('Claude Code exited with code {code}', { code })).slice(0, 300)));
     });
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
@@ -218,11 +219,11 @@ async function refresh(folder, { provider = 'ollama', ollama, claude, recentChat
   if (provider === 'claude') {
     text = await claudeOneShot(prompt, claude || {});
   } else {
-    if (!ollama || !ollama.model) throw new Error('No local model available in Ollama. Install one or use Claude Code (Haiku).');
+    if (!ollama || !ollama.model) throw new Error(tr('No local model available in Ollama. Install one or use Claude Code (Haiku).'));
     text = await ollama.chat(ollama.url, ollama.model, [{ role: 'user', content: prompt }]);
   }
   text = String(text || '').replace(/^```(?:markdown|md)?\s*\n/i, '').replace(/\n```\s*$/, '').trim();
-  if (!text) throw new Error('The model returned an empty memory.');
+  if (!text) throw new Error(tr('The model returned an empty memory.'));
   return save(folder, text, provider);
 }
 

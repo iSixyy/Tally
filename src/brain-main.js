@@ -13,6 +13,7 @@ const ollama = require('./core/ollama');
 const sessions = require('./core/sessions');
 const { real } = require('./core/sharing');
 const { isDefaultDir } = require('./core/store');
+const { tr } = require('./core/i18n');
 
 function settingsOf(store) {
   const b = (store && store.data.brain) || {};
@@ -52,7 +53,7 @@ function register({ ipcMain, app, dialog, getStore, getWin = () => null }) {
       return list.filter((s) => s.folder && path.resolve(s.folder).toLowerCase() === n).slice(0, 5).map((s) => ({ title: s.title }));
     } catch { return []; }
   };
-  const need = (folder) => { if (!isFolder(folder)) throw new Error('That folder does not exist.'); return path.resolve(folder); };
+  const need = (folder) => { if (!isFolder(folder)) throw new Error(tr('That folder does not exist.')); return path.resolve(folder); };
   const safe = (fn) => async (_e, arg) => { try { return { ok: true, ...(await fn(arg)) }; } catch (e) { return { ok: false, error: e.message }; } };
 
   // ---------- project memory ----------
@@ -65,17 +66,17 @@ function register({ ipcMain, app, dialog, getStore, getWin = () => null }) {
     const chats = await recentChats(dir);
     if (provider === 'claude') {
       const acc = accounts().find((a) => a.id === accountId) || accounts()[0];
-      if (!acc) throw new Error('Add a Claude Code account first.');
+      if (!acc) throw new Error(tr('Add a Claude Code account first.'));
       return { memory: await memory.refresh(dir, { provider: 'claude', recentChats: chats, claude: { configDir: acc.configDir, isDefault: isDefaultDir(acc.configDir), cwd: userData } }) };
     }
     const local = await localModel(getStore());
-    if (!local) throw new Error('Ollama is not running or has no chat model. Start it, or refresh with Claude Code (Haiku).');
+    if (!local) throw new Error(tr('Ollama is not running or has no chat model. Start it, or refresh with Claude Code (Haiku).'));
     return { memory: await memory.refresh(dir, { provider: 'ollama', ollama: local, recentChats: chats }) };
   }));
   ipcMain.handle('brain:memory-export', safe(async (folder) => {
     const dir = need(folder);
     const target = path.join(dir, 'TALLY_MEMORY.md');
-    if (fs.existsSync(target)) throw new Error('TALLY_MEMORY.md already exists in that folder.');
+    if (fs.existsSync(target)) throw new Error(tr('TALLY_MEMORY.md already exists in that folder.'));
     fs.writeFileSync(target, memory.get(dir).text + '\n');
     return { file: target };
   }));
@@ -86,7 +87,7 @@ function register({ ipcMain, app, dialog, getStore, getWin = () => null }) {
   ipcMain.handle('brain:index-status', safe(async (folder) => ({ status: codeIndex.status(need(folder)), building: building ? building.folder : null })));
   ipcMain.handle('brain:index-build', safe(async (folder) => {
     const dir = need(folder);
-    if (building) throw new Error(`Already indexing ${path.basename(building.folder)}.`);
+    if (building) throw new Error(tr('Already indexing {folder}.', { folder: path.basename(building.folder) }));
     building = { folder: dir, signal: { cancelled: false } };
     try {
       const r = await codeIndex.build(dir, { signal: building.signal, onProgress: (p) => send('brain:index-progress', { folder: dir, ...p }) });
@@ -98,7 +99,7 @@ function register({ ipcMain, app, dialog, getStore, getWin = () => null }) {
   ipcMain.handle('brain:index-search', safe(async ({ folder, query, k }) => ({ results: codeIndex.search(need(folder), String(query || ''), Math.min(20, Number(k) || 8)) })));
   ipcMain.handle('brain:pick-folder', async () => {
     if (!dialog) return null;
-    const r = await dialog.showOpenDialog(getWin() || undefined, { title: 'Project folder', properties: ['openDirectory'] });
+    const r = await dialog.showOpenDialog(getWin() || undefined, { title: tr('Project folder'), properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
 

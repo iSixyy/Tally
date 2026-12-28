@@ -5,6 +5,10 @@
 // - OpenAI: GET /v1/organization/costs with an admin key (daily buckets).
 // - OpenRouter: GET /api/v1/key (usage of that key, today and this month).
 
+const I18N = require('./i18n');
+
+const { tr, mark } = I18N;
+
 const DAY = 24 * 3600 * 1000;
 
 const utcMidnight = (t) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
@@ -17,11 +21,11 @@ class SpendError extends Error {
 
 function friendly(provider, status, fallback) {
   if (status === 401 || status === 403) {
-    return provider === 'openrouter' ? 'The key was rejected.' : 'The key was rejected. This needs an admin key.';
+    return provider === 'openrouter' ? tr('The key was rejected.') : tr('The key was rejected. This needs an admin key.');
   }
-  if (status === 404) return 'This account has no access to the usage report.';
-  if (status === 429) return 'Too many requests. Try again in a minute.';
-  return fallback || 'Could not reach the service.';
+  if (status === 404) return tr('This account has no access to the usage report.');
+  if (status === 429) return tr('Too many requests. Try again in a minute.');
+  return fallback || tr('Could not reach the service.');
 }
 
 // ---------- Anthropic ----------
@@ -45,7 +49,7 @@ async function anthropicSpend(key, { now = Date.now(), makeClient = anthropicCli
     const today = await anthropicTotal(client, utcMidnight(now));
     return {
       provider: 'anthropic', currency: 'USD', today: today.usd, month: month.usd,
-      dataUntil: month.refreshedAt, note: 'Anthropic reports cost with a delay of 4 to 24 hours.',
+      dataUntil: month.refreshedAt, note: tr('Anthropic reports cost with a delay of 4 to 24 hours.'),
     };
   } catch (e) {
     throw new SpendError(friendly('anthropic', e.status, e.message), e.status);
@@ -74,7 +78,7 @@ async function openaiSpend(key, { now = Date.now(), fetch = globalThis.fetch } =
     if (!body.has_more || !body.next_page) break;
     page = body.next_page;
   }
-  return { provider: 'openai', currency: 'USD', today: round(today), month: round(month), note: 'Daily buckets in UTC.' };
+  return { provider: 'openai', currency: 'USD', today: round(today), month: round(month), note: tr('Daily buckets in UTC.') };
 }
 
 // ---------- OpenRouter ----------
@@ -87,13 +91,13 @@ async function openrouterSpend(key, { fetch = globalThis.fetch } = {}) {
     provider: 'openrouter', currency: 'USD',
     today: round(num(d.usage_daily) || 0), month: round(num(d.usage_monthly) || 0),
     limitRemaining: num(d.limit_remaining),
-    note: 'Usage of this key. Days and months in UTC.',
+    note: tr('Usage of this key. Days and months in UTC.'),
   };
 }
 
 const PROVIDERS = {
-  anthropic: { name: 'Anthropic API', secret: 'anthropic-admin', run: anthropicSpend, dashboard: 'https://platform.claude.com/usage' },
-  openai: { name: 'OpenAI API', secret: 'openai-admin', run: openaiSpend, dashboard: 'https://platform.openai.com/usage' },
+  anthropic: { name: mark('Anthropic API'), secret: 'anthropic-admin', run: anthropicSpend, dashboard: 'https://platform.claude.com/usage' },
+  openai: { name: mark('OpenAI API'), secret: 'openai-admin', run: openaiSpend, dashboard: 'https://platform.openai.com/usage' },
   openrouter: { name: 'OpenRouter', secret: 'openrouter', run: openrouterSpend, dashboard: 'https://openrouter.ai/activity' },
 };
 
@@ -108,19 +112,19 @@ class Spend {
   }
 
   async get(force = false) {
-    if (!force && this.cache && Date.now() - this.cache.at < this.ttl) return this.cache.list;
+    if (!force && this.cache && this.cache.language === I18N.language && Date.now() - this.cache.at < this.ttl) return this.cache.list;
     const list = await Promise.all(Object.entries(PROVIDERS).map(async ([id, p]) => {
-      const base = { id, name: p.name, dashboard: p.dashboard, connected: this.secrets.has(p.secret) };
+      const base = { id, name: tr(p.name), dashboard: p.dashboard, connected: this.secrets.has(p.secret) };
       if (!base.connected) return base;
       const key = this.secrets.get(p.secret);
-      if (!key) return { ...base, error: 'The saved key could not be read. Add it again.' };
+      if (!key) return { ...base, error: tr('The saved key could not be read. Add it again.') };
       try {
         return { ...base, ...(await p.run(key, this.deps)), at: Date.now() };
       } catch (e) {
-        return { ...base, error: e instanceof SpendError ? e.message : 'Could not reach the service.' };
+        return { ...base, error: e instanceof SpendError ? e.message : tr('Could not reach the service.') };
       }
     }));
-    this.cache = { at: Date.now(), list };
+    this.cache = { at: Date.now(), language: I18N.language, list };
     return list;
   }
 

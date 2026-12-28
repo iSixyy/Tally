@@ -1,13 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { pageScript } = require('./helpers');
 
-// savings.js is a plain browser script; its markup helpers need no DOM.
-const file = path.join(__dirname, '..', 'src', 'renderer', 'savings.js');
-const SavingsUI = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\nSavingsUI;');
+const SavingsUI = pageScript('savings.js', 'SavingsUI');
 
 test('the methods list has six ways, and the local summaries switch offers the other state', () => {
   const off = SavingsUI.methodsHtml({ summarizer: 'claude' });

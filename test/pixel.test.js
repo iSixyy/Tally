@@ -126,6 +126,35 @@ test('an art pixel always covers whole pixels of the screen', () => {
   assert.equal(Pixel.pixelSize(0), 2, 'copes with an unknown screen');
 });
 
+test('each zoom step has its grid ready, also in whole pixels', () => {
+  const range = /min-resolution: ([\d.]+)dppx\) and \(max-resolution: ([\d.]+)dppx\) { :root { --px: ([\d.]+)px; --px-s: ([\d.]+)px/g;
+  for (const scale of [1, 1.25, 1.5, 1.75, 2, 3]) {
+    const steps = [...Pixel.gridRules(scale).css.matchAll(range)].map((m) => m.slice(1).map(Number));
+    for (let level = -3; level <= 5; level += 0.5) {
+      const ratio = Math.fround(scale * 1.2 ** level); // what the page reads after Ctrl and + or -
+      const on = steps.filter(([from, to]) => ratio >= from && ratio <= to);
+      assert.equal(on.length, 1, `one grid for ${scale} at level ${level}`);
+      for (const px of on[0].slice(2)) {
+        const real = px * ratio;
+        assert.ok(real >= Math.round(real) && real - Math.round(real) < 0.001, `${real} at ${ratio}`);
+      }
+    }
+  }
+});
+
+test('a letter that Claude writes does not make the page check :has()', () => {
+  // A broad :has() (`*`, `:not()`, a bare `:focus-visible`) is checked for every element that
+  // comes or goes, and one on the rows lays them all out again.
+  for (const f of files('.css')) {
+    for (const [selectors] of rules(read(f))) {
+      assert.doesNotMatch(selectors, /\.(?:cp-msgs|cm-row|cr-msg|cr-tool|cr-gallery)[\w.-]*:has\(/, `${f}: a class set by the page instead`);
+      for (const [, inside] of selectors.matchAll(/:has\(((?:[^()]|\([^()]*\))*)\)/g)) {
+        for (const part of inside.split(',')) assert.match(part.trim(), /^[>+~]?\s*(?:\.[\w-]+|[a-z]+)(?::[\w-]+)?$/, `${f}: ${selectors}`);
+      }
+    }
+  }
+});
+
 test('the account colours are the same in the app and in the page, and readable', () => {
   const list = (text) => /const PALETTE = \[([^\]]+)\]/.exec(text)[1].match(/#\w{6}/g);
   const page = list(read('app.js'));

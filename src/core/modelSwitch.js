@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { tr, mark } = require('./i18n');
 
 const SWITCH_TO = 'sonnet';
 const TOP_MODEL = /opus|fable|mythos/i;
@@ -22,10 +23,10 @@ function triggerLimit(usage) {
 // What to do now: { action: 'switch', limit } | { action: 'restore', reason } | null.
 function decide(usage, cfg, st, now = Date.now()) {
   const active = !!(st && st.active);
-  if (!cfg || !cfg.enabled) return active ? { action: 'restore', reason: 'turned off' } : null;
+  if (!cfg || !cfg.enabled) return active ? { action: 'restore', reason: mark('turned off') } : null;
   if (active) {
     const reset = Date.parse(st.resetsAt || '');
-    if (reset && now >= reset) return { action: 'restore', reason: 'weekly reset' };
+    if (reset && now >= reset) return { action: 'restore', reason: mark('weekly reset') };
     return null;
   }
   const limit = triggerLimit(usage);
@@ -40,7 +41,7 @@ const settingsPath = (configDir) => path.join(configDir, 'settings.json');
 function readSettings(file) {
   if (!fs.existsSync(file)) return {};
   const json = JSON.parse(fs.readFileSync(file, 'utf8')); // throws on a damaged file: never overwrite it
-  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('settings.json is not an object');
+  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error(tr('settings.json is not an object'));
   return json;
 }
 

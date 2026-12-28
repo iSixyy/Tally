@@ -1,5 +1,5 @@
 'use strict';
-/* global Attach, Pixel, state, $, E, main, ANIM, setHTML, toast, ICONS, TallyExt, fillTimes, tally, tipHtml, tipAttr, avatar, colorFor, askUser */
+/* global Attach, Complete, Fmt, Pixel, state, $, E, main, ANIM, setHTML, toast, ICONS, TallyExt, fillTimes, tally, tipHtml, tipAttr, avatar, colorFor, askUser, go */
 // Chat page: pick an account and a model, browse chats in project folders, and talk to the
 // model with a live re-read meter. Talks only to `window.tally.chat` (the chat engine);
 // every call is guarded so the page still explains itself when the engine is missing.
@@ -10,12 +10,7 @@
 const ChatUI = (() => {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function tokens(n) {
-    n = Number(n) || 0;
-    if (n >= 999.5e3) return (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';
-    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + 'K';
-    return String(Math.round(n));
-  }
+  const tokens = (n) => I18N.compact(Number(n) || 0);
 
   // Inline formatting on text that is ALREADY escaped: code, bold, italics. No links, no HTML.
   function inline(s) {
@@ -80,20 +75,21 @@ const ChatUI = (() => {
       full: !!b && pct >= 100,
       rereadShare: input + cacheRead + cacheWrite ? cacheRead / (input + cacheRead + cacheWrite) : 0,
       segments: [
-        { key: 'new', label: 'New', value: input, pct: part(input) },
-        { key: 'reread', label: 'Re-read', value: cacheRead, pct: part(cacheRead) },
-        { key: 'write', label: 'Cache write', value: cacheWrite, pct: part(cacheWrite) },
-        { key: 'output', label: 'Output', value: output, pct: part(output) },
+        { key: 'new', label: tr('New##tokens'), value: input, pct: part(input) },
+        { key: 'reread', label: tr('Re-read'), value: cacheRead, pct: part(cacheRead) },
+        { key: 'write', label: tr('Cache write'), value: cacheWrite, pct: part(cacheWrite) },
+        { key: 'output', label: tr('Output'), value: output, pct: part(output) },
       ],
     };
   }
+
 
   // Folders with their chats, newest first, filtered by a search on titles and folder names.
   function groupProjects(projects, query) {
     const q = String(query || '').trim().toLowerCase();
     return (projects || [])
       .map((p) => {
-        const name = p.name || String(p.folder || '').split(/[\\/]/).filter(Boolean).pop() || p.folder || 'Folder';
+        const name = p.name || String(p.folder || '').split(/[\\/]/).filter(Boolean).pop() || p.folder || tr('Folder');
         const folderHit = !q || name.toLowerCase().includes(q) || String(p.folder || '').toLowerCase().includes(q);
         const chats = [...(p.chats || [])]
           .filter((c) => folderHit || String(c.title || '').toLowerCase().includes(q))
@@ -127,7 +123,7 @@ const ChatUI = (() => {
     return messages.findLast((m) => m.role === 'user' && String(m.id).startsWith('local-')) || null;
   }
 
-  const EFFORT_LABEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+  const EFFORT_LABEL = { get low() { return tr('Low'); }, get medium() { return tr('Medium'); }, get high() { return tr('High'); }, get xhigh() { return tr('Extra high'); }, get max() { return tr('Max'); } };
 
   // "claude-sonnet-5-5" -> "Sonnet 5.5", for models that are not in the account's list.
   function prettyModel(id) {
@@ -135,17 +131,84 @@ const ChatUI = (() => {
     return m ? m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id || '');
   }
 
-  // One line about what Claude is doing, from a status event.
-  function statusText(ev) {
+  // One line about what Claude is doing, from a status event. nameOf: how a file is called here.
+  function statusText(ev, nameOf = String) {
     switch (ev && ev.state) {
-      case 'requesting': return 'Waiting for Claude…';
-      case 'thinking': return 'Thinking…';
-      case 'writing': return 'Writing…';
-      case 'tool': return `Using ${ev.tool || 'a tool'}…`;
-      case 'compacting': return 'Claude Code is compacting its context…';
-      case 'retrying': return `Claude is busy, retrying${ev.attempt ? ` (${ev.attempt}${ev.max ? ' of ' + ev.max : ''})` : ''}…`;
-      default: return 'Starting Claude Code…';
+      case 'requesting': return tr('Waiting for Claude…');
+      case 'thinking': return tr('Thinking…');
+      case 'writing': return tr('Writing…');
+      case 'tool':
+        if (ev.file) return ev.lines ? trn(ev.lines, 'Writing {file} · {n} line…', 'Writing {file} · {n} lines…', { file: nameOf(ev.file) }) : tr('Editing {file}…', { file: nameOf(ev.file) });
+        return ev.tool ? tr('Using {tool}…', { tool: ev.tool }) : tr('Using a tool…');
+      case 'compacting': return tr('Claude Code is compacting its context…');
+      case 'retrying': return !ev.attempt ? tr('Claude is busy, retrying…')
+        : ev.max ? tr('Claude is busy, retrying ({n} of {max})…', { n: ev.attempt, max: ev.max }) : tr('Claude is busy, retrying ({n})…', { n: ev.attempt });
+      default: return tr('Starting Claude Code…');
     }
+  }
+
+  // What Claude does between two texts is one block on the page: the calls of several messages,
+  // drawn in the row of the first one. A permission that was given leaves nothing to show.
+  const fromClaude = (m) => m.role === 'assistant' || m.role === 'tool';
+  const isStep = (m) => fromClaude(m) && !!(m.tools || []).length && !String(m.text || '').trim();
+  const isGiven = (m) => m.role === 'permission' && m.decision === 'allow' && m.tool !== 'ExitPlanMode';
+
+  // The message whose row shows message i, or -1 when nothing shows it.
+  function hostOf(messages, i) {
+    if (isGiven(messages[i])) return -1;
+    let at = i;
+    for (let k = i - 1; k >= 0 && isStep(messages[at]); k--) {
+      if (isGiven(messages[k])) continue;
+      if (!fromClaude(messages[k])) break;
+      at = k;
+    }
+    return at;
+  }
+
+  // The calls in the row of a message of Claude: its own and the ones of the steps after it.
+  // last: the message they end with.
+  function blockOf(messages, at) {
+    const tools = [...(messages[at].tools || [])];
+    let last = at;
+    for (let k = at + 1; k < messages.length && (isGiven(messages[k]) || isStep(messages[k])); k++) {
+      if (isStep(messages[k])) { tools.push(...messages[k].tools); last = k; }
+    }
+    return { tools, last };
+  }
+
+  // The messages with a row of their own. from: the start of one of those rows.
+  function hosts(messages, from, to) {
+    const list = [];
+    for (let i = from; i < to; i++) {
+      if (isGiven(messages[i])) continue;
+      list.push(i);
+      if (fromClaude(messages[i])) i = blockOf(messages, i).last;
+    }
+    return list;
+  }
+
+  // Where to start to draw this many rows before a message.
+  function pageStart(messages, end, rows) {
+    let from = end;
+    for (let n = 0; from > 0 && n < rows;) {
+      const host = hostOf(messages, from - 1);
+      if (host >= 0) n++;
+      from = host >= 0 ? host : from - 1;
+    }
+    return from;
+  }
+
+  // The rows to look at again when a message arrives or changes: its own, and the ones it leaves,
+  // joins or parts. shown: whether it has a row now.
+  function rowsAround(messages, i) {
+    const near = messages[i] ? [i] : [];
+    for (const step of [-1, 1]) {
+      let k = i + step;
+      while (messages[k] && isGiven(messages[k])) k += step;
+      if (messages[k]) near.push(k);
+    }
+    const all = new Set(near.flatMap((k) => [hostOf(messages, k), k]));
+    return [...all].filter((k) => k >= 0).sort((a, b) => a - b).map((k) => ({ i: k, shown: hostOf(messages, k) === k }));
   }
 
   // Applies a tool event to the message list: completes a pending call or adds a new one.
@@ -156,6 +219,8 @@ const ChatUI = (() => {
         const t = (list[i].tools || []).find((x) => x.id === ev.id);
         if (!t) continue;
         if (ev.output != null) Object.assign(t, { output: ev.output, truncated: !!ev.truncated, error: !!ev.error }, ev.images ? { images: ev.images } : null);
+        if (ev.changes) t.changes = ev.changes; // the files it changed; a command says it a moment later
+        if (ev.status !== undefined) t.status = ev.status; // of an agent that works in the background
         return { index: i, added: false };
       }
     }
@@ -169,7 +234,7 @@ const ChatUI = (() => {
         return { index: i, added: false };
       }
     }
-    list.push({ id: 'tool-' + list.length + '-' + Date.now(), role: 'tool', text: '', tools: [{ id: ev.id, name: ev.name, input: ev.input, output: ev.output == null ? null : ev.output, truncated: !!ev.truncated, error: !!ev.error, ...(ev.images ? { images: ev.images } : {}) }] });
+    list.push({ id: 'tool-' + list.length + '-' + Date.now(), role: 'tool', text: '', tools: [{ id: ev.id, name: ev.name, input: ev.input, output: ev.output == null ? null : ev.output, truncated: !!ev.truncated, error: !!ev.error, ...(ev.images ? { images: ev.images } : {}), ...(ev.changes ? { changes: ev.changes } : {}) }] });
     return { index: list.length - 1, added: true };
   }
 
@@ -206,33 +271,49 @@ const ChatUI = (() => {
     return t || null;
   }
 
-  // Claude's prompt cache lasts about five minutes without use. After that the next message writes
-  // the whole context again, which costs much more than reading it from the cache. A small chat
-  // is not worth a warning.
-  const CACHE_TTL_MS = 5 * 60 * 1000;
+  // Claude keeps what a chat sent in a cache for a while after each request: an hour on a
+  // subscription, five minutes on the API. The answers say which (usage.cacheMinutes). Until
+  // then the next message reads the chat from there; later it writes all of it again, which
+  // costs much more. A small chat is not worth a warning.
+  const CACHE_MINUTES = 5; // when no answer said it
   const COLD_MIN_TOKENS = 20000;
-  // When the chat last did anything: the newest message time (ms; `at` is a number or an ISO string).
-  function lastActivity(messages) {
-    let last = 0;
-    for (const m of messages || []) {
-      const t = m && m.at ? (typeof m.at === 'number' ? m.at : Date.parse(m.at)) : NaN;
-      if (Number.isFinite(t) && t > last) last = t;
-    }
-    return last;
-  }
-  // { idleMinutes, tokens } when the cache has most likely expired, else null.
-  function coldCache(lastAt, contextTokens, now = Date.now()) {
+  // { tokens, minutes it lasts, left (ms), idle (ms), soon, cold }, or null for a small chat.
+  function cacheState(messages, contextTokens, now = Date.now()) {
     const tokens = Number(contextTokens) || 0;
-    if (!lastAt || tokens < COLD_MIN_TOKENS) return null;
-    const idle = now - lastAt;
-    return idle > CACHE_TTL_MS ? { idleMinutes: Math.floor(idle / 60000), tokens } : null;
+    if (tokens < COLD_MIN_TOKENS) return null;
+    let sentAt = 0;
+    let minutes = 0;
+    for (let i = (messages || []).length - 1; i >= 0 && !(sentAt && minutes); i--) {
+      const m = messages[i];
+      if (m.role === 'summary') break; // the session before it is not used any more
+      if (!m.usage) continue;
+      sentAt = sentAt || m.usage.sentAt || new Date(m.at || 0).getTime() || 0;
+      minutes = minutes || m.usage.cacheMinutes || 0;
+    }
+    if (!sentAt) return null;
+    minutes = minutes || CACHE_MINUTES;
+    const left = Math.max(0, sentAt + minutes * 60000 - now);
+    return { tokens, minutes, left, idle: now - sentAt, soon: left > 0 && left <= Math.max(2, minutes / 6) * 60000, cold: !left };
+  }
+
+  // "48m", and by the second near the end: "1:07".
+  function leftText(ms) {
+    const s = Math.ceil(ms / 1000);
+    return s >= 120 ? tr('{n}m', { n: Math.floor(s / 60) }) : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  // "25 minutes", "3 hours", "2 days"
+  function idleText(ms) {
+    const min = Math.floor(ms / 60000);
+    if (min < 120) return trn(min, '{n} minute', '{n} minutes');
+    return min < 48 * 60 ? tr('{n} hours', { n: Math.floor(min / 60) }) : tr('{n} days', { n: Math.floor(min / 1440) });
   }
 
   // What the mascot does above the text box: a state of mascot.js. The first that applies wins.
   const TOOL_POSE = { read: 'look', search: 'look', web: 'look', edit: 'write' };
   function petState({ compacting, streaming, waiting, status, kind, failed, tight, cold }) {
     if (compacting) return 'pack';
-    if (streaming && waiting) return 'wait';
+    if (waiting) return 'wait';
     if (streaming) {
       const now = (status && status.state) || '';
       if (now === 'tool') return TOOL_POSE[kind] || 'tool';
@@ -243,13 +324,14 @@ const ChatUI = (() => {
     return cold ? 'sleep' : 'idle';
   }
 
-  // Indexes of the messages whose text (or summary) contains the query, ignoring case.
+  // Indexes of the messages whose text, summary or changed files contain the query, ignoring case.
   function findHits(messages, query) {
     const q = String(query == null ? '' : query).trim().toLowerCase();
     if (!q) return [];
     const hits = [];
     (messages || []).forEach((m, i) => {
-      const text = `${(m && m.text) || ''}\n${(m && m.summary) || ''}`.toLowerCase();
+      const files = ((m && m.tools) || []).flatMap((t) => t.changes || []).map((c) => String(c.path || '').replace(/\\/g, '/'));
+      const text = [(m && m.text) || '', (m && m.summary) || '', ...files].join('\n').toLowerCase();
       if (text.includes(q)) hits.push(i);
     });
     return hits;
@@ -257,8 +339,8 @@ const ChatUI = (() => {
 
   // The label of the answers chip: the style, and "+ rule" when the user wrote one.
   function answersLabel(answers, rule) {
-    const names = { normal: 'Normal', brief: 'Brief', thorough: 'Thorough' };
-    return (names[answers] || 'Normal') + (String(rule || '').trim() ? ' + rule' : '');
+    const style = { brief: tr('Brief'), thorough: tr('Thorough') }[answers] || tr('Normal##answers');
+    return String(rule || '').trim() ? tr('{style} + rule', { style }) : style;
   }
 
   // What the subagents chip and its panel add up to. Share of the tokens that were re-read.
@@ -287,11 +369,11 @@ const ChatUI = (() => {
   // What the tokens would cost at the API list prices. Not billed on a subscription.
   function usdText(n) {
     const v = Number(n) || 0;
-    if (v <= 0) return '$0.00';
-    return v < 0.01 ? '< $0.01' : '$' + v.toFixed(v < 10 ? 2 : 0);
+    if (v <= 0) return I18N.money(0);
+    return v < 0.01 ? '< ' + I18N.money(0.01) : I18N.money(v, v < 10 ? 2 : 0);
   }
 
-  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, CACHE_TTL_MS, petState, findHits, answersLabel, subagentsSummary, durationText, usdText };
+  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, cacheState, leftText, idleText, petState, findHits, answersLabel, subagentsSummary, durationText, usdText, hostOf, blockOf, hosts, pageStart, rowsAround };
 })();
 
 
@@ -301,7 +383,7 @@ const ChatUI = (() => {
 // (menus and a welcome card inside the right pane), never on a separate screen.
 if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
   (() => {
-    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, lastActivity, coldCache, CACHE_TTL_MS, petState, findHits, answersLabel, subagentsSummary, durationText, usdText } = ChatUI;
+    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, cacheState, leftText, idleText, petState, findHits, answersLabel, subagentsSummary, durationText, usdText, hostOf, blockOf, hosts, pageStart, rowsAround } = ChatUI;
     // window.__chatMock only exists when a developer loads chatMock.js by hand.
     const api = () => window.__chatMock || (window.tally && window.tally.chat) || null;
     const brain = () => (window.tally && window.tally.brain) || null;
@@ -322,7 +404,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       collapsed: new Set((() => { try { return JSON.parse(localStorage.getItem(LS.collapsed) || '[]'); } catch { return []; } })()),
       newFolder: localStorage.getItem(LS.folder) || null,
       suggestion: null,
-      open: null, // { chat, messages, context, usage, streaming, streamText, pendingFrame, doneAt }
+      open: null, // { chat, messages, context, usage, streaming, streamText, pendingFrame, cachedFor }
       error: null,
       bodyKey: '',
       stick: true,
@@ -332,6 +414,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       rule: '', // the rule typed for a chat that is not started yet
       queues: new Map(), // chat id -> { items: [{ text, files }], paused, tries }: written while Claude answers
       find: null, // { q, hits, at } while the find bar is open
+      editor: null, // the code editor of this computer, to open a file at a line
     };
 
     const accountLive = (id) => (typeof state !== 'undefined' && state.accounts ? state.accounts.find((a) => a.id === id) : null);
@@ -342,11 +425,12 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       return list.find((m) => m.id === id) || list.find((m) => m.alias && m.alias === id) || null;
     };
     const folderName = (f) => String(f || '').split(/[\\/]/).filter(Boolean).pop() || f || '';
+    const fileName = (f, o) => { const R = render(); const p = R && R.shortPath(f, o.chat.folder); return p ? p.dir + p.name : f; }; // from the folder of the chat
     // The one place the model and effort shown anywhere come from: the open chat's own
     // choice, else what Claude Code reports it is using, else the default for new chats.
     function active() {
       if (!CH.open) {
-        if (!CH.model) return { id: null, label: 'Model', efforts: [], effort: null, applied: null };
+        if (!CH.model) return { id: null, label: tr('Model'), efforts: [], effort: null, applied: null };
         const m = findModel(CH.model.id, CH.model.engine);
         return { id: CH.model.id, key: CH.model.key, label: (m || CH.model).label || prettyModel(CH.model.id).replace(/^[a-z]/, (x) => x.toUpperCase()), efforts: m ? m.efforts : [], effort: CH.model.effort || null, applied: null };
       }
@@ -354,11 +438,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const a = c.applied || {};
       const id = c.model || a.model || null;
       const m = id ? findModel(id, c.engine) : (CH.models || []).find((x) => x.isDefault);
-      return { id: m ? m.id : id, key: m && m.key, label: m ? m.label : prettyModel(id) || 'Default model', efforts: m ? m.efforts : [], effort: c.effort || null, applied: a.effort || null };
+      return { id: m ? m.id : id, key: m && m.key, label: m ? m.label : prettyModel(id) || tr('Default model'), efforts: m ? m.efforts : [], effort: c.effort || null, applied: a.effort || null };
     }
     const call = async (fn, ...args) => {
       const a = api();
-      if (!a || typeof a[fn] !== 'function') throw new Error('The chat engine is not available.');
+      if (!a || typeof a[fn] !== 'function') throw new Error(tr('The chat engine is not available.'));
       return a[fn](...args);
     };
     const tip = (title, rows, foot) => (typeof tipHtml === 'function' && typeof tipAttr === 'function' ? tipAttr(tipHtml(title, rows, foot)) : '');
@@ -369,7 +453,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const s = sessionPct(id);
       if (s == null) return '';
       const l = accountLive(id);
-      return `<span class="cs-use" style="--c:${colorFor(l, s, l.usage.meter)}" title="Session ${s}%">${Pixel.tally(s, { groups: 1 })}</span>`;
+      return `<span class="cs-use" style="--c:${colorFor(l, s, l.usage.meter)}" title="${tr('Session {pct}%', { pct: s })}">${Pixel.tally(s, { groups: 1 })}</span>`;
     }
 
     // Which content the right pane shows; the layout around it stays the same.
@@ -391,7 +475,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     async function chooseAccount(id, quiet) {
       const a = (CH.accounts || []).find((x) => x.id === id);
-      if (!a || a.status === 'signed_out') { if (!quiet) toast('That account needs a sign-in first.'); drawAll(); return; }
+      if (!a || a.status === 'signed_out') { if (!quiet) toast(tr('That account needs a sign-in first.')); drawAll(); return; }
       const o = CH.open;
       const changed = CH.accountId !== id;
       try { await call('useAccount', { accountId: id }); } catch (er) { toast(errText(er), 5000); return; }
@@ -406,10 +490,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (o && changed && CH.open === o) {
         if (!(CH.projects || []).some((p) => (p.chats || []).some((c) => c.id === o.chat.id))) {
           CH.open = null;
-          toast(`${a.label} does not share the history of that chat. Turn on Settings → Chat history to use it from any account.`, 6000);
+          toast(tr('{account} does not share the history of that chat. Turn on Settings → Chat history to use it from any account.', { account: a.label }), 6000);
         } else {
           o.chat.applied = null;
-          toast(o.streaming ? `This answer finishes with the other account; the next message uses ${a.label}.` : `This chat continues with ${a.label}.`, 4000);
+          toast(o.streaming ? tr('This answer finishes with the other account; the next message uses {account}.', { account: a.label }) : tr('This chat continues with {account}.', { account: a.label }), 4000);
         }
       }
       suggest('');
@@ -474,7 +558,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (o) {
         try { takeChat(o, await call('setModel', { chatId: o.chat.id, model: m.id })); } catch (er) { toast(errText(er), 5000); return; }
       } else saveDefault(m, CH.model && CH.model.effort);
-      toast('Model: ' + m.label);
+      toast(tr('Model: {name}', { name: m.label }));
       drawAll();
     }
 
@@ -486,7 +570,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const m = findModel(CH.model.id, CH.model.engine);
         if (m) saveDefault(m, effort);
       }
-      toast('Effort: ' + (effort ? EFFORT_LABEL[effort] : 'default'));
+      toast(tr('Effort: {level}', { level: effort ? EFFORT_LABEL[effort] : tr('default##effort') }));
       drawAll();
     }
 
@@ -495,7 +579,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       Object.assign(o.chat, { id: chat.id, model: chat.model, effort: chat.effort || null, mode: chat.mode, source: 'tally' });
     }
 
-    const errText = (e) => String((e && e.message) || e || 'Something went wrong.').replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
+    const errText = (e) => String((e && e.message) || e || tr('Something went wrong.')).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
 
     // ---------- skeleton ----------
     function draw(full) {
@@ -508,10 +592,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           <aside class="chat-side px-panel" id="chatSide">
             <div class="cs-acct" id="chatAcct"></div>
             <div class="cs-actions">
-              <button class="px-btn px-btn--primary cs-new" data-chat="new" title="New chat in the selected folder">${ICONS.plus}<span>New chat</span></button>
-              <button class="px-btn px-btn--ghost cs-other" data-chat="newother" title="New chat in another folder">${ICONS.folder}</button>
+              <button class="px-btn px-btn--primary cs-new" data-chat="new" title="${tr('New chat in the selected folder')}">${ICONS.plus}<span>${tr('New chat')}</span></button>
+              <button class="px-btn px-btn--ghost cs-other" data-chat="newother" title="${tr('New chat in another folder')}">${ICONS.folder}</button>
             </div>
-            <label class="cs-search px-input">${ICONS.search}<input id="chatSearch" placeholder="Search chats and folders" spellcheck="false"/></label>
+            <label class="cs-search px-input">${ICONS.search}<input id="chatSearch" placeholder="${tr('Search chats and folders')}" spellcheck="false"/></label>
             <div class="cs-list px-scroll" id="chatSideList"></div>
           </aside>
           <section class="chat-pane" id="chatPane">
@@ -519,10 +603,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
             <div class="cp-body">
               <div class="cp-find" id="chatFind" hidden></div>
               <div class="cp-msgs px-scroll" id="chatMsgs"></div>
-              <button class="cp-jump px-chip" id="chatJump" data-chat="jump">${ICONS.down}Jump to latest</button>
+              <button class="cp-jump px-chip" id="chatJump" data-chat="jump">${ICONS.down}${tr('Jump to latest')}</button>
             </div>
             <div class="cp-status" id="chatStatus" hidden>
-              <button class="pet-btn" data-chat="pet" aria-label="Tally, the mascot. Press to hear what the next message costs"><tally-pet pose="peek"></tally-pet></button>
+              <button class="pet-btn" data-chat="pet" aria-label="${tr('Tally, the mascot. Press to hear what the next message costs')}"><tally-pet pose="peek"></tally-pet></button>
               <div class="bubble left" id="chatSay" role="status" hidden></div>
             </div>
             <footer class="cp-foot" id="chatComposer"></footer>
@@ -530,13 +614,23 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         </div>`;
         $('#chatSearch').value = CH.query;
         $('#chatMsgs').addEventListener('scroll', onScroll, { passive: true });
+        new MutationObserver(linkRows).observe($('#chatMsgs'), { childList: true });
         // The status line, a long draft or a smaller window take room from the conversation.
         new ResizeObserver(() => { if (view() === 'chat') scrollDown(); }).observe($('#chatMsgs'));
+        new ResizeObserver(fitBar).observe($('#chatComposer'));
       }
       drawAll();
     }
 
+    // The chat on screen: Tally only notifies about the others.
+    function tellOnScreen() {
+      const a = api();
+      if (a && a.onScreen) a.onScreen(state.view === 'chat' && CH.open ? CH.open.chat.id : null);
+    }
+    window.addEventListener('tally-view', tellOnScreen);
+
     function drawAll() {
+      tellOnScreen();
       if (!$('#chatRoot')) return;
       drawSide();
       refreshHead();
@@ -547,10 +641,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     // ---------- left pane: account switcher + history in folders ----------
     function acctChip() {
       const a = currentAccount();
-      if (!api()) return `<div class="cs-chip px-card is-disabled">${ICONS.prompt}<span class="cs-chip-l"><b>Claude Code</b><span>Engine not available</span></span></div>`;
+      if (!api()) return `<div class="cs-chip px-card is-disabled">${ICONS.prompt}<span class="cs-chip-l"><b>Claude Code</b><span>${tr('Engine not available')}</span></span></div>`;
       const s = a ? sessionPct(a.id) : null;
-      const sub = a ? [a.plan, s == null ? '' : s + '%'].filter(Boolean).join(' · ') : (CH.accounts == null ? 'Loading accounts…' : 'Choose an account');
-      return `<button class="cs-chip px-card" data-chat="acctmenu" title="Switch account">${a ? tile(a, 32) : ICONS.prompt}
+      const sub = a ? [a.plan, s == null ? '' : s + '%'].filter(Boolean).join(' · ') : (CH.accounts == null ? tr('Loading accounts…') : tr('Choose an account'));
+      return `<button class="cs-chip px-card" data-chat="acctmenu" title="${tr('Switch account')}">${a ? tile(a, 32) : ICONS.prompt}
         <span class="cs-chip-l"><b>${E(a ? a.label : 'Claude Code')}</b><span>${E(sub)}</span></span>${a ? sessionStrokes(a.id) : ''}${ICONS.down}</button>`;
     }
 
@@ -561,33 +655,33 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       setHTML(acct, acctChip());
       const v = view();
       if (v === 'noengine' || v === 'accounts') {
-        setHTML(el, `<div class="cs-empty">${v === 'accounts' ? 'Pick an account to see its chats.' : 'Chats appear here.'}</div>`);
+        setHTML(el, `<div class="cs-empty">${v === 'accounts' ? tr('Pick an account to see its chats.') : tr('Chats appear here.')}</div>`);
         return;
       }
       if (CH.renaming && el.querySelector('.cr-rename')) return; // don't wipe a rename in progress
       const groups = CH.projects ? groupProjects(CH.projects, CH.query) : null;
       const openId = CH.open && CH.open.chat.id;
-      const html = groups == null ? '<div class="cs-empty">Loading chats…</div>'
+      const html = groups == null ? `<div class="cs-empty">${tr('Loading chats…')}</div>`
         : groups.length ? groups.map((g) => {
           const shut = CH.collapsed.has(g.folder) && !CH.query;
           const sel = !CH.open && CH.newFolder === g.folder;
           return `<div class="cf ${shut ? 'shut' : ''}">
             <div class="cf-head ${sel ? 'is-active' : ''}"><button class="cf-toggle" data-chat="fold" data-folder="${E(g.folder)}" title="${E(g.folder)}">${ICONS.next}<span class="cf-ic">${ICONS.folder}</span><span class="cf-n">${E(g.name)}</span></button>
               <em class="cf-count">${g.chats.length}</em>
-              <button class="cf-new" data-chat="newin" data-folder="${E(g.folder)}" title="New chat in ${E(g.name)}">${ICONS.plus}</button></div>
-            <div class="cf-list">${g.chats.map((c) => rowHtml(c, openId)).join('') || '<div class="cs-empty small">No chats yet</div>'}</div></div>`;
-        }).join('') : `<div class="cs-empty">${CH.query ? 'Nothing matches your search.' : 'No chats yet. Start one with New chat.'}</div>`;
+              <button class="cf-new" data-chat="newin" data-folder="${E(g.folder)}" title="${tr('New chat in {folder}', { folder: E(g.name) })}">${ICONS.plus}</button></div>
+            <div class="cf-list">${g.chats.map((c) => rowHtml(c, openId)).join('') || `<div class="cs-empty small">${tr('No chats yet')}</div>`}</div></div>`;
+        }).join('') : `<div class="cs-empty">${CH.query ? tr('Nothing matches your search.') : tr('No chats yet. Start one with New chat.')}</div>`;
       if (setHTML(el, html)) fillTimes(el);
     }
 
     function rowHtml(c, openId) {
       const ctx = c.contextTokens ? `<span class="cr-ctx">${tokens(c.contextTokens)}</span>` : '';
       return `<div class="cr ${c.id === openId ? 'is-active' : ''}" data-row="${E(c.id)}">
-        <button class="cr-open" data-chat="openchat" data-id="${E(c.id)}" title="${E(c.title || 'Untitled')} · double-click to rename">
-          <span class="cr-t">${E(c.title || 'Untitled')}</span>
-          <span class="cr-m">${c.source === 'claude-code' ? '<em class="cr-src" title="Started in Claude Code">CLI</em>' : ''}${ctx}<span data-ago="${Number(c.updatedAt) || ''}"></span></span></button>
-        <span class="cr-acts"><button class="cr-act" data-chat="renamerow" data-id="${E(c.id)}" title="Rename">${ICONS.edit}</button>
-          ${c.source === 'tally' ? `<button class="cr-act danger" data-chat="remove" data-id="${E(c.id)}" title="Delete chat">${ICONS.x}</button>` : ''}</span></div>`;
+        <button class="cr-open" data-chat="openchat" data-id="${E(c.id)}" title="${tr('{title} · double-click to rename', { title: E(Fmt.chatTitle(c)) })}">
+          <span class="cr-t">${E(Fmt.chatTitle(c))}</span>
+          <span class="cr-m">${c.source === 'claude-code' ? `<em class="cr-src" title="${tr('Started in Claude Code')}">CLI</em>` : ''}${ctx}<span data-ago="${Number(c.updatedAt) || ''}"></span></span></button>
+        <span class="cr-acts"><button class="cr-act" data-chat="renamerow" data-id="${E(c.id)}" title="${tr('Rename')}">${ICONS.edit}</button>
+          ${c.source === 'tally' ? `<button class="cr-act danger" data-chat="remove" data-id="${E(c.id)}" title="${tr('Delete chat')}">${ICONS.x}</button>` : ''}</span></div>`;
     }
 
     // ---------- header: title, folder, model, sticky context meter, actions ----------
@@ -595,28 +689,29 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const o = CH.open;
       const mv = meterView(o && o.usage, o && o.context);
       const rows = mv.segments.filter((x) => x.value).map((x) => [`var(--mt-${x.key})`, x.label, tokens(x.value)]);
-      rows.unshift(['', 'Context now', mv.label]);
+      rows.unshift(['', tr('Context now'), mv.label]);
       const foot = mv.budget
-        ? `${Math.round(mv.raw)}% of the context budget${mv.hasUsage ? ` · ${Math.round(mv.rereadShare * 100)}% of the last message was re-read` : ''}${mv.warn ? '. Compact or start fresh to re-read less.' : ''}`
-        : 'No context budget set';
+        ? tr('{pct}% of the context budget', { pct: Math.round(mv.raw) }) + (mv.hasUsage ? ` · ${tr('{pct}% of the last message was re-read', { pct: Math.round(mv.rereadShare * 100) })}` : '')
+          + (mv.warn ? `. ${tr('Compact or start fresh to re-read less.')}` : '')
+        : tr('No context budget set');
       const segs = mv.segments.map((x) => `<i class="mt-${x.key}" style="width:${x.pct}%"></i>`).join('');
-      return `<div class="cp-meter ${mv.warn ? 'warn' : ''} ${mv.over ? 'over' : ''}" ${tip(mv.hasUsage ? 'Last message' : 'Context', rows, foot)}>
-        ${Pixel.tally(mv.pct, { groups: 1 })}<span class="mt-txt"><b>${E(mv.label)}</b><span class="mt-split">${segs || '<i class="mt-none"></i>'}</span></span></div>`;
+      return `<div class="cp-meter ${mv.warn ? 'warn' : ''} ${mv.over ? 'over' : ''}" ${tip(mv.hasUsage ? tr('Last message') : tr('Context'), rows, foot)}>
+        ${Pixel.tally(mv.pct, { groups: 1 })}<span class="mt-txt"><b>${E(mv.label)}</b><span class="mt-split${segs ? ' is-on' : ''}">${segs || '<i class="mt-none"></i>'}</span></span></div>`;
     }
 
     function modelChip(cls) {
       const a = active();
-      const eff = a.effort ? EFFORT_LABEL[a.effort] : a.applied ? EFFORT_LABEL[a.applied] || a.applied : 'Default';
-      return `<button class="px-chip cp-model ${cls || ''}" data-chat="modelmenu" title="${CH.open ? 'Model for this chat' : 'Model for new chats'}${a.id ? ' · ' + E(a.id) : ''}">${ICONS.robot}<span>${E(a.label)}</span>${ICONS.down}</button>`
-        + (cls && a.efforts.length ? `<button class="px-chip cp-model cp-effort ${cls || ''}" data-chat="effortmenu" title="Effort: how much Claude thinks before answering">${ICONS.gauge}<span>${E(eff)}</span>${ICONS.down}</button>` : '');
+      const eff = a.effort ? EFFORT_LABEL[a.effort] : a.applied ? EFFORT_LABEL[a.applied] || a.applied : tr('Default');
+      return `<button class="px-chip cp-model ${cls || ''}" data-chat="modelmenu" title="${CH.open ? tr('Model for this chat') : tr('Model for new chats')}${a.id ? ' · ' + E(a.id) : ''}">${ICONS.robot}<span>${E(a.label)}</span>${ICONS.down}</button>`
+        + (cls && a.efforts.length ? `<button class="px-chip cp-model cp-effort ${cls || ''}" data-chat="effortmenu" title="${tr('Effort: how much Claude thinks before answering')}">${ICONS.gauge}<span>${E(eff)}</span>${ICONS.down}</button>` : '');
     }
 
     // Who approves what Claude does. Auto needs a model that supports it.
     const MODES = {
-      default: { label: 'Ask', sub: 'Asks before running commands or changing files', icon: 'shield' },
-      acceptEdits: { label: 'Accept edits', sub: 'Changes files freely, asks before commands', icon: 'edit' },
-      auto: { label: 'Auto', sub: 'Works on its own; Claude Code blocks risky actions', icon: 'bolt' },
-      plan: { label: 'Plan', sub: 'Only reads and proposes a plan first', icon: 'list' },
+      default: { get label() { return tr('Ask##permission mode'); }, get sub() { return tr('Asks before running commands or changing files'); }, icon: 'shield' },
+      acceptEdits: { get label() { return tr('Accept edits'); }, get sub() { return tr('Changes files freely, asks before commands'); }, icon: 'edit' },
+      auto: { get label() { return tr('Auto##permission mode'); }, get sub() { return tr('Works on its own; Claude Code blocks risky actions'); }, icon: 'bolt' },
+      plan: { get label() { return tr('Plan'); }, get sub() { return tr('Only reads and proposes a plan first'); }, icon: 'list' },
     };
     const autoOk = () => { const a = active(); const m = (CH.models || []).find((x) => x.key === a.key); return !m || !!m.auto; };
     function modeChip() {
@@ -631,12 +726,12 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const cur = (CH.open ? CH.open.chat.mode : CH.mode) || 'default';
       const items = Object.entries(MODES).map(([id, m]) => {
         const off = id === 'auto' && !autoOk();
-        return { icon: ICONS[m.icon], label: m.label, sub: off ? `${active().label} does not support it` : m.sub, active: id === cur, disabled: off, run: () => chooseMode(id) };
+        return { icon: ICONS[m.icon], label: m.label, sub: off ? tr('{model} does not support it', { model: active().label }) : m.sub, active: id === cur, disabled: off, run: () => chooseMode(id) };
       });
       // Tools allowed for this chat with "Allow in this chat": taken back all at once.
       const allowed = (CH.open && CH.open.chat.allowed) || [];
-      if (allowed.length) items.push({ divider: true }, { icon: ICONS.x, label: 'Ask again for these tools', sub: allowed.join(', ') + ' · allowed in this chat', run: forgetAllowed });
-      openMenu(anchor, items, 'What Claude may do');
+      if (allowed.length) items.push({ divider: true }, { icon: ICONS.x, label: tr('Ask again for these tools'), sub: `${allowed.join(', ')} · ${tr('allowed in this chat')}`, run: forgetAllowed });
+      openMenu(anchor, items, tr('What Claude may do'));
     }
 
     async function forgetAllowed() {
@@ -645,7 +740,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       try {
         await call('forgetTools', { chatId: o.chat.id });
         o.chat.allowed = [];
-        toast('Claude asks again in this chat');
+        toast(tr('Claude asks again in this chat'));
       } catch (er) { toast(errText(er), 5000); }
     }
 
@@ -656,7 +751,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
       // The last choice is also the default for new chats, except plan, which is per task.
       if (!o || mode !== 'plan') { CH.mode = mode; localStorage.setItem(LS.mode, mode); }
-      toast('Mode: ' + MODES[mode].label);
+      toast(tr('Mode: {name}', { name: MODES[mode].label }));
       drawAll();
     }
 
@@ -664,18 +759,53 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     // It acts out what Claude is doing and says it in a bubble. At rest it hides behind the edge:
     // asleep when the cache of the chat went cold, worried when the session is almost used up.
     const contextNow = (o) => (o.usage && o.usage.contextTokens) || (o.context && o.context.tokens) || 0;
-    const lastUsed = (o) => Math.max(lastActivity(o.messages), o.doneAt || 0);
-    const coldNow = (o) => coldCache(lastUsed(o), contextNow(o));
     const chatAccount = (o) => accountLive(CH.accountId) || accountLive(o.chat.accountId);
-    let coldTimer = null;
+    let cacheTimer = null;
     const said = { text: '', at: 0, timer: null }; // what it answers when it is clicked
+
+    // The cache of the open chat. It belongs to one model and one account, so after a change
+    // of either (moved) the next message starts a new one.
+    const cachedFor = (o) => ({ model: o.chat.model || (o.chat.applied || {}).model || null, accountId: o.chat.accountId });
+    function cacheNow(o) {
+      const c = cacheState(o.messages, contextNow(o));
+      if (!c || c.cold || !o.cachedFor) return c;
+      const full = (id) => (findModel(id, o.chat.engine) || { id }).id;
+      const { model, accountId } = o.cachedFor;
+      const now = cachedFor(o).model;
+      const moved = o.chat.engine !== 'api' && CH.accountId !== accountId ? 'account' : now && model && full(now) !== full(model) ? 'model' : null;
+      return moved ? { ...c, left: 0, soon: false, cold: true, moved } : c;
+    }
+
+    // How long the next message still finds this chat in the cache, counted down next to the text box.
+    function drawCache(c) {
+      const el = $('#chatCache');
+      if (!el) return;
+      const before = el.hidden || el.textContent;
+      showCache(el, c);
+      if (before !== (el.hidden || el.textContent)) fitBar();
+    }
+
+    function showCache(el, c) {
+      el.hidden = !c;
+      if (!c) return;
+      el.className = `cp-cache ${c.cold ? 'is-cold' : c.soon ? 'is-soon' : ''}`;
+      setHTML(el, `${ICONS.clock}<span>${E(c.cold ? tr('Cache cold') : tr('Cache {left}', { left: leftText(c.left) }))}</span>`);
+      const n = tokens(c.tokens);
+      const again = tr('The next message writes the {n} tokens of this chat again, which costs much more. Compact first to send fewer.', { n });
+      const foot = !c.cold ? tr('Until then, the next message reads the {n} tokens of this chat from the cache. Later it writes them again, which costs much more.', { n })
+        : c.moved === 'account' ? tr('Each account has its own cache.') + ' ' + again : c.moved === 'model' ? tr('Each model has its own cache.') + ' ' + again : again;
+      el.dataset.tip = tipHtml(tr('Prompt cache'), [['', tr('Lasts'), c.minutes === 60 ? tr('1 hour after each message') : tr('{n} minutes after each message', { n: c.minutes })]], foot);
+    }
 
     function drawStatus() {
       const el = $('#chatStatus');
       if (!el) return;
       const o = view() === 'chat' ? CH.open : null;
       el.hidden = !o;
-      clearTimeout(coldTimer);
+      clearTimeout(cacheTimer);
+      const cache = o && !o.streaming && !o.compacting ? cacheNow(o) : null;
+      drawCache(cache);
+      if (cache && !cache.cold) cacheTimer = setTimeout(drawStatus, cache.left <= 121000 ? 1000 : (cache.left % 60000) + 250);
       if (!o) return;
       const R = render();
       const waiting = o.messages.some((m) => m.role === 'permission' && !m.decision);
@@ -687,14 +817,14 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         kind: R && o.status && o.status.tool ? R.toolKind(o.status.tool) : '',
         failed: !!last && last.role === 'error',
         tight: level != null && level >= (a.usage.meter ? a.usage.meter.critical : 90),
-        cold: !!coldNow(o),
+        cold: !!cache && cache.cold && !cache.moved,
       });
-      const busy = o.compacting ? 'Compacting this chat…' : o.streaming ? (waiting ? 'Waiting for your permission' : statusText(o.status)) : '';
+      const busy = o.compacting ? tr('Compacting this chat…') : waiting ? tr('Waiting for your permission') : o.streaming ? statusText(o.status, (f) => fileName(f, o)) : '';
       const pet = el.querySelector('tally-pet');
       const put = (name, v) => { if (pet.getAttribute(name) !== String(v)) pet.setAttribute(name, v); };
       put('state', does);
       put('level', level == null ? '' : level);
-      el.firstElementChild.dataset.tip = tipHtml('Tally', level == null ? [] : [[colorFor(a, level, a.usage.meter), `${E(a.label)} · session`, level + '%']], 'Each lit ring on the tail is 20% of the session.');
+      el.firstElementChild.dataset.tip = tipHtml('Tally', level == null ? [] : [[colorFor(a, level, a.usage.meter), tr('{account} · session', { account: E(a.label) }), level + '%']], tr('Each lit ring on the tail is 20% of the session.'));
       const say = $('#chatSay');
       const html = busy ? `${waiting ? ICONS.shield : Pixel.counting()}<span>${E(busy)}</span>` : said.text ? `<span>${E(said.text)}</span>` : '';
       setHTML(say, html);
@@ -702,8 +832,6 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       el.classList.toggle('is-up', !!html || does === 'error' || does === 'worry');
       el.classList.toggle('is-asking', !!busy && waiting);
       el.classList.toggle('is-asleep', does === 'sleep');
-      const warm = lastUsed(o) + CACHE_TTL_MS - Date.now();
-      if (!busy && warm > 0) coldTimer = setTimeout(drawStatus, warm + 1000);
     }
 
     // Does something once, such as a jump when an answer is ready, and goes back to the rest.
@@ -721,10 +849,12 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const n = tokens(contextNow(o));
       const a = chatAccount(o);
       const level = a && sessionPct(a.id);
+      const cache = cacheNow(o);
       const notes = [
-        coldNow(o) ? `This chat went cold: the next message writes its ${n} tokens again. Compact it first to send fewer.`
-          : contextNow(o) ? `The next message re-reads ${n} tokens.` : 'Nothing to re-read yet. Ask away!',
-        ...(level == null ? [] : [`${a.label} has used ${level}% of its session.`]),
+        cache && cache.cold ? tr('This chat went cold: the next message writes its {n} tokens again. Compact it first to send fewer.', { n })
+          : cache ? tr('The next message re-reads {n} tokens, if you send it in the next {left}.', { n, left: leftText(cache.left) })
+            : contextNow(o) ? tr('The next message re-reads {n} tokens.', { n }) : tr('Nothing to re-read yet. Ask away!'),
+        ...(level == null ? [] : [tr('{account} has used {pct}% of its session.', { account: a.label, pct: level })]),
       ];
       said.text = notes[said.at++ % notes.length];
       clearTimeout(said.timer);
@@ -749,30 +879,30 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const v = view();
       const b = brain();
       if (v === 'noengine' || v === 'accounts' || v === 'models') {
-        const t = v === 'noengine' ? 'Chat' : v === 'accounts' ? 'Choose an account' : CH.modelsError ? 'Models not available' : 'Loading models';
-        return `<div class="cp-title-box"><h2 class="cp-title static">${t}</h2><div class="cp-crumb"><span class="cp-note">Tally keeps every chat lean so each message re-reads as little as possible.</span></div></div>`;
+        const t = v === 'noengine' ? tr('Chat') : v === 'accounts' ? tr('Choose an account') : CH.modelsError ? tr('Models not available') : tr('Loading models');
+        return `<div class="cp-title-box"><h2 class="cp-title static">${t}</h2><div class="cp-crumb"><span class="cp-note">${tr('Tally keeps every chat lean so each message re-reads as little as possible.')}</span></div></div>`;
       }
       if (v === 'new') {
-        return `<div class="cp-title-box"><h2 class="cp-title static">New chat</h2>
-            <div class="cp-crumb"><button class="px-chip cp-folder" data-chat="foldermenu" title="Folder for the new chat">${ICONS.folder}<span>${E(CH.newFolder ? folderName(CH.newFolder) : 'Choose a folder')}</span>${ICONS.down}</button></div></div>
-          <div class="cp-tools">${modelChip()}<div class="cp-meter idle" ${tip('Context', [], 'A new chat starts with almost nothing to re-read.')}>${Pixel.tally(0, { groups: 1 })}<span class="mt-txt"><b>0</b><span class="mt-split"><i class="mt-none"></i></span></span></div></div>`;
+        return `<div class="cp-title-box"><h2 class="cp-title static">${tr('New chat')}</h2>
+            <div class="cp-crumb"><button class="px-chip cp-folder" data-chat="foldermenu" title="${tr('Folder for the new chat')}">${ICONS.folder}<span>${E(CH.newFolder ? folderName(CH.newFolder) : tr('Choose a folder'))}</span>${ICONS.down}</button></div></div>
+          <div class="cp-tools">${modelChip()}<div class="cp-meter idle" ${tip(tr('Context'), [], tr('A new chat starts with almost nothing to re-read.'))}>${Pixel.tally(0, { groups: 1 })}<span class="mt-txt"><b>0</b><span class="mt-split"><i class="mt-none"></i></span></span></div></div>`;
       }
       const o = CH.open;
       const c = o.chat;
       const engine = c.engine === 'api' ? 'API' : 'CLI';
       return `<div class="cp-title-box">
-          <div class="cp-title-row" id="chatTitleRow"><h2 class="cp-title" data-chat="renamehead" title="Double-click or press F2 to rename">${E(c.title || 'New chat')}</h2>
-            <button class="cp-pencil" data-chat="renamepen" title="Rename (F2)">${ICONS.edit}</button></div>
-          <div class="cp-crumb"><button class="cp-path" data-chat="copypath" title="${E(c.folder || '')} · click to copy">${ICONS.folder}<span>${E(folderName(c.folder))}</span></button>
-            <em class="cp-engine" title="${engine === 'CLI' ? 'Runs your own Claude Code' : 'Uses your API key'}">${engine}</em>
-            ${c.parentId ? `<button class="cp-path" data-chat="openchat" data-id="${E(c.parentId)}">${ICONS.branch}<span>from another chat</span></button>` : ''}</div></div>
+          <div class="cp-title-row" id="chatTitleRow"><h2 class="cp-title" data-chat="renamehead" title="${tr('Double-click or press F2 to rename')}">${E(Fmt.chatTitle(c))}</h2>
+            <button class="cp-pencil" data-chat="renamepen" title="${tr('Rename (F2)')}">${ICONS.edit}</button></div>
+          <div class="cp-crumb"><button class="cp-path" data-chat="copypath" title="${tr('{folder} · click to copy', { folder: E(c.folder || '') })}">${ICONS.folder}<span>${E(folderName(c.folder))}</span></button>
+            <em class="cp-engine" title="${engine === 'CLI' ? tr('Runs your own Claude Code') : tr('Uses your API key')}">${engine}</em>
+            ${c.parentId ? `<button class="cp-path" data-chat="openchat" data-id="${E(c.parentId)}">${ICONS.branch}<span>${tr('from another chat')}</span></button>` : ''}</div></div>
         <div class="cp-tools">${modelChip()}<div id="chatMeter">${meterHtml()}</div><span id="chatSubs" class="cp-subs-wrap">${subsChip()}</span>
           <div class="cp-acts">
-            ${b && typeof b.openMemory === 'function' ? `<button class="px-btn px-btn--ghost cp-act" data-chat="memory" title="Project memory">${ICONS.memory}</button>` : ''}
-            <button class="px-btn px-btn--ghost cp-act" data-chat="find" title="Find in this chat (Ctrl+F)">${ICONS.search}</button>
-            <button class="px-btn px-btn--ghost cp-act" data-chat="export" title="Save this chat as Markdown">${ICONS.export}</button>
-            <button class="px-btn px-btn--ghost cp-act" data-chat="compact" title="Compact: summarise and continue with a small context" ${o.streaming || o.compacting ? 'disabled' : ''}>${ICONS.compact}</button>
-            <button class="px-btn px-btn--ghost cp-act" data-chat="fresh" title="Start fresh in this folder">${ICONS.refresh}</button>
+            ${b && typeof b.openMemory === 'function' ? `<button class="px-btn px-btn--ghost cp-act" data-chat="memory" title="${tr('Project memory')}">${ICONS.memory}</button>` : ''}
+            <button class="px-btn px-btn--ghost cp-act" data-chat="find" title="${tr('Find in this chat (Ctrl+F)')}">${ICONS.search}</button>
+            <button class="px-btn px-btn--ghost cp-act" data-chat="export" title="${tr('Save this chat as Markdown')}">${ICONS.export}</button>
+            <button class="px-btn px-btn--ghost cp-act" data-chat="compact" title="${tr('Compact: summarise and continue with a small context')}" ${o.streaming || o.compacting ? 'disabled' : ''}>${ICONS.compact}</button>
+            <button class="px-btn px-btn--ghost cp-act" data-chat="fresh" title="${tr('Start fresh in this folder')}">${ICONS.refresh}</button>
           </div></div>`;
     }
 
@@ -785,48 +915,50 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     const refreshMeter = () => { const m = $('#chatMeter'); if (m && CH.open) setHTML(m, meterHtml()); };
 
     // ---------- subagents: a chip next to the context meter, and a panel that opens on click ----------
-    const SUB_LABEL = { running: 'Running', done: 'Done', failed: 'Failed' };
+    const SUB_LABEL = { get running() { return tr('Running##subagent'); }, get done() { return tr('Done##subagent'); }, get failed() { return tr('Failed##subagent'); } };
+
+    // One can work on in the background after the answer that started it.
+    const subRuns = (x) => x.status === 'running' && (!!x.background || CH.open.streaming);
 
     function subsChip() {
       const list = (CH.open && CH.open.subagents) || [];
       if (!list.length) return '';
       const s = subagentsSummary(list);
-      const live = s.running > 0 && !!CH.open.streaming;
-      return `<button class="cp-subs ${live ? 'is-running' : ''}" data-chat="subs" aria-haspopup="dialog" title="Subagents this chat started: what each one spent and how it worked">${ICONS.agents}<span>Subagents</span><b>${s.count}</b>${live ? '<i class="cp-subs-dot"></i>' : ''}</button>`;
+      const live = list.some(subRuns);
+      return `<button class="cp-subs ${live ? 'is-running' : ''}" data-chat="subs" aria-haspopup="dialog" title="${tr('Subagents this chat started: what each one spent and how it worked')}">${ICONS.agents}<span>${tr('Subagents')}</span><b>${s.count}</b>${live ? '<i class="cp-subs-dot"></i>' : ''}</button>`;
     }
 
-    function subCard(x, streaming) {
+    function subCard(x) {
       const t = x.tokens || {};
       const total = t.total || 0;
-      const stateCls = x.status === 'done' ? 'is-done' : x.status === 'failed' ? 'is-failed' : streaming ? 'is-running' : 'is-stopped';
-      const label = x.status === 'running' && !streaming ? 'Stopped' : SUB_LABEL[x.status] || 'Running';
+      const stateCls = x.status === 'done' ? 'is-done' : x.status === 'failed' ? 'is-failed' : subRuns(x) ? 'is-running' : 'is-stopped';
+      const label = stateCls === 'is-stopped' ? tr('Stopped##subagent') : SUB_LABEL[x.status];
       const split = [['new', t.input], ['reread', t.cacheRead], ['write', t.cacheWrite], ['output', t.output]]
         .filter(([, v]) => v)
         .map(([k, v]) => `<i class="mt-${k}" style="width:${(v / total) * 100}%"></i>`).join('');
-      const facts = [`${tokens(total)} tokens`, `${x.toolCount || 0} tool call${x.toolCount === 1 ? '' : 's'}`, durationText(x.durationMs), x.model ? prettyModel(x.model) : '', x.cost ? usdText(x.cost) : '']
+      const facts = [tr('{n} tokens', { n: tokens(total) }), trn(x.toolCount || 0, '{n} tool call', '{n} tool calls'), durationText(x.durationMs), x.model ? prettyModel(x.model) : '', x.cost ? usdText(x.cost) : '']
         .filter(Boolean).join(' · ');
       // The panel shows the last steps; the numbers are the real step numbers of the subagent.
       const shown = x.steps || [];
       const hidden = Math.max(0, (x.toolCount || 0) - shown.length);
-      const earlier = hidden ? `<p class="cp-sub-more">${hidden} earlier step${hidden === 1 ? '' : 's'} not shown</p>` : '';
+      const earlier = hidden ? `<p class="cp-sub-more">${trn(hidden, '{n} earlier step not shown', '{n} earlier steps not shown')}</p>` : '';
       const steps = shown.map((s) => `<li class="${s.error ? 'is-err' : ''}"><b>${E(s.tool)}</b>${s.target ? `<span>${E(s.target)}</span>` : ''}</li>`).join('');
       return `<section class="cp-sub ${stateCls}">
-          <header><b class="cp-sub-type">${E(x.type || 'agent')}</b><span class="cp-sub-desc">${E(x.description || 'Subagent')}</span><em>${label}</em></header>
+          <header><b class="cp-sub-type">${E(x.type || 'agent')}</b><span class="cp-sub-desc">${E(x.description || tr('Subagent'))}</span><em>${label}</em></header>
           <div class="cp-sub-facts">${E(facts)}</div>
-          ${total ? `<span class="mt-split cp-sub-split" title="New, re-read, cache write, output">${split}</span>` : ''}
-          ${shown.length ? `<details data-k="${E(x.id)}:steps"><summary>How it worked</summary>${earlier}<ol class="cp-sub-steps" start="${hidden + 1}">${steps}</ol></details>` : ''}
-          ${x.prompt ? `<details data-k="${E(x.id)}:task"><summary>Task given</summary><div class="cp-sub-text">${E(x.prompt)}</div></details>` : ''}
-          ${x.answer ? `<details data-k="${E(x.id)}:answer"><summary>Answer</summary><div class="cp-sub-text">${E(x.answer)}</div></details>` : ''}
+          ${total ? `<span class="mt-split cp-sub-split${split ? ' is-on' : ''}" title="${tr('New, re-read, cache write, output')}">${split}</span>` : ''}
+          ${shown.length ? `<details data-k="${E(x.id)}:steps"><summary>${tr('How it worked')}</summary>${earlier}<ol class="cp-sub-steps" start="${hidden + 1}">${steps}</ol></details>` : ''}
+          ${x.prompt ? `<details data-k="${E(x.id)}:task"><summary>${tr('Task given')}</summary><div class="cp-sub-text">${E(x.prompt)}</div></details>` : ''}
+          ${x.answer ? `<details data-k="${E(x.id)}:answer"><summary>${tr('Answer')}</summary><div class="cp-sub-text">${E(x.answer)}</div></details>` : ''}
         </section>`;
     }
 
     function subsPanelBody() {
       const list = (CH.open && CH.open.subagents) || [];
       const s = subagentsSummary(list);
-      const streaming = !!(CH.open && CH.open.streaming);
-      const head = `<div class="cp-menu-h">Subagents · ${s.count} · ${tokens(s.tokens)} tokens${s.cost ? ` · ${usdText(s.cost)} at API prices` : ''}</div>`;
-      return head + list.map((x) => subCard(x, streaming)).join('')
-        + '<p class="cp-sub-foot">Subagents work in their own context. Their messages stay out of this chat; only their answer comes back.</p>';
+      const head = `<div class="cp-menu-h">${tr('Subagents')} · ${s.count} · ${tr('{n} tokens', { n: tokens(s.tokens) })}${s.cost ? ` · ${tr('{cost} at API prices', { cost: usdText(s.cost) })}` : ''}</div>`;
+      return head + list.map(subCard).join('')
+        + `<p class="cp-sub-foot">${tr('Subagents work in their own context. Their messages stay out of this chat; only their answer comes back.')}</p>`;
     }
 
     function openSubs(anchor) {
@@ -836,7 +968,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const panel = document.createElement('div');
       panel.className = 'cp-menu cp-subs-panel px-menu px-scroll';
       panel.setAttribute('role', 'dialog');
-      panel.setAttribute('aria-label', 'Subagents');
+      panel.setAttribute('aria-label', tr('Subagents'));
       panel.innerHTML = subsPanelBody();
       root.appendChild(panel);
       placeMenu(panel, anchor, root, 400);
@@ -865,8 +997,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (v === 'chat') {
         const o = CH.open;
         CH.editing = null;
-        o.from = Math.max(0, o.messages.length - PAGE);
-        el.innerHTML = o.messages.slice(o.from).map((m, i) => rowMsg(m, o.from + i)).join('') || '<div class="cp-hello"><b>Say hello.</b><span>The first message sets up the context. Keep it focused: every later message re-reads it.</span></div>';
+        o.from = pageStart(o.messages, o.messages.length, PAGE);
+        el.innerHTML = rowsHtml(o.from, o.messages.length) || `<div class="cp-hello"><b>${tr('Say hello.')}</b><span>${tr('The first message sets up the context. Keep it focused: every later message re-reads it.')}</span></div>`;
         hydrate(el);
         settle(el);
         CH.stick = true;
@@ -890,9 +1022,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!o || !box || !o.from || view() !== 'chat') return;
       const first = box.querySelector('.cm-row');
       const before = first ? first.getBoundingClientRect().top : 0;
-      const start = Math.max(0, o.from - PAGE);
+      const start = pageStart(o.messages, o.from, PAGE);
       box.style.overflowAnchor = 'none'; // this step is measured here; the browser handles the rest
-      const html = o.messages.slice(start, o.from).map((m, i) => rowMsg(m, start + i)).join('');
+      const html = rowsHtml(start, o.from);
       o.from = start;
       box.insertAdjacentHTML('afterbegin', html);
       hydrate(box);
@@ -902,39 +1034,39 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function welcomeHtml(v) {
       if (v === 'noengine') {
-        return `<div class="cw-head"><tally-pet state="sleep"></tally-pet><h3>Chat engine not available</h3>
-          <p>This build of Tally has the Chat page but not its engine. Update Tally to chat here.</p></div>`;
+        return `<div class="cw-head"><tally-pet state="sleep"></tally-pet><h3>${tr('Chat engine not available')}</h3>
+          <p>${tr('This build of Tally has the Chat page but not its engine. Update Tally to chat here.')}</p></div>`;
       }
       if (v === 'accounts') {
         const list = CH.accounts;
-        const cards = list == null ? '<div class="cs-empty">Loading accounts…</div>' : list.length ? list.map((a) => {
+        const cards = list == null ? `<div class="cs-empty">${tr('Loading accounts…')}</div>` : list.length ? list.map((a) => {
           const live = accountLive(a.id);
           const s = sessionPct(a.id);
           const w = live && live.usage && live.usage.weekly ? Math.round(live.usage.weekly.percent) : null;
           const off = a.status === 'signed_out';
           return `<button class="cw-acct px-card ${off ? 'is-disabled' : ''}" data-chat="account" data-id="${E(a.id)}" ${off ? 'disabled' : ''}>
             ${tile(a, 36)}<span class="cw-acct-l"><b>${E(a.label)}</b><span>${E(a.plan || 'Claude Code')}</span></span>${sessionStrokes(a.id)}
-            <span class="cw-acct-use">${off ? 'Not signed in' : a.status === 'expired' ? 'Session expired. Claude Code renews it' : `Session <b>${s == null ? '–' : s + '%'}</b> · Weekly <b>${w == null ? '–' : w + '%'}</b>`}</span></button>`;
-        }).join('') : '<div class="cs-empty">No accounts yet. Add one from the sidebar.</div>';
-        return `<div class="cw-head"><tally-pet state="wave"></tally-pet><h3>Which account do you want to chat with?</h3>
-          <p>Chats run on your own Claude Code with that account's plan. You can switch from the account chip at any time.</p>${CH.error ? `<p class="cw-err">${E(CH.error)}</p>` : ''}</div>
+            <span class="cw-acct-use">${off ? tr('Not signed in') : a.status === 'expired' ? tr('Session expired. Claude Code renews it') : `${tr('Session {session} · Weekly {weekly}', { session: `<b>${s == null ? '–' : s + '%'}</b>`, weekly: `<b>${w == null ? '–' : w + '%'}</b>` })}`}</span></button>`;
+        }).join('') : `<div class="cs-empty">${tr('No accounts yet. Add one from the sidebar.')}</div>`;
+        return `<div class="cw-head"><tally-pet state="wave"></tally-pet><h3>${tr('Which account do you want to chat with?')}</h3>
+          <p>${tr("Chats run on your own Claude Code with that account's plan. You can switch from the account chip at any time.")}</p>${CH.error ? `<p class="cw-err">${E(CH.error)}</p>` : ''}</div>
           <div class="cw-grid">${cards}</div>`;
       }
       if (v === 'models') {
-        if (CH.models == null) return '<div class="cw-head"><tally-pet state="think"></tally-pet><h3>Asking Claude Code for this account\'s models…</h3></div>';
-        return `<div class="cw-head"><tally-pet state="error"></tally-pet><h3>Claude Code did not list any model</h3>
-          <p class="cw-err">${E(CH.modelsError || 'This account has no models available.')}</p></div>
-          <div class="cw-actions"><button class="px-btn px-btn--primary" data-chat="reloadmodels">${ICONS.refresh}Try again</button></div>`;
+        if (CH.models == null) return `<div class="cw-head"><tally-pet state="think"></tally-pet><h3>${tr("Asking Claude Code for this account's models…")}</h3></div>`;
+        return `<div class="cw-head"><tally-pet state="error"></tally-pet><h3>${tr('Claude Code did not list any model')}</h3>
+          <p class="cw-err">${E(CH.modelsError || tr('This account has no models available.'))}</p></div>
+          <div class="cw-actions"><button class="px-btn px-btn--primary" data-chat="reloadmodels">${ICONS.refresh}${tr('Try again')}</button></div>`;
       }
       // a new chat
       const proj = (CH.projects || []).find((p) => p.folder === CH.newFolder);
       const recent = proj ? [...(proj.chats || [])].sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)).slice(0, 4) : [];
-      return `<div class="cw-head"><tally-pet level="${sessionPct(CH.accountId) ?? ''}"></tally-pet><h3>${CH.newFolder ? `New chat in <span class="cw-folder">${E(folderName(CH.newFolder))}</span>` : 'Choose a folder to start'}</h3>
-          <p>${CH.newFolder ? E(CH.newFolder) : 'Chats are saved per folder, so the same folder keeps its history.'}</p></div>
+      return `<div class="cw-head"><tally-pet level="${sessionPct(CH.accountId) ?? ''}"></tally-pet><h3>${CH.newFolder ? `${tr('New chat in {folder}', { folder: `<span class="cw-folder">${E(folderName(CH.newFolder))}</span>` })}` : tr('Choose a folder to start')}</h3>
+          <p>${CH.newFolder ? E(CH.newFolder) : tr('Chats are saved per folder, so the same folder keeps its history.')}</p></div>
         <div id="chatSuggest"></div>
-        ${CH.newFolder ? '' : `<div class="cw-actions"><button class="px-btn px-btn--primary" data-chat="newother">${ICONS.folder}Choose a folder</button></div>`}
-        ${recent.length ? `<div class="cw-recent"><div class="cw-label">Continue a recent chat</div>${recent.map((c) => `<button class="cw-chat px-card" data-chat="openchat" data-id="${E(c.id)}"><b>${E(c.title || 'Untitled')}</b><span>${c.contextTokens ? tokens(c.contextTokens) + ' context · ' : ''}<span data-ago="${Number(c.updatedAt) || ''}"></span></span></button>`).join('')}</div>` : ''}
-        <div class="cw-tips"><span>${ICONS.compact}Long chats are compacted automatically</span><span>${ICONS.branch}Branch side questions instead of asking in a long chat</span></div>`;
+        ${CH.newFolder ? '' : `<div class="cw-actions"><button class="px-btn px-btn--primary" data-chat="newother">${ICONS.folder}${tr('Choose a folder')}</button></div>`}
+        ${recent.length ? `<div class="cw-recent"><div class="cw-label">${tr('Continue a recent chat')}</div>${recent.map((c) => `<button class="cw-chat px-card" data-chat="openchat" data-id="${E(c.id)}"><b>${E(c.title || tr('Untitled'))}</b><span>${c.contextTokens ? `${tr('{n} context', { n: tokens(c.contextTokens) })} · ` : ''}<span data-ago="${Number(c.updatedAt) || ''}"></span></span></button>`).join('')}</div>` : ''}
+        <div class="cw-tips"><span>${ICONS.compact}${tr('Long chats are compacted automatically')}</span><span>${ICONS.branch}${tr('Branch side questions instead of asking in a long chat')}</span></div>`;
     }
 
     function drawSuggestion() {
@@ -942,7 +1074,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const box = $('#chatSuggest');
       if (!box) return;
       const differs = s && s.model && active().key !== s.key;
-      box.innerHTML = s && s.model ? `<div class="cw-suggest px-card">${ICONS.bulb}<span>Suggested: <b>${E(s.label || prettyModel(s.model))}</b>${s.reason ? '. ' + E(s.reason) : ''}</span>${differs && view() !== 'models' ? `<button class="px-btn px-btn--ghost" data-chat="model" data-id="${E(s.key)}" data-effort="${E(s.effort || '')}">Use it</button>` : ''}</div>` : '';
+      box.innerHTML = s && s.model ? `<div class="cw-suggest px-card">${ICONS.bulb}<span>${tr('Suggested: {model}{reason}', { model: `<b>${E(s.label || prettyModel(s.model))}</b>`, reason: s.reason ? '. ' + E(s.reason) : '' })}</span>${differs && view() !== 'models' ? `<button class="px-btn px-btn--ghost" data-chat="model" data-id="${E(s.key)}" data-effort="${E(s.effort || '')}">${tr('Use it')}</button>` : ''}</div>` : '';
     }
 
     // ---------- attached files ----------
@@ -957,6 +1089,51 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       changed: () => updateEstimate(),
     });
 
+    // ---------- "/" and "@" in the text box ----------
+    // Tally's own actions, by the names they have in Claude Code. ready: it can be done now.
+    const chatFolder = () => (CH.open ? CH.open.chat.folder : CH.newFolder);
+    const chip = (menu) => $(`#chatComposer [data-chat="${menu}"]`);
+    const OWN = {
+      compact: { get about() { return tr('Summarise this chat and continue with a small context'); }, ready: () => !!CH.open && !CH.open.streaming && !CH.open.compacting, run: () => compactNow() },
+      clear: { get about() { return tr('Start a new chat in this folder'); }, ready: () => true, run: () => newChat(chatFolder()) },
+      model: { get about() { return tr('Choose the model'); }, ready: () => true, run: () => modelMenu(chip('modelmenu')) },
+      effort: { get about() { return tr('Choose how much Claude thinks before answering'); }, ready: () => active().efforts.length > 0, run: () => effortMenu(chip('effortmenu')) },
+      rename: { get about() { return tr('Rename this chat'); }, ready: () => !!CH.open, run: () => startRename(CH.open.chat.id) },
+      export: { get about() { return tr('Save this chat as Markdown'); }, ready: () => !!CH.open, run: () => exportChat() },
+      memory: { get about() { return tr('Open the memory of this project'); }, ready: () => !!(brain() && brain().openMemory), run: () => brain().openMemory(chatFolder()) },
+    };
+
+    // What "/" offers: Claude Code's commands and skills, the prompts of the Library and the
+    // actions above. A command of the user with the same name as one of those wins.
+    async function slashItems() {
+      const viaKey = (CH.open ? CH.open.chat.engine : CH.model && CH.model.engine) === 'api';
+      const [commands, library] = await Promise.all([
+        viaKey ? [] : call('commands', { chatId: CH.open && CH.open.chat.id, accountId: CH.accountId, folder: chatFolder() }).catch(() => []),
+        tally.v13('v13:library:list').then((r) => (r && r.items) || [], () => []),
+      ]);
+      const own = Object.entries(OWN).filter(([name, c]) => c.ready() && !commands.some((x) => x.name === name)).map(([name, c]) => ({ name, description: c.about, from: 'tally', run: c.run }));
+      const prompts = library.filter((x) => x.kind === 'prompt' && x.body.trim()).map((x) => ({ name: x.title, description: x.body.replace(/\s+/g, ' ').trim().slice(0, 200), from: 'library', body: x.body.trim() }));
+      return [...commands, ...prompts, ...own];
+    }
+
+    const complete = Complete.create({
+      commands: slashItems,
+      files: (query) => call('files', { folder: chatFolder(), query, recent: CH.open ? Complete.recentFiles(CH.open.messages, CH.open.chat.folder) : [] }),
+      folder: () => folderName(chatFolder()),
+      changed: () => updateEstimate(),
+    });
+
+    // A message that is only the name of one of Tally's actions: does it instead of sending it.
+    function ownCommand(text) {
+      const name = (/^\/([a-z]+)\s*$/.exec(text) || [])[1];
+      const listed = complete.known(name);
+      if (!name || !Object.hasOwn(OWN, name) || (listed && !listed.run)) return false;
+      if (!OWN[name].ready()) { toast(tr('/{name} is not available right now.', { name })); return true; }
+      setDraft('');
+      OWN[name].run();
+      return true;
+    }
+
     // ---------- composer ----------
     function drawComposer() {
       const c = $('#chatComposer');
@@ -964,10 +1141,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const v = view();
       const busy = !!(CH.open && CH.open.streaming);
       const ready = (v === 'chat' || v === 'new') && !(v === 'new' && !CH.newFolder);
-      const placeholder = v === 'chat' ? (busy ? 'Claude is answering. Your message waits and is sent after it…' : 'Message…') : v === 'new' ? (CH.newFolder ? 'Ask anything about ' + folderName(CH.newFolder) + '…' : 'Choose a folder first') : v === 'models' ? 'Pick a model to start' : 'Choose an account to start';
+      const placeholder = v === 'chat' ? (busy ? tr('Claude is answering. Your message waits and is sent after it…') : tr('Message… / for commands, @ for files')) : v === 'new' ? (CH.newFolder ? tr('Ask anything about {folder}… / for commands, @ for files', { folder: folderName(CH.newFolder) }) : tr('Choose a folder first')) : v === 'models' ? tr('Pick a model to start') : tr('Choose an account to start');
       if (!$('#chatInput')) {
-        c.innerHTML = `<div class="cp-composer px-input"><div class="cp-queue" id="chatQueue" hidden></div><textarea id="chatInput" rows="1" spellcheck="true"></textarea>
-          <div class="cp-composer-bar"><span class="cp-chips"></span><span class="cp-est" id="chatEst"></span><span class="cp-kbd">Shift+Enter: new line</span>
+        c.innerHTML = `<div class="cp-composer px-input"><div class="cp-queue" id="chatQueue" hidden></div><textarea id="chatInput" rows="1" spellcheck="true" aria-autocomplete="list"></textarea>
+          <div class="cp-composer-bar"><span class="cp-chips"></span><span class="cp-cache" id="chatCache" hidden></span><span class="cp-est" id="chatEst"></span><span class="cp-kbd">${tr('Shift+Enter: new line')}</span>
             <button class="cp-send" id="chatSend"><span class="cp-send-i">${ICONS.send}</span><span class="cp-stop-i">${ICONS.stop}</span></button></div></div>`;
       }
       const box = c.firstElementChild;
@@ -980,7 +1157,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const b = $('#chatSend');
       b.classList.toggle('stop', busy);
       b.dataset.chat = busy ? 'stop' : 'send';
-      b.title = busy ? 'Stop' : 'Send (Enter)';
+      b.title = busy ? tr('Stop') : tr('Send (Enter)');
       b.disabled = !busy && !ready;
       refreshChips();
       drawStatus();
@@ -997,7 +1174,19 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const t = $('#chatInput');
       if (!e || !t) return;
       const n = estimateTokens(t.value) + attached.tokens();
-      e.textContent = n ? '~' + tokens(n) + ' tokens' : '';
+      const text = n ? '~' + tr('{n} tokens', { n: tokens(n) }) : '';
+      if (text === e.textContent) return;
+      e.textContent = text;
+      fitBar();
+    }
+
+    // Changes the text box from here: a message that was sent, or one that comes back.
+    function setDraft(text) {
+      const t = $('#chatInput');
+      if (!t) return;
+      t.value = text;
+      complete.close();
+      updateEstimate();
     }
 
     // ---------- conversation rows ----------
@@ -1006,11 +1195,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const canBranch = !!m.id && !String(m.id).startsWith('local-') && m.role === 'assistant';
       if (R) {
         if (m.role === 'summary' && R.summary) return R.summary(m);
-        if (m.role === 'tool' && R.tool) return R.tool((m.tools && m.tools[0]) || {}, { index: i, id: m.id });
-        if (m.role === 'permission' && R.permission) return R.permission(m);
+        if (m.role === 'permission' && R.permission) return R.permission(m, { folder: CH.open.chat.folder });
         if (m.role === 'error' && R.error) return R.error(m);
         if (m.role === 'notice') return `<div class="cm-notice">${E(m.text)}</div>`;
-        if (m.role === 'user' || m.role === 'assistant') return R.message(m, { index: i, canBranch, canEdit: canEdit(m) });
+        if (m.role === 'user') return R.message(m, { canEdit: canEdit(m) });
+        if (m.role === 'assistant' || m.role === 'tool') return R.message(m, workOpts(i));
       }
       return fallbackMsg(m, canBranch);
     }
@@ -1028,32 +1217,77 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function fallbackMsg(m, canBranch) {
       if (m.role === 'summary') {
-        return `<div class="cm-div"><span>${E(m.text && m.text.startsWith('Context compacted') ? m.text.split('\n')[0] : 'Context compacted')}</span>
-          ${m.summary ? `<details><summary>Summary kept</summary><div class="cm-body">${md(m.summary)}</div></details>` : ''}</div>`;
+        return `<div class="cm-div"><span>${E(m.text || tr('Context compacted'))}</span>
+          ${m.summary ? `<details><summary>${tr('Summary kept')}</summary><div class="cm-body">${md(m.summary)}</div></details>` : ''}</div>`;
       }
       if (m.role === 'tool') {
         const t = (m.tools && m.tools[0]) || {};
         const input = typeof t.input === 'string' ? t.input : JSON.stringify(t.input == null ? '' : t.input, null, 1);
         return `<details class="cm-tool"><summary><span class="cm-tool-n">${E(t.name || 'tool')}</span><span class="cm-tool-i">${E(String(input || '').replace(/\s+/g, ' ').slice(0, 90))}</span>
-          ${t.output == null ? '<em class="cm-run">running…</em>' : ''}${t.truncated ? '<em class="cm-trunc">trimmed</em>' : ''}</summary>
+          ${t.output == null ? `<em class="cm-run">${tr('running…')}</em>` : ''}${t.truncated ? `<em class="cm-trunc">${tr('trimmed')}</em>` : ''}</summary>
           <pre class="cm-code"><code>${E(String(input || '').slice(0, 4000))}</code></pre>${t.output != null ? `<pre class="cm-code out"><code>${E(String(t.output).slice(0, 8000))}</code></pre>` : ''}</details>`;
       }
       if (m.role === 'permission') {
-        return `<div class="cm-perm"><div><b>${E(m.tool || 'A tool')}</b> wants to run</div>
+        return `<div class="cm-perm"><div>${tr('{tool} wants to run', { tool: `<b>${E(m.tool || tr('A tool'))}</b>` })}</div>
           <pre class="cm-code"><code>${E(typeof m.input === 'string' ? m.input : JSON.stringify(m.input, null, 1)).slice(0, 3000)}</code></pre>
-          ${m.decision ? `<div class="cm-perm-done">${m.decision === 'allow' ? 'Allowed' : m.decision === 'deny' ? 'Denied' : 'Not answered'}</div>`
-            : `<div class="cm-perm-a"><button class="px-btn px-btn--primary" data-cr="allow" data-req="${E(m.requestId)}">Allow</button><button class="px-btn" data-cr="deny" data-req="${E(m.requestId)}">Deny</button></div>`}</div>`;
+          ${m.decision ? `<div class="cm-perm-done">${m.decision === 'allow' ? tr('Allowed') : m.decision === 'deny' ? tr('Denied') : tr('Not answered')}</div>`
+            : `<div class="cm-perm-a"><button class="px-btn px-btn--primary" data-cr="allow" data-req="${E(m.requestId)}">${tr('Allow')}</button><button class="px-btn" data-cr="deny" data-req="${E(m.requestId)}">${tr('Deny')}</button></div>`}</div>`;
       }
       if (m.role === 'notice') return `<div class="cm-notice">${E(m.text)}</div>`;
       if (m.role === 'error') return `<div class="cm-err">${E(m.text)}</div>`;
-      const branches = (m.branches || []).map((b) => `<button class="cm-link" data-chat="openchat" data-id="${E(b)}">${ICONS.branch}branch</button>`).join(' ');
-      const meta = (m.usage ? `<span>${tokens((m.usage.input || 0) + (m.usage.cacheRead || 0) + (m.usage.cacheWrite || 0))} in · ${tokens(m.usage.output)} out</span>` : '')
-        + (canBranch ? `<button class="cm-link cm-branch" data-cr="branch" data-id="${E(m.id)}" title="Ask from this point in a new chat, without the rest of the history">${ICONS.branch}Branch</button>` : '')
+      const branches = (m.branches || []).map((b) => `<button class="cm-link" data-chat="openchat" data-id="${E(b)}">${ICONS.branch}${tr('branch')}</button>`).join(' ');
+      const meta = (m.usage ? `<span>${tr('{input} in · {output} out', { input: tokens((m.usage.input || 0) + (m.usage.cacheRead || 0) + (m.usage.cacheWrite || 0)), output: tokens(m.usage.output) })}</span>` : '')
+        + (canBranch ? `<button class="cm-link cm-branch" data-cr="branch" data-id="${E(m.id)}" title="${tr('Ask from this point in a new chat, without the rest of the history')}">${ICONS.branch}${tr('Branch')}</button>` : '')
         + branches;
       return `<div class="cm-msg ${m.role === 'user' ? 'me' : 'ai'}"><div class="cm-body">${m.role === 'user' ? `<p>${E(m.text).replace(/\n/g, '<br/>')}</p>` : md(m.text)}</div>${meta ? `<div class="cm-meta">${meta}</div>` : ''}</div>`;
     }
 
-    const rowMsg = (m, i) => `<div class="cm-row cm-row--${E(m.role || 'assistant')}" data-i="${i}">${innerMsg(m, i)}</div>`;
+    // What the row of a message of Claude shows besides its text.
+    function workOpts(i) {
+      const o = CH.open;
+      const { tools, last } = blockOf(o.messages, i);
+      const id = tools.length ? tools[0].id : '';
+      const end = o.messages[last];
+      return {
+        tools,
+        last: end,
+        canBranch: end.role === 'assistant' && !!end.id && !String(end.id).startsWith('local-'),
+        folder: o.chat.folder,
+        editor: CH.editor,
+        idle: !o.streaming,
+        live: o.streaming && !o.streamText && last === o.messages.length - 1,
+        isOpen: (k) => o.opened.get(`${id}|${k}`),
+      };
+    }
+
+    const rowMsg = (m, i) => `<div class="cm-row cm-row--${E(m.role === 'tool' ? 'assistant' : m.role || 'assistant')}" data-i="${i}">${innerMsg(m, i)}</div>`;
+    const rowsHtml = (from, to) => hosts(CH.open.messages, from, to).map((i) => rowMsg(CH.open.messages[i], i)).join('');
+    const rowOf = (i) => document.querySelector(`#chatMsgs > .cm-row[data-i="${i}"]`);
+
+    // Opens or folds a part of a row that is only drawn when somebody wants to see it.
+    function expand(el) {
+      const o = CH.open;
+      const row = el.closest('.cm-row');
+      const box = el.closest('[data-k]');
+      if (!o || !row || !box) return;
+      const i = Number(row.dataset.i);
+      const key = `${el.closest('[data-block]').dataset.block}|${box.dataset.k}`;
+      const draw = (is) => { o.opened.set(key, is); fillRow(row, o.messages[i], i); };
+      const was = o.opened.get(key);
+      if (was === undefined) { draw(false); void row.offsetHeight; } // folded first, so it can open
+      draw(!was);
+    }
+
+    // What a row looks like because of the others: steps followed by more of the same answer join
+    // it as one list, and a chat without rows centres its welcome.
+    function linkRows() {
+      const box = $('#chatMsgs');
+      if (!box) return;
+      const rows = box.querySelectorAll(':scope > .cm-row');
+      box.classList.toggle('is-empty', !rows.length);
+      const ai = (row) => !!row && row.classList.contains('cm-row--assistant');
+      rows.forEach((row, i) => row.classList.toggle('is-joined', ai(row) && ai(rows[i + 1]) && !!row.querySelector(':scope > .cr-msg--steps')));
+    }
 
     function onScroll() {
       const box = $('#chatMsgs');
@@ -1090,6 +1324,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
       return pics.get(key);
     }
+    // A gallery takes room only while one of its places has, or may have, a picture.
+    const fitGallery = (b) => { const g = b.parentElement; if (g && g.classList.contains('cr-gallery')) g.hidden = [...g.children].every((x) => x.hidden); };
     function hydrate(root) {
       const o = CH.open;
       if (!o) return;
@@ -1097,10 +1333,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const fromFile = (file) => loadPic(chatId + '|' + file, () => call('fileImage', { chatId, file }));
       root.querySelectorAll('.cr-thumb:not([data-on])').forEach(async (b) => {
         b.dataset.on = '1';
+        fitGallery(b);
         const r = b.dataset.img
-          ? await loadPic(b.dataset.img, async () => { const url = await call('image', b.dataset.img); return url && { url, name: 'Picture' }; })
+          ? await loadPic(b.dataset.img, async () => { const url = await call('image', b.dataset.img); return url && { url, name: tr('Picture') }; })
           : await fromFile(b.dataset.imgPath);
-        if (r) showPic(b, r, o); else b.hidden = true;
+        if (r) showPic(b, r, o); else { b.hidden = true; fitGallery(b); }
       });
       // Picture files named in an answer show under it.
       root.querySelectorAll('.cr-msg--assistant code[data-img-path]:not([data-on])').forEach(async (c) => {
@@ -1115,6 +1352,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         Object.assign(b, { type: 'button', className: 'cr-thumb', title: r.name });
         Object.assign(b.dataset, { cr: 'image', imgPath: c.dataset.imgPath, on: '1' });
         g.appendChild(b);
+        fitGallery(b);
         showPic(b, r, o);
       });
     }
@@ -1126,7 +1364,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       img.alt = r.name || '';
       img.decoding = 'async';
       img.src = r.url;
-      img.decode().then(() => done(img), () => { b.hidden = true; });
+      img.decode().then(() => done(img), () => { b.hidden = true; fitGallery(b); });
     }
     // A still frame with a play button; it plays in the preview.
     function showVideo(b, r, done) {
@@ -1138,7 +1376,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       b.insertAdjacentHTML('beforeend', window.ImageViewer ? window.ImageViewer.PLAY : '');
       v.addEventListener('loadedmetadata', () => done(v), { once: true });
       // A format this app cannot play still has a card, to find the file.
-      v.addEventListener('error', () => { const n = document.createElement('span'); n.className = 'cr-thumb-n'; n.textContent = r.name || 'Video'; done(n); }, { once: true });
+      v.addEventListener('error', () => { const n = document.createElement('span'); n.className = 'cr-thumb-n'; n.textContent = r.name || tr('Video'); done(n); }, { once: true });
       v.src = r.url;
     }
     const picItem = (el) => {
@@ -1170,14 +1408,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         stream.className = 'cm-row cm-row--assistant';
         stream.dataset.i = at;
         render().endStream(stream.querySelector('.cr-md'));
-        fillRow(stream, m, at);
-      } else {
-        const html = rowMsg(m, at);
-        if (stream) stream.insertAdjacentHTML('beforebegin', html); else box.insertAdjacentHTML('beforeend', html);
-        const row = stream ? stream.previousElementSibling : box.lastElementChild;
-        row.classList.add('enter');
-        hydrate(row);
       }
+      replaceMessage(at);
       scrollDown(false, m.role === 'user');
     }
 
@@ -1188,6 +1420,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       el._html = html;
       const R = render();
       if (R) R.patch(el, html); else el.innerHTML = html;
+      linkRows();
       hydrate(el);
     }
 
@@ -1208,6 +1441,21 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const bar = document.querySelector('#chatComposer .cp-chips');
       const v = view();
       if (bar) setHTML(bar, v === 'chat' || v === 'new' ? modelChip('small') + answersChip() + modeChip() : '');
+      fitBar();
+    }
+
+    // The labels grow with the language, the mode and the user's rule. With no room left the bar
+    // gives these up, one after another, instead of printing one thing over the next (chat.css).
+    const GIVE_UP = ['no-hint', 'no-icons', 'no-arrows', 'no-time', 'is-short'];
+    function fitBar() {
+      const bar = document.querySelector('#chatComposer .cp-composer-bar');
+      if (!bar || !bar.clientWidth) return;
+      const chips = bar.querySelector('.cp-chips');
+      bar.classList.remove(...GIVE_UP);
+      for (const less of GIVE_UP) {
+        if (chips.scrollWidth <= chips.clientWidth && bar.scrollWidth <= bar.clientWidth) return;
+        bar.classList.add(less);
+      }
     }
 
     // How Claude answers: Normal, Brief or Thorough, and the user's own rule (answers.js).
@@ -1215,17 +1463,17 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const o = CH.open;
       const style = (o ? o.chat.answers : CH.answers) || 'normal';
       const rule = (o ? o.chat.rule : CH.rule) || '';
-      return `<button class="px-chip cp-model small cp-answers" data-chat="answersmenu" title="How long and how detailed Claude's answers are${rule ? '. Your rule: ' + E(rule) : ''}">${ICONS.answers}<span>${E(answersLabel(style, rule))}</span>${ICONS.down}</button>`;
+      return `<button class="px-chip cp-model small cp-answers" data-chat="answersmenu" title="${tr("How long and how detailed Claude's answers are")}${rule ? `. ${tr('Your rule: {rule}', { rule: E(rule) })}` : ''}">${ICONS.answers}<span>${E(answersLabel(style, rule))}</span>${ICONS.down}</button>`;
     }
 
     function answersMenu(anchor) {
       const o = CH.open;
       const style = (o ? o.chat.answers : CH.answers) || 'normal';
       const rule = (o ? o.chat.rule : CH.rule) || '';
-      const items = Object.entries(answerStyles()).map(([id, s]) => ({ icon: ICONS.answers, label: s.label, sub: s.sub, active: id === style, run: () => saveAnswers(id, rule) }));
-      items.push({ divider: true }, { icon: ICONS.edit, label: 'Custom rule…', sub: rule || 'One rule for this chat, e.g. "refactor it, but do not touch the API"', run: editRule });
-      if (rule) items.push({ icon: ICONS.x, label: 'Remove the rule', run: () => saveAnswers(style, '') });
-      openMenu(anchor, items, 'How Claude answers');
+      const items = Object.entries(answerStyles()).map(([id, s]) => ({ icon: ICONS.answers, label: tr(s.label), sub: tr(s.sub), active: id === style, run: () => saveAnswers(id, rule) }));
+      items.push({ divider: true }, { icon: ICONS.edit, label: tr('Custom rule…'), sub: rule || tr('One rule for this chat, e.g. "refactor it, but do not touch the API"'), run: editRule });
+      if (rule) items.push({ icon: ICONS.x, label: tr('Remove the rule'), run: () => saveAnswers(style, '') });
+      openMenu(anchor, items, tr('How Claude answers'));
     }
 
     // Changes the style and rule of the open chat, or the draft for the next new chat.
@@ -1242,8 +1490,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         localStorage.setItem(LS.answers, answers);
         CH.rule = rule;
       }
-      const label = (answerStyles()[answers] || {}).label || answers;
-      toast(rule ? `Answers: ${label}, with your rule` : `Answers: ${label}`);
+      const label = tr((answerStyles()[answers] || {}).label || answers);
+      toast(rule ? tr('Answers: {style}, with your rule', { style: label }) : tr('Answers: {style}', { style: label }));
       refreshChips();
     }
 
@@ -1251,20 +1499,41 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const o = CH.open;
       const style = (o ? o.chat.answers : CH.answers) || 'normal';
       const current = (o ? o.chat.rule : CH.rule) || '';
-      const text = await textModal({ title: 'Custom rule', text: 'One rule for this chat, added to the instructions it starts with. Say what to do and what not to do, for example: "refactor it, but do not touch the API".', value: current, placeholder: 'Your rule', ok: 'Save rule' });
+      const text = await textModal({ title: tr('Custom rule'), text: tr('One rule for this chat, added to the instructions it starts with. Say what to do and what not to do, for example: "refactor it, but do not touch the API".'), value: current, placeholder: tr('Your rule'), ok: tr('Save rule') });
       if (text == null) return;
       await saveAnswers(style, text.replace(/\s+/g, ' ').trim());
     }
 
+    // Draws a message, new or changed, and the rows that change with it: its steps are shown with
+    // the ones around them.
     function replaceMessage(i) {
+      const o = CH.open;
       const box = $('#chatMsgs');
-      const el = box && box.querySelector(`.cm-row[data-i="${i}"]`);
-      if (!el) { if (i >= CH.open.from) appendMessage(CH.open.messages[i]); return; }
-      fillRow(el, CH.open.messages[i], i);
+      if (!box || view() !== 'chat') return;
+      for (const { i: k, shown } of rowsAround(o.messages, i)) {
+        if (k < o.from) continue;
+        const row = rowOf(k);
+        if (!shown) { if (row) row.remove(); continue; }
+        if (row) { fillRow(row, o.messages[k], k); continue; }
+        const next = [...box.children].find((r) => r.classList.contains('streaming') || Number(r.dataset.i) > k);
+        const t = document.createElement('template');
+        t.innerHTML = rowMsg(o.messages[k], k);
+        const fresh = t.content.firstChild;
+        fresh.classList.add('enter');
+        box.insertBefore(fresh, next || null);
+        hydrate(fresh);
+      }
     }
 
     // Streaming: text arrives in bursts, so it is shown at a steady pace that catches up with
-    // what is waiting. Only the last unfinished block is redrawn, at most 60 times a second.
+    // what is waiting. Only the last unfinished block is redrawn, at most 30 times a second, and
+    // the page sleeps in between: a fast display would otherwise wake it 165 times.
+    const PACE = 32;
+    function nextPaint(o) {
+      if (o.pendingFrame) return;
+      const wait = PACE - (performance.now() - (o.paintedAt || 0));
+      o.pendingFrame = setTimeout(() => { o.pendingFrame = requestAnimationFrame(paintStream); }, Math.max(0, wait));
+    }
     function paintStream(now) {
       const o = CH.open;
       if (!o) return;
@@ -1273,7 +1542,6 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const box = $('#chatMsgs');
       const R = render();
       if (!box || view() !== 'chat' || !R) return;
-      if (now - (o.paintedAt || 0) < 15) { o.pendingFrame = requestAnimationFrame(paintStream); return; }
       o.paintedAt = now;
       let el = box.querySelector('.cm-row.streaming');
       if (!el) {
@@ -1282,12 +1550,13 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         box.insertAdjacentHTML('beforeend', `<div class="cm-row cm-row--assistant streaming enter">${R.streaming()}</div>`);
         el = box.lastElementChild;
         o.shown = 0;
+        replaceMessage(o.messages.length - 1); // the steps before it are over
       }
       const waiting = o.streamText.length - o.shown;
-      o.shown += motion() ? Math.min(waiting, Math.max(2, Math.ceil(waiting * 0.14))) : waiting;
+      o.shown += motion() ? Math.min(waiting, Math.max(4, Math.ceil(waiting * 0.26))) : waiting;
       R.streamInto(el.querySelector('.cr-md'), o.streamText.slice(0, o.shown));
       scrollDown();
-      if (o.shown < o.streamText.length) o.pendingFrame = requestAnimationFrame(paintStream);
+      if (o.shown < o.streamText.length) nextPaint(o);
     }
 
     // keepRow: the finished message is about to take over the row.
@@ -1306,7 +1575,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         closeFind();
         CH.rule = '';
         said.text = '';
-        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0, doneAt: 0, subagents: r.subagents || [] };
+        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0, subagents: r.subagents || [], cachedFor: cachedFor(r), opened: new Map() };
         for (const p of r.pending || []) CH.open.messages.push(permMessage(p));
         const last = [...CH.open.messages].reverse().find((m) => m.usage);
         if (last) CH.open.usage = { ...last.usage, budget: (r.context && r.context.budget) || last.usage.budget };
@@ -1316,12 +1585,31 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       } catch (e) { toast(errText(e), 4000); }
     }
 
-    const permMessage = (p) => ({ id: 'perm-' + p.requestId, role: 'permission', requestId: p.requestId, tool: p.tool, input: p.input, title: p.title });
+    // Goes to a chat from anywhere: a notification, the command palette, the waste report.
+    // False when no account in Tally has it.
+    async function showChat(id) {
+      if (state.view !== 'chat') go('chat');
+      await CH.loading; // the page may be opening for the first time
+      if (CH.open && CH.open.chat.id === id) return true;
+      // The account in use first: any other is only needed when it does not share this chat.
+      for (const a of [...(CH.accounts || [])].sort((x, y) => (y.id === CH.accountId) - (x.id === CH.accountId))) {
+        if (a.status === 'signed_out') continue;
+        const projects = await call('projects', a.id);
+        if (!projects.some((p) => (p.chats || []).some((c) => c.id === id))) continue;
+        if (CH.accountId !== a.id) await chooseAccount(a.id, true);
+        await openChat(id);
+        return true;
+      }
+      return false;
+    }
 
-    // Requests nobody can answer any more (stopped, or the turn ended).
+    const permMessage = (p) => ({ id: 'perm-' + p.requestId, role: 'permission', requestId: p.requestId, tool: p.tool, input: p.input, title: p.title, changes: p.changes, agent: p.agent });
+
+    // Requests nobody can answer any more: one that was taken back, or the ones of an answer that
+    // ended. A subagent can work on after it, and still waits for what it asked.
     function closePermissions(o, requestId) {
       o.messages.forEach((m, i) => {
-        if (m.role !== 'permission' || m.decision || (requestId && m.requestId !== requestId)) return;
+        if (m.role !== 'permission' || m.decision || (requestId ? m.requestId !== requestId : m.agent)) return;
         m.decision = 'cancelled';
         replaceMessage(i);
       });
@@ -1337,7 +1625,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     async function startChat(text, files) {
       const folder = CH.newFolder;
-      if (!folder) { toast('Choose a folder first.'); return false; }
+      if (!folder) { toast(tr('Choose a folder first.')); return false; }
       if (!CH.model) { drawAll(); return false; }
       try {
         const chat = await call('create', { accountId: CH.accountId, folder, model: CH.model.id, effort: CH.model.effort || null, mode: CH.mode === 'auto' && !autoOk() ? 'default' : CH.mode, engine: CH.model.engine, answers: CH.answers, rule: CH.rule });
@@ -1423,9 +1711,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       box.hidden = !items.length;
       if (!items.length) { box.innerHTML = ''; return; }
       const n = items.length;
-      box.innerHTML = `<div class="cp-queue-h"><span>${q.paused ? 'Paused · ' : ''}${n} message${n === 1 ? '' : 's'} waiting${q.paused ? '' : ', sent when Claude finishes'}</span>
-        ${q.paused ? '<button class="px-btn px-btn--ghost" data-chat="queuego">Send now</button>' : ''}<button class="px-btn px-btn--ghost" data-chat="queueclear">Discard</button></div>`
-        + items.map((it, i) => `<div class="cp-queue-i"><span>${E(String(it.text || '').replace(/\s+/g, ' ').slice(0, 140) || 'Attached files')}</span><button class="cp-queue-x" data-chat="queuedrop" data-i="${i}" title="Remove from the queue">${ICONS.x}</button></div>`).join('');
+      box.innerHTML = `<div class="cp-queue-h"><span>${q.paused ? trn(n, 'Paused · {n} message waiting', 'Paused · {n} messages waiting') : trn(n, '{n} message waiting, sent when Claude finishes', '{n} messages waiting, sent when Claude finishes')}</span>
+        ${q.paused ? `<button class="px-btn px-btn--ghost" data-chat="queuego">${tr('Send now')}</button>` : ''}<button class="px-btn px-btn--ghost" data-chat="queueclear">${tr('Discard')}</button></div>`
+        + items.map((it, i) => `<div class="cp-queue-i"><span>${E(String(it.text || '').replace(/\s+/g, ' ').slice(0, 140) || tr('Attached files'))}</span><button class="cp-queue-x" data-chat="queuedrop" data-i="${i}" title="${tr('Remove from the queue')}">${ICONS.x}</button></div>`).join('');
     }
 
     // ---------- a cold cache: ask before a long chat is written again at full price ----------
@@ -1434,7 +1722,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const m = $('#modal');
         const close = (v) => { m.hidden = true; m.innerHTML = ''; m.onclick = null; resolve(v); };
         m.innerHTML = `<div class="modal ask"><tally-pet pose="peek" state="${pet}"></tally-pet><h2>${E(title)}</h2><p>${E(text)}</p>
-          <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button>${choices.map(([k, l], i) => `<button class="btn ${i === 0 ? 'primary' : ''}" data-choice="${E(k)}">${E(l)}</button>`).reverse().join('')}</div></div>`;
+          <div class="modal-actions"><button class="btn" data-act="mclose">${tr('Cancel')}</button>${choices.map(([k, l], i) => `<button class="btn ${i === 0 ? 'primary' : ''}" data-choice="${E(k)}">${E(l)}</button>`).reverse().join('')}</div></div>`;
         m.hidden = false;
         m.onclick = (e) => {
           if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(null); return; }
@@ -1451,7 +1739,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!o) return;
       try {
         const r = await call('exportMarkdown', { chatId: o.chat.id });
-        if (r && r.ok) toast('Saved ' + String(r.file).split(/[\\/]/).pop());
+        if (r && r.ok) toast(tr('Saved {file}', { file: String(r.file).split(/[\\/]/).pop() }));
       } catch (er) { toast(errText(er), 5000); }
     }
 
@@ -1460,7 +1748,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       for (const m of messages) {
         if (m.role === 'summary' && m.summary == null) {
           m.summary = m.text;
-          m.text = String(m.id || '').startsWith('seed-') ? 'Carried over from another chat' : 'Context compacted';
+          m.text = String(m.id || '').startsWith('seed-') ? tr('Carried over from another chat') : tr('Context compacted');
         }
       }
       return messages;
@@ -1472,13 +1760,13 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const i = o ? o.messages.findIndex((m) => m.id === id) : -1;
       if (i < 0 || !o.messages[i].editable) return;
       const row = o.messages[i];
-      const text = await textModal({ title: 'Review the summary', text: 'This is what Claude knows about the chat from now on. Fix anything it got wrong or left out: the next message starts from this text.', value: row.summary || '', rows: 14, ok: 'Save summary' });
+      const text = await textModal({ title: tr('Review the summary'), text: tr('This is what Claude knows about the chat from now on. Fix anything it got wrong or left out: the next message starts from this text.'), value: row.summary || '', rows: 14, ok: tr('Save summary') });
       if (text == null || !text.trim()) return;
       try {
         const r = await call('editSummary', { chatId: o.chat.id, summary: text });
         row.summary = (r && r.summary) || text.trim();
         replaceMessage(i);
-        toast('Summary saved. Claude continues from it.');
+        toast(tr('Summary saved. Claude continues from it.'));
       } catch (er) { toast(errText(er), 6000); }
     }
 
@@ -1490,11 +1778,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (bar.hidden) {
         CH.find = CH.find || { q: '', hits: [], at: -1 };
         bar.hidden = false;
-        bar.innerHTML = `<label class="cp-find-box px-input">${ICONS.search}<input id="chatFindIn" placeholder="Find in this chat" spellcheck="false"/></label>
+        bar.innerHTML = `<label class="cp-find-box px-input">${ICONS.search}<input id="chatFindIn" placeholder="${tr('Find in this chat')}" spellcheck="false"/></label>
           <span class="cp-find-n" id="chatFindN"></span>
-          <button class="px-btn px-btn--ghost cp-act" data-chat="findprev" title="Previous (Shift+Enter)">${ICONS.up}</button>
-          <button class="px-btn px-btn--ghost cp-act" data-chat="findnext" title="Next (Enter)">${ICONS.down}</button>
-          <button class="px-btn px-btn--ghost cp-act" data-chat="findclose" title="Close (Esc)">${ICONS.x}</button>`;
+          <button class="px-btn px-btn--ghost cp-act" data-chat="findprev" title="${tr('Previous (Shift+Enter)')}">${ICONS.up}</button>
+          <button class="px-btn px-btn--ghost cp-act" data-chat="findnext" title="${tr('Next (Enter)')}">${ICONS.down}</button>
+          <button class="px-btn px-btn--ghost cp-act" data-chat="findclose" title="${tr('Close (Esc)')}">${ICONS.x}</button>`;
         $('#chatFindIn').value = CH.find.q;
       }
       $('#chatFindIn').focus();
@@ -1525,7 +1813,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function showHit(i) {
       const o = CH.open;
       while (o.from > i) drawOlder(); // the rows above the ones on screen are drawn on demand
-      const row = document.querySelector(`#chatMsgs > .cm-row[data-i="${i}"]`);
+      const row = rowOf(hostOf(o.messages, i));
       CH.stick = false; // the view stays on the hit, even when an answer arrives
       if (row) row.scrollIntoView({ block: 'center' });
       highlightIn(row, CH.find.q);
@@ -1557,7 +1845,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const n = $('#chatFindN');
       const f = CH.find;
       if (!n || !f) return;
-      n.textContent = f.hits.length ? `${f.at + 1} of ${f.hits.length}` : (f.q ? 'No matches' : '');
+      n.textContent = f.hits.length ? tr('{n} of {total}', { n: f.at + 1, total: f.hits.length }) : (f.q ? tr('No matches') : '');
     }
 
     function closeFind() {
@@ -1569,9 +1857,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function putBack(text) {
       const t = $('#chatInput');
-      if (!t) return;
-      t.value = text + (t.value.trim() ? '\n' + t.value : '');
-      updateEstimate();
+      if (t) setDraft(text + (t.value.trim() ? '\n' + t.value : ''));
     }
 
     // Shows a chat as it was before an edit that did not go through, with the new text ready
@@ -1582,7 +1868,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!edit || !o || o.chat.id !== id) return;
       const at = o.messages.findIndex((m) => m.id === edit.id);
       while (at >= 0 && o.from > at) drawOlder();
-      const row = at >= 0 && document.querySelector(`#chatMsgs > .cm-row[data-i="${at}"]`);
+      const row = at >= 0 && rowOf(at);
       if (!row) { putBack(edit.text); return; }
       openEdit(row, edit.text);
       row.scrollIntoView({ block: 'center' });
@@ -1597,7 +1883,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const current = inHead ? CH.open.chat.title : ((CH.projects || []).flatMap((p) => p.chats || []).find((c) => c.id === id) || {}).title;
       CH.renaming = id;
       const restore = host.innerHTML;
-      host.innerHTML = `<div class="cr-rename"><input class="px-input" maxlength="120" aria-label="Chat title"/></div>`;
+      host.innerHTML = `<div class="cr-rename"><input class="px-input" maxlength="120" aria-label="${tr('Chat title')}"/></div>`;
       const input = host.querySelector('input');
       input.value = current || '';
       input.focus();
@@ -1613,7 +1899,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
             // Renaming a Claude Code chat makes it a Tally chat with a new id.
             if (CH.open && (CH.open.chat.id === id || (saved && CH.open.chat.id === saved.id))) CH.open.chat.title = title;
             for (const p of CH.projects || []) for (const c of p.chats || []) if (c.id === id) c.title = title;
-          } catch (er) { toast(errText(er) || 'This chat cannot be renamed.'); }
+          } catch (er) { toast(errText(er) || tr('This chat cannot be renamed.')); }
         }
         CH.renaming = null;
         host.innerHTML = restore;
@@ -1638,7 +1924,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!ev || !ev.chatId) return;
       const o = CH.open;
       if (ev.type === 'adopted') {
-        if (o && o.chat.id === ev.chatId && ev.newChatId) o.chat.id = ev.newChatId;
+        if (o && o.chat.id === ev.chatId && ev.newChatId) { o.chat.id = ev.newChatId; tellOnScreen(); }
         loadProjects();
         return;
       }
@@ -1653,7 +1939,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'delta':
           if (!o.streaming) { o.streaming = true; if (here) { drawComposer(); refreshSubs(); } }
           o.streamText += ev.text || '';
-          if (here && !o.pendingFrame) o.pendingFrame = requestAnimationFrame(paintStream);
+          if (here) nextPaint(o);
           break;
         case 'status':
           o.status = ev;
@@ -1696,6 +1982,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'usage':
           o.usage = { input: ev.input, cacheRead: ev.cacheRead, cacheWrite: ev.cacheWrite, output: ev.output, contextTokens: ev.contextTokens, budget: ev.budget };
           if (ev.budget) o.context = { ...(o.context || {}), budget: ev.budget, tokens: ev.contextTokens };
+          o.cachedFor = cachedFor(o);
           if (here) refreshMeter();
           break;
         case 'subagents':
@@ -1712,11 +1999,19 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           closePermissions(o, ev.requestId);
           if (here) drawStatus();
           break;
+        // Also when it was answered in a notification.
+        case 'permission-answered': {
+          const p = o.messages.find((m) => m.role === 'permission' && m.requestId === ev.requestId);
+          if (!p || p.decision) break;
+          p.decision = ev.allow ? 'allow' : 'deny';
+          if (here) { replaceMessage(o.messages.indexOf(p)); drawStatus(); }
+          break;
+        }
         case 'compacted': {
           const before = meterView(o.usage, o.context).ctx;
           const after = Math.round(String(ev.summary || '').length / 4);
           // editable: the next message starts from this summary, so it can be checked first.
-          const d = { id: 'sum-' + Date.now(), role: 'summary', text: `Context compacted: ${tokens(before)} → ${tokens(after)}`, summary: ev.summary || '', before, after, editable: true };
+          const d = { id: 'sum-' + Date.now(), role: 'summary', text: tr('Context compacted: {before} → {after}', { before: tokens(before), after: tokens(after) }), summary: ev.summary || '', before, after, editable: true };
           o.messages.push(d);
           o.usage = null;
           o.context = { ...(o.context || {}), tokens: after };
@@ -1733,11 +2028,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         }
         case 'done': {
           o.edit = null;
-          o.doneAt = Date.now();
           if (o.streamText) { const msg = { id: 'local-ai-' + Date.now(), role: 'assistant', text: o.streamText }; endStream(true); o.messages.push(msg); if (here) appendMessage(msg); }
           o.streaming = false;
           closePermissions(o);
-          if (ev.stopped) { const n = { id: 'note-' + Date.now(), role: 'notice', text: 'Stopped' }; o.messages.push(n); if (here) appendMessage(n); }
+          if (here) replaceMessage(o.messages.length - 1); // nothing is running any more
+          if (ev.stopped) { const n = { id: 'note-' + Date.now(), role: 'notice', text: tr('Stopped##subagent') }; o.messages.push(n); if (here) appendMessage(n); }
           // Stopping keeps the queue for the user to send; a finished answer sends the next one.
           const q = CH.queues.get(o.chat.id);
           if (q && ev.stopped) q.paused = true;
@@ -1749,9 +2044,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'error': {
           endStream();
           o.streaming = false;
-          o.doneAt = Date.now();
           closePermissions(o);
-          const er = { id: 'err-' + Date.now(), role: 'error', text: ev.message || 'Something went wrong.' };
+          if (here) replaceMessage(o.messages.length - 1);
+          const er = { id: 'err-' + Date.now(), role: 'error', text: ev.message || tr('Something went wrong.') };
           o.messages.push(er);
           // A failed answer pauses the queue: the messages wait until the user sends them.
           const q = CH.queues.get(o.chat.id);
@@ -1771,6 +2066,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function closeMenu() {
       const m = document.querySelector('#chatRoot .cp-menu:not(.is-out)');
       if (!m) return;
+      if (m.contains(document.activeElement)) $('#chatInput').focus(); // on with the message
       m.classList.add('is-out');
       setTimeout(() => m.remove(), 130);
     }
@@ -1795,11 +2091,23 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!root || !anchor) return;
       const menu = document.createElement('div');
       menu.className = 'cp-menu px-menu px-scroll';
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', heading || '');
       menu.innerHTML = (heading ? `<div class="cp-menu-h">${E(heading)}</div>` : '') + items.map((it, i) => (it.divider ? '<div class="px-divider"></div>'
-        : `<button class="cp-menu-i ${it.active ? 'is-active' : ''} ${it.disabled ? 'is-disabled' : ''}" data-mi="${i}" ${it.disabled ? 'disabled' : ''}>
+        : `<button role="menuitem" class="cp-menu-i ${it.active ? 'is-active' : ''} ${it.disabled ? 'is-disabled' : ''}" data-mi="${i}" ${it.disabled ? 'disabled' : ''}>
           ${it.icon || ''}<span class="cp-menu-l"><b>${E(it.label)}</b>${it.sub ? `<span>${E(it.sub)}</span>` : ''}</span>${it.tag ? `<em>${E(it.tag)}</em>` : ''}</button>`)).join('');
       root.appendChild(menu);
       placeMenu(menu, anchor, root, 240);
+      // The arrows go through it, from the choice in use; Esc closes it (closeMenu).
+      const rows = [...menu.querySelectorAll('.cp-menu-i:not(:disabled)')];
+      const at = rows.findIndex((b) => b.classList.contains('is-active'));
+      if (rows.length) rows[Math.max(0, at)].focus();
+      menu.addEventListener('keydown', (e) => {
+        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (!step || !rows.length) return;
+        e.preventDefault();
+        rows[(rows.indexOf(document.activeElement) + step + rows.length) % rows.length].focus();
+      });
       menu.addEventListener('click', (e) => {
         const b = e.target.closest('[data-mi]');
         if (!b) return;
@@ -1812,58 +2120,58 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
 
     function accountMenu(anchor) {
       const list = CH.accounts || [];
-      if (!list.length) { toast('No accounts yet. Add one from the sidebar.'); return; }
+      if (!list.length) { toast(tr('No accounts yet. Add one from the sidebar.')); return; }
       openMenu(anchor, list.map((a) => {
         const s = sessionPct(a.id);
         return {
           icon: tile(a, 28),
           label: a.label,
-          sub: a.status === 'signed_out' ? 'Not signed in' : [a.plan, s == null ? '' : s + '% session'].filter(Boolean).join(' · '),
+          sub: a.status === 'signed_out' ? tr('Not signed in') : [a.plan, s == null ? '' : tr('{pct}% session', { pct: s })].filter(Boolean).join(' · '),
           active: a.id === CH.accountId,
           disabled: a.status === 'signed_out',
           run: () => chooseAccount(a.id),
         };
-      }), 'Claude Code accounts');
+      }), tr('Claude Code accounts'));
     }
 
     function modelMenu(anchor) {
       const models = CH.models || [];
-      if (!models.length) { toast('No models yet.'); return; }
+      if (!models.length) { toast(tr('No models yet.')); return; }
       const cur = active().key;
       // A chat stays on the engine it started with.
       const list = CH.open ? models.filter((m) => m.engine === (CH.open.chat.engine || 'cli')) : models;
       const item = (m) => ({
         icon: ICONS.robot,
         label: m.label || m.id,
-        sub: m.description || m.id,
+        sub: tr(m.description) || m.id,
         active: m.key === cur,
         disabled: !!m.disabled,
-        tag: CH.suggestion && CH.suggestion.key === m.key ? 'Suggested' : m.isDefault ? 'Default' : '',
+        tag: CH.suggestion && CH.suggestion.key === m.key ? tr('Suggested') : m.isDefault ? tr('Default') : '',
         run: () => chooseModel(m.key),
       });
       const own = list.filter((m) => m.engine !== 'api').map(item);
       const viaKey = list.filter((m) => m.engine === 'api').map(item);
-      openMenu(anchor, [...own, ...(own.length && viaKey.length ? [{ divider: true }] : []), ...viaKey], CH.open ? 'Model for this chat' : 'Model for new chats');
+      openMenu(anchor, [...own, ...(own.length && viaKey.length ? [{ divider: true }] : []), ...viaKey], CH.open ? tr('Model for this chat') : tr('Model for new chats'));
     }
 
     function effortMenu(anchor) {
       const a = active();
       if (!a.efforts.length) return;
       openMenu(anchor, [
-        { icon: ICONS.gauge, label: 'Default', sub: "The model's own default" + (!a.effort && a.applied ? ': ' + (EFFORT_LABEL[a.applied] || a.applied) : ''), active: !a.effort, run: () => chooseEffort(null) },
+        { icon: ICONS.gauge, label: tr('Default'), sub: !a.effort && a.applied ? tr("The model's own default: {level}", { level: EFFORT_LABEL[a.applied] || a.applied }) : tr("The model's own default"), active: !a.effort, run: () => chooseEffort(null) },
         { divider: true },
         ...a.efforts.map((e) => ({ icon: ICONS.gauge, label: EFFORT_LABEL[e] || e, sub: EFFORT_HINT[e] || '', active: a.effort === e, run: () => chooseEffort(e) })),
-      ], `Effort for ${a.label}`);
+      ], tr('Effort for {model}', { model: a.label }));
     }
-    const EFFORT_HINT = { low: 'Fastest, uses the fewest tokens', medium: 'Balanced', high: 'Thinks more on hard tasks', xhigh: 'For long coding work', max: 'Thinks the most, uses the most tokens' };
+    const EFFORT_HINT = { get low() { return tr('Fastest, uses the fewest tokens'); }, get medium() { return tr('Balanced'); }, get high() { return tr('Thinks more on hard tasks'); }, get xhigh() { return tr('For long coding work'); }, get max() { return tr('Thinks the most, uses the most tokens'); } };
 
     function folderMenu(anchor) {
       const folders = (CH.projects || []).map((p) => p.folder);
       openMenu(anchor, [
         ...folders.map((f) => ({ icon: ICONS.folder, label: folderName(f), sub: f, active: f === CH.newFolder, run: () => newChat(f) })),
         ...(folders.length ? [{ divider: true }] : []),
-        { icon: ICONS.plus, label: 'Another folder…', run: pickFolder },
-      ], 'Folder');
+        { icon: ICONS.plus, label: tr('Another folder…'), run: pickFolder },
+      ], tr('Folder'));
     }
 
     async function pickFolder() {
@@ -1931,12 +2239,13 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         case 'renamepen': if (o) startRename(o.chat.id); break;
         case 'renamerow': startRename(b.dataset.id); break;
         case 'copypath':
-          if (o && o.chat.folder) { try { await navigator.clipboard.writeText(o.chat.folder); toast('Folder path copied'); } catch { toast(o.chat.folder, 5000); } }
+          if (o && o.chat.folder) { try { await navigator.clipboard.writeText(o.chat.folder); toast(tr('Folder path copied')); } catch { toast(o.chat.folder, 5000); } }
           break;
         case 'remove': {
           const c = (CH.projects || []).flatMap((p) => p.chats || []).find((x) => x.id === b.dataset.id) || {};
-          const sure = { title: 'Delete this chat?', ok: 'Delete', danger: true,
-            text: `“${c.title || 'Untitled'}” leaves Tally.${c.engine === 'api' ? ' Its messages are deleted from this computer.' : ' What Claude Code keeps in its own history is not deleted.'}` };
+          const name = { chat: Fmt.chatTitle(c) };
+          const sure = { title: tr('Delete this chat?'), ok: tr('Delete'), danger: true,
+            text: c.engine === 'api' ? tr('“{chat}” leaves Tally. Its messages are deleted from this computer.', name) : tr('“{chat}” leaves Tally. What Claude Code keeps in its own history is not deleted.', name) };
           if (!await askUser(sure)) break;
           try {
             await call('remove', b.dataset.id);
@@ -1967,7 +2276,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const row = el.closest('.cm-row');
         const src = row && row.querySelector('pre code, .cm-body');
         const text = el.dataset.copy || (src ? src.innerText : '');
-        try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy.'); }
+        try { await navigator.clipboard.writeText(text); toast(tr('Copied')); } catch { toast(tr('Could not copy.')); }
         return;
       }
       if (act === 'toggle') { const box = el.closest('[data-cr-box]') || el.parentElement; if (box) box.classList.toggle('is-open'); return; }
@@ -1982,13 +2291,20 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         if (p) { p.decision = ok === false ? 'cancelled' : allow ? 'allow' : 'deny'; p.always = always && applied; replaceMessage(o.messages.indexOf(p)); }
         if (always && applied && p) {
           o.chat.allowed = [...new Set([...(o.chat.allowed || []), p.tool])];
-          toast(`${p.tool} runs without asking in this chat. Take it back from the mode menu.`, 5000);
+          toast(tr('{tool} runs without asking in this chat. Take it back from the mode menu.', { tool: p.tool }), 5000);
         }
         drawStatus();
         return;
       }
       if (act === 'editsummary') { reviewSummary(el.dataset.id); return; }
       if (act === 'image') { openPic(el); return; }
+      if (act === 'expand') { expand(el); return; }
+      if (act === 'openfile' || act === 'showfile') {
+        const ok = await call('openFile', { file: el.dataset.path, line: Number(el.dataset.line) || 0, folder: act === 'showfile' }).catch(() => false);
+        if (!ok) toast(tr('That file is not there any more.'));
+        return;
+      }
+      if (act === 'copypath') { try { await navigator.clipboard.writeText(el.dataset.path); toast(tr('Path copied')); } catch { toast(el.dataset.path, 5000); } return; }
       if (act === 'edit') { startEdit(el); return; }
       if (act === 'editcancel') { cancelEdit(); return; }
       if (act === 'editsend') { sendEdit(); return; }
@@ -1996,12 +2312,12 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         const last = [...o.messages].reverse().find((x) => x.role === 'user');
         const files = (last && last.sent) || [];
         // Files of an edited message or a chat that was opened again are only shown.
-        if (last && !files.length && [...(last.images || []), ...(last.attachments || [])].length) { toast('Attach the files again to retry.', 4000); return; }
+        if (last && !files.length && [...(last.images || []), ...(last.attachments || [])].length) { toast(tr('Attach the files again to retry.'), 4000); return; }
         if (last && !o.streaming) sendText(last.text, files);
         return;
       }
       if (act === 'branch') {
-        const text = await textModal({ title: 'Branch from here', text: 'Opens a new chat seeded with a short summary and this message, so the rest of the history is not re-read.', placeholder: 'What do you want to ask?', ok: 'Branch' });
+        const text = await textModal({ title: tr('Branch from here'), text: tr('Opens a new chat seeded with a short summary and this message, so the rest of the history is not re-read.'), placeholder: tr('What do you want to ask?'), ok: tr('Branch') });
         if (text == null || !text.trim()) return;
         try {
           const r = await call('branch', { chatId: o.chat.id, messageId: el.dataset.id, text });
@@ -2026,8 +2342,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const box = document.createElement('div');
       box.className = 'cr-edit';
       box._own = true;
-      box.innerHTML = `<textarea aria-label="Edit message"></textarea><div class="cr-edit-bar"><span>The chat continues from here. Files already changed stay as they are.</span>
-        <button type="button" class="px-btn px-btn--ghost" data-cr="editcancel">Cancel</button><button type="button" class="px-btn px-btn--primary" data-cr="editsend">Send</button></div>`;
+      box.innerHTML = `<textarea aria-label="${tr('Edit message')}"></textarea><div class="cr-edit-bar"><span>${tr('The chat continues from here. Files already changed stay as they are.')}</span>
+        <button type="button" class="px-btn px-btn--ghost" data-cr="editcancel">${tr('Cancel')}</button><button type="button" class="px-btn px-btn--primary" data-cr="editsend">${tr('Send')}</button></div>`;
       main_.appendChild(box);
       row.classList.add('is-editing');
       CH.editing = { id: m.id, row, box };
@@ -2060,7 +2376,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         try { await call('stop', o.chat.id); } catch { /* it may have just finished */ }
         for (let i = 0; i < 60 && o.streaming; i++) await new Promise((r) => { setTimeout(r, 100); });
         if (CH.open !== o) return;
-        if (o.streaming) { toast('Claude is still stopping. Try again in a moment.'); return; }
+        if (o.streaming) { toast(tr('Claude is still stopping. Try again in a moment.')); return; }
       }
       const at = o.messages.findIndex((m) => m.id === ed.id);
       if (at < 0) { cancelEdit(); return; }
@@ -2084,13 +2400,13 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       }
     }
 
-    function textModal({ title, text, placeholder, value = '', rows = 4, ok = 'Save' }) {
+    function textModal({ title, text, placeholder, value = '', rows = 4, ok = tr('Save') }) {
       return new Promise((resolve) => {
         const m = $('#modal');
         const close = (v) => { m.hidden = true; m.innerHTML = ''; m.onclick = null; resolve(v); };
         m.innerHTML = `<div class="modal"><h2>${E(title)}</h2>${text ? `<p>${E(text)}</p>` : ''}
           <div class="field"><textarea class="input" id="chatModalIn" rows="${Number(rows) || 4}" placeholder="${E(placeholder || '')}">${E(value)}</textarea></div>
-          <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo">${E(ok)}</button></div></div>`;
+          <div class="modal-actions"><button class="btn" data-act="mclose">${tr('Cancel')}</button><button class="btn primary" id="fgo">${E(ok)}</button></div></div>`;
         m.hidden = false;
         const input = $('#chatModalIn');
         input.focus();
@@ -2107,46 +2423,47 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (!text.trim() && !attached.count()) return;
       const v = view();
       if (v !== 'chat' && v !== 'new') return;
+      if (ownCommand(text)) return;
       const wait = attached.blocked();
       if (wait) { toast(wait, 5000); return; }
       // Written while Claude answers: it waits its turn, in order, and goes when the answer ends.
       if (v === 'chat' && CH.open && CH.open.streaming) {
         const files = attached.take();
-        t.value = '';
-        updateEstimate();
+        setDraft('');
         queueText(text, files);
         return;
       }
       if (v === 'chat' && CH.open) {
-        const cold = coldNow(CH.open);
-        if (cold) {
+        const cache = cacheNow(CH.open);
+        if (cache && cache.cold && !cache.moved) {
           const choice = await choiceModal({
             pet: 'sleep',
-            title: 'This chat has gone cold',
-            text: `Your last message was ${cold.idleMinutes} minutes ago. The prompt cache of a chat lasts about five minutes, so this message writes its ${tokens(cold.tokens)} tokens again at the full price instead of reading them from the cache. Compact first to send a much smaller context, then review the summary before you send.`,
-            choices: [['compact', 'Compact first'], ['send', 'Send anyway']],
+            title: tr('This chat has gone cold'),
+            text: tr('Your last message was {ago} ago, and Claude only keeps a chat in its cache for {lasts}. This message writes its {n} tokens again, which costs much more than reading them from there. Compact first to send a much smaller context, then review the summary before you send.',
+              { ago: idleText(cache.idle), lasts: cache.minutes === 60 ? tr('an hour') : tr('{n} minutes', { n: cache.minutes }), n: tokens(cache.tokens) }),
+            choices: [['compact', tr('Compact first')], ['send', tr('Send anyway')]],
           });
           if (!choice) return; // the text stays in the box
-          if (choice === 'compact') { if (await compactNow()) toast('Compacted. Check the summary, then send your message.', 5000); return; }
+          if (choice === 'compact') { if (await compactNow()) toast(tr('Compacted. Check the summary, then send your message.'), 5000); return; }
         }
       }
       const files = attached.take();
-      t.value = '';
-      updateEstimate();
+      setDraft('');
       if (v === 'new') {
         const ok = await startChat(text, files);
-        if (!ok) { attached.giveBack(files); const n = $('#chatInput'); if (n) { n.value = text; updateEstimate(); } }
+        if (!ok) { attached.giveBack(files); setDraft(text); }
       } else sendText(text, files);
     }
 
     document.addEventListener('input', (e) => {
       if (e.target.id === 'chatSearch') { CH.query = e.target.value; drawSide(); }
-      if (e.target.id === 'chatInput') { updateEstimate(); if (view() === 'new') suggest(e.target.value); }
+      if (e.target.id === 'chatInput') { complete.update(); updateEstimate(); if (view() === 'new') suggest(e.target.value); }
       if (e.target.id === 'chatFindIn') runFind(e.target.value);
     });
 
     document.addEventListener('keydown', (e) => {
       if (!$('#chatRoot') || state.view !== 'chat') return;
+      if (complete.key(e)) { e.preventDefault(); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === 'f' && CH.open) { e.preventDefault(); openFind(); return; }
       if (e.target.id === 'chatFindIn') {
         if (e.key === 'Enter') { e.preventDefault(); goFind(e.shiftKey ? -1 : 1); }
@@ -2167,8 +2484,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         started = true;
         const a = api();
         if (a && typeof a.onEvent === 'function') a.onEvent(onEvent);
+        call('editor').then((name) => { CH.editor = name; }).catch(() => {}); // without one, a file can still be shown in its folder
         draw(true);
-        loadAccounts();
+        CH.loading = loadAccounts();
         return;
       }
       if (full || !$('#chatRoot')) {
@@ -2182,6 +2500,18 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (acct) setHTML(acct, acctChip());
       drawStatus();
     };
+    // For the command palette (palette.js), from any page.
+    TallyExt.chat = {
+      show: showChat,
+      folder: () => folderName(chatFolder()),
+      async start(folder) {
+        if (state.view !== 'chat') go('chat');
+        await CH.loading;
+        newChat(folder || chatFolder());
+      },
+      // What can be done with the chat on screen.
+      actions: () => (state.view === 'chat' && CH.open ? Object.entries(OWN).filter(([name, c]) => name !== 'clear' && c.ready()).map(([name, c]) => ({ name, about: c.about, run: c.run })) : []),
+    };
     // Lets chatMock.js (dev only) attach its events after loading.
     window.__chatOnEvent = onEvent;
 
@@ -2189,21 +2519,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     window.addEventListener('tally-chat-open', async (e) => {
       const sid = e.detail && e.detail.sessionId;
       if (!sid || !api()) return;
-      const id = 'cc:' + sid;
       try {
-        if (!CH.accounts) CH.accounts = await call('accounts');
-        // The account in use first: any other is only needed when it does not share this chat.
-        for (const a of [...(CH.accounts || [])].sort((x, y) => (y.id === CH.accountId) - (x.id === CH.accountId))) {
-          if (a.status === 'signed_out') continue;
-          const projects = await call('projects', a.id);
-          if (projects.some((p) => (p.chats || []).some((c) => c.id === id))) {
-            if (CH.accountId !== a.id) await chooseAccount(a.id, true);
-            await openChat(id);
-            return;
-          }
-        }
-        toast('That chat was not found in your linked accounts.');
-      } catch (er) { toast(errText(er) || 'Could not open that chat.'); }
+        if (!await showChat('cc:' + sid)) toast(tr('That chat was not found in your linked accounts.'));
+      } catch (er) { toast(errText(er) || tr('Could not open that chat.')); }
     });
+    // A click on a notification.
+    if (api() && api().onShow) api().onShow((id) => showChat(id).catch((er) => toast(errText(er), 5000)));
   })();
 }

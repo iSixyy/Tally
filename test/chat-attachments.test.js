@@ -1,9 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { pageScript } = require('./helpers');
 const { Tray, classify, toContent, fromContent, isLabel, cleanName, MAX_INLINE_CHARS } = require('../src/core/chat/attachments');
 const { applyRecord, newState, digest } = require('../src/core/chat/transcript');
 const { fromApi } = require('../src/core/chat/models');
@@ -25,7 +23,7 @@ test('what a file is comes from its content, not only its name', () => {
 
 test('a file the model cannot read is refused with what it does accept', () => {
   const tray = new Tray();
-  assert.throws(() => tray.add({ name: 'song.mp3', data: Buffer.from('ID3') }, { label: 'Opus 5.5' }), /Opus 5\.5 can't read audio \(\.mp3\)\. It accepts images \(PNG, JPG, GIF, WebP\), PDFs and text and code files\./);
+  assert.throws(() => tray.add({ name: 'song.mp3', data: Buffer.from('ID3') }, { label: 'Opus 5.5' }), /Opus 5\.5 can't read audio \(\.mp3\)\. It accepts images \(PNG, JPG, GIF, WebP\), PDFs, and text and code files\./);
   const textOnly = { label: 'Mini', accepts: { image: false, pdf: false, text: true } };
   assert.throws(() => tray.add({ name: 'a.png', data: PNG }, textOnly), /Mini can't read images/);
   const f = tray.add({ name: 'a.png', data: PNG });
@@ -87,8 +85,7 @@ test('API models say what they read', () => {
 });
 
 test('the page warns when the chosen model changes', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'attach.js'), 'utf8');
-  const A = vm.runInNewContext(src + '\nAttach;');
+  const A = pageScript('attach.js', 'Attach');
   const model = { label: 'Mini', engine: 'api', accepts: { image: false, pdf: true, text: true } };
   assert.equal(A.problem({ kind: 'image' }, model), "Mini can't read images");
   assert.equal(A.problem({ kind: 'pdf' }, model), null);
