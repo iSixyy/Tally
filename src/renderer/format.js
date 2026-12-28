@@ -141,6 +141,13 @@ const Fmt = {
       .map((a) => a.usage && a.usage.fetchedAt).filter(Boolean);
     return times.length ? Math.min(...times) : 0;
   },
+  // A selector that finds a control again after its part of the page is drawn anew: by its id, or
+  // by all its data except the tooltip, which has figures that change. Empty if nothing tells it apart.
+  selectorOf(el) {
+    if (el.id) return `[id=${JSON.stringify(el.id)}]`;
+    const data = [...el.attributes].filter((a) => a.name.startsWith('data-') && a.name !== 'data-tip');
+    return data.length ? el.localName + data.map((a) => `[${a.name}=${JSON.stringify(a.value)}]`).join('') : '';
+  },
   greeting() {
     const h = new Date().getHours();
     if (h < 5) return tr('Working late');

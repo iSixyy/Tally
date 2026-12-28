@@ -61,3 +61,11 @@ test('sizes are rounded to the next unit', () => {
   assert.equal(Fmt.bytes(999.7e3), '1 MB');
   assert.equal(Fmt.bytes(850e3), '850 KB');
 });
+
+test('a control that was drawn again is found by its id, or by its data without the tooltip', () => {
+  const selector = (localName, attributes) => Fmt.selectorOf({ localName, id: attributes.id || '', attributes: Object.entries(attributes).map(([name, value]) => ({ name, value })) });
+  assert.equal(selector('button', { id: 'btnAdd', 'data-act': 'add' }), '[id="btnAdd"]');
+  assert.equal(selector('button', { class: 'btn', 'data-act': 'terminal', 'data-id': 'a1', 'data-tip': '42%' }), 'button[data-act="terminal"][data-id="a1"]');
+  assert.equal(selector('button', { 'data-path': 'C:\\Work "x"' }), 'button[data-path="C:\\\\Work \\"x\\""]');
+  assert.equal(selector('button', { class: 'btn', 'data-tip': '42%' }), '');
+});

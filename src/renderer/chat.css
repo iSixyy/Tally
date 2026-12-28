@@ -231,7 +231,7 @@ html.no-pets .cp-status .bubble::after { display: none; }
 .cp-queue-x .pi { --u: var(--px-s); }
 
 /* ---------- menus ---------- */
-.cp-menu { position: absolute; z-index: 20; max-width: 360px; max-height: 372px; }
+.cp-menu { position: absolute; z-index: 20; max-width: min(420px, calc(100% - 16px)); max-height: 372px; }
 .cp-menu-h { padding: 5px 9px 7px; font: var(--m-s); color: var(--text-3); }
 .cp-menu-i { width: 100%; display: flex; align-items: center; gap: 12px; padding: 4px 10px 6px 9px; border-radius: var(--n1); text-align: left; }
 .cp-menu-i:hover:not(:disabled), .cp-menu-i:focus-visible { background: var(--raise); }

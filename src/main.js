@@ -247,8 +247,8 @@ function showToast({ title, body, icon = logoIcon(256), buttons = [], stay = fal
 
 function fixShortcut() {
   if (process.platform !== 'win32') return;
-  const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tally.lnk');
   try {
+    const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tally.lnk');
     if (!fs.existsSync(file)) return;
     const target = shortcutTarget(shell.readShortcutLink(file).target);
     if (target) shell.writeShortcutLink(file, 'update', { target, cwd: path.dirname(target), icon: target, iconIndex: 0, appUserModelId: APP_ID });

@@ -2,6 +2,7 @@
 // One AccountMonitor per Claude Code config folder: polls the usage API,
 // watches local transcripts for live activity and reports a sanitized snapshot.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const { EventEmitter } = require('events');
 const api = require('./api');
@@ -13,6 +14,13 @@ const PROFILE_TTL = 30 * 60 * 1000;
 const ACTIVE_WINDOW = 3 * 60 * 1000;
 const MIN_LIVE_GAP = 5 * 60 * 1000; // fastest API poll while the account is actively in use
 const MAX_WAIT = 30 * 60 * 1000;
+
+// Who is signed in, as a short code that tells nothing by itself. Sign-ins made by older versions
+// of Claude Code do not say who it is, so there the code changes each time they are renewed.
+function signInCode(creds) {
+  const who = creds.accountUuid ? `${creds.accountUuid}|${creds.organizationUuid || ''}` : String(creds.accessToken);
+  return crypto.createHash('sha256').update(who).digest('hex').slice(0, 16);
+}
 
 class AccountMonitor extends EventEmitter {
   // opts.local: a LocalUsage shared by every account that points at the same chat history.
@@ -33,9 +41,10 @@ class AccountMonitor extends EventEmitter {
     this.shareError = opts.shareError || null;
     this.sharedWith = 1; // how many tracked accounts read this same history (set by main)
     this.lastIncrease = 0;
-    this.token = null; // the sign-in of the last check, to notice when it changes
     this.timer = null;
     this.backoff = cache.backoff || 1;
+    this.signIn = cache.signIn || null; // whose data this is
+    this.checkSignIn(api.readCredentials(account.configDir)); // it may have changed while Tally was closed
     this.lastPoll = 0;
     this.polling = false;
     this.stopped = false;
@@ -44,6 +53,25 @@ class AccountMonitor extends EventEmitter {
   }
 
   get settings() { return this.store.settings; }
+
+  // What is known about someone else who was signed in here is not shown or used, and the wait
+  // the service gave them does not count.
+  checkSignIn(creds) {
+    if (!creds) return;
+    const signIn = signInCode(creds);
+    if (this.signIn && this.signIn !== signIn) {
+      this.profile = null;
+      this.usage = null;
+      this.lastIncrease = 0;
+      this.retryAt = 0;
+      this.backoff = 1;
+    }
+    this.signIn = signIn;
+  }
+
+  remember() {
+    this.store.setCache(this.account.id, { signIn: this.signIn, profile: this.profile, usage: this.usage, retryAt: this.retryAt, backoff: this.backoff });
+  }
 
   start() {
     // The transcript reader is shared by accounts with the same history: one watcher,
@@ -130,7 +158,7 @@ class AccountMonitor extends EventEmitter {
     this.retryAt = Date.now() + Math.max(retryAfter || 0, Math.min(MAX_WAIT, this.interval() * this.backoff));
     this.status = 'error';
     this.error = this.waitText();
-    this.store.setCache(this.account.id, { usage: this.usage, retryAt: this.retryAt, backoff: this.backoff });
+    this.remember();
   }
 
   waitText() {
@@ -155,25 +183,23 @@ class AccountMonitor extends EventEmitter {
         this.error = I18N.tr('Not signed in yet');
         return;
       }
+      this.checkSignIn(creds);
       if (this.waitLeft() > 1000) {
         this.status = 'error';
         this.error = this.waitText();
         return;
       }
-      const switched = !!this.token && this.token !== creds.accessToken; // maybe to another person
-      const who = this.profile && this.profile.accountUuid;
-      if (force || switched || !this.profile || Date.now() - this.profile.fetchedAt > PROFILE_TTL) {
+      const prev = this.usage;
+      if (force || !this.profile || Date.now() - this.profile.fetchedAt > PROFILE_TTL) {
         try {
           this.profile = await api.fetchProfile(dir, opts);
         } catch (e) {
-          if (e.status === 401 || e.status === 429 || switched || !this.profile) throw e;
+          if (e.status === 401 || e.status === 429 || !this.profile) throw e;
         }
       }
-      const prev = this.profile.accountUuid === who ? this.usage : null;
       const usage = await api.fetchUsage(dir, opts);
       if (this.stopped) return; // removed or restarted meanwhile
       this.usage = usage;
-      this.token = (api.readCredentials(dir) || creds).accessToken; // Tally may have renewed it
       // With shared history the transcripts can't tell accounts apart, so "in use" comes
       // from this account's own limits going up between polls.
       if (prev && prev.fetchedAt && Date.now() - prev.fetchedAt < 2 * this.interval()) {
@@ -184,7 +210,7 @@ class AccountMonitor extends EventEmitter {
       this.error = null;
       this.retryAt = 0;
       this.backoff = 1;
-      this.store.setCache(this.account.id, { profile: this.profile, usage: this.usage, retryAt: this.retryAt, backoff: this.backoff });
+      this.remember();
       this.local = this.local_.stats(this.windowStarts());
       this.emit('usage', this.usage);
     } catch (e) {

@@ -131,6 +131,30 @@ const ChatUI = (() => {
     return m ? m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id || '');
   }
 
+  // What Claude Code says about a model: in English, and in pieces such as "Opus 5.6 · For complex
+  // work and everyday tasks". A piece that is not here is shown as it comes. The id at the end is
+  // there when an organization chooses the versions.
+  const MODEL_SAYS = [
+    mark('For complex work and everyday tasks'),
+    mark('For your toughest challenges'),
+    mark('Most efficient for simpler tasks'),
+    mark('Fastest for quick answers'),
+    mark('Newer version available'),
+    mark('select {name} for {model}'),
+    mark('{model} with 1M context'),
+    mark('Draws from usage credits'),
+    mark('{input}/{output} per Mtok'),
+    mark('Use the default model (currently {model})'),
+  ].map((text) => [text, new RegExp(`^${text.replace(/[()]/g, '\\$&').replace(/\{(\w+)\}/g, '(?<$1>.+)')}(?<id> \\(claude-[^()]+\\))?$`)]);
+
+  function modelAbout(text) {
+    return String(text || '').split(' · ').map((piece) => {
+      const known = MODEL_SAYS.find(([, is]) => is.test(piece));
+      const values = known ? known[1].exec(piece).groups : {};
+      return tr(known ? known[0] : piece, values) + (values.id || '');
+    }).join(' · ').replace(/\$(\d+(?:\.(\d+))?)/g, (all, n, cents = '') => I18N.money(Number(n), cents.length));
+  }
+
   // One line about what Claude is doing, from a status event. nameOf: how a file is called here.
   function statusText(ev, nameOf = String) {
     switch (ev && ev.state) {
@@ -373,7 +397,7 @@ const ChatUI = (() => {
     return v < 0.01 ? '< ' + I18N.money(0.01) : I18N.money(v, v < 10 ? 2 : 0);
   }
 
-  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, cacheState, leftText, idleText, petState, findHits, answersLabel, subagentsSummary, durationText, usdText, hostOf, blockOf, hosts, pageStart, rowsAround };
+  return { esc, tokens, md, meter, groupProjects, applyTool, upsertMessage, localRow, prettyModel, modelAbout, statusText, EFFORT_LABEL, chatIdOf, meterView, estimateTokens, cleanTitle, cacheState, leftText, idleText, petState, findHits, answersLabel, subagentsSummary, durationText, usdText, hostOf, blockOf, hosts, pageStart, rowsAround };
 })();
 
 
@@ -383,7 +407,7 @@ const ChatUI = (() => {
 // (menus and a welcome card inside the right pane), never on a separate screen.
 if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
   (() => {
-    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, cacheState, leftText, idleText, petState, findHits, answersLabel, subagentsSummary, durationText, usdText, hostOf, blockOf, hosts, pageStart, rowsAround } = ChatUI;
+    const { md, groupProjects, applyTool, upsertMessage, localRow, prettyModel, modelAbout, statusText, EFFORT_LABEL, chatIdOf, tokens, meterView, estimateTokens, cleanTitle, cacheState, leftText, idleText, petState, findHits, answersLabel, subagentsSummary, durationText, usdText, hostOf, blockOf, hosts, pageStart, rowsAround } = ChatUI;
     // window.__chatMock only exists when a developer loads chatMock.js by hand.
     const api = () => window.__chatMock || (window.tally && window.tally.chat) || null;
     const brain = () => (window.tally && window.tally.brain) || null;
@@ -947,9 +971,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           <header><b class="cp-sub-type">${E(x.type || 'agent')}</b><span class="cp-sub-desc">${E(x.description || tr('Subagent'))}</span><em>${label}</em></header>
           <div class="cp-sub-facts">${E(facts)}</div>
           ${total ? `<span class="mt-split cp-sub-split${split ? ' is-on' : ''}" title="${tr('New, re-read, cache write, output')}">${split}</span>` : ''}
-          ${shown.length ? `<details data-k="${E(x.id)}:steps"><summary>${tr('How it worked')}</summary>${earlier}<ol class="cp-sub-steps" start="${hidden + 1}">${steps}</ol></details>` : ''}
-          ${x.prompt ? `<details data-k="${E(x.id)}:task"><summary>${tr('Task given')}</summary><div class="cp-sub-text">${E(x.prompt)}</div></details>` : ''}
-          ${x.answer ? `<details data-k="${E(x.id)}:answer"><summary>${tr('Answer')}</summary><div class="cp-sub-text">${E(x.answer)}</div></details>` : ''}
+          ${shown.length ? `<details data-k="${E(x.id)}:steps"><summary data-k="${E(x.id)}:steps">${tr('How it worked')}</summary>${earlier}<ol class="cp-sub-steps" start="${hidden + 1}">${steps}</ol></details>` : ''}
+          ${x.prompt ? `<details data-k="${E(x.id)}:task"><summary data-k="${E(x.id)}:task">${tr('Task given')}</summary><div class="cp-sub-text">${E(x.prompt)}</div></details>` : ''}
+          ${x.answer ? `<details data-k="${E(x.id)}:answer"><summary data-k="${E(x.id)}:answer">${tr('Answer')}</summary><div class="cp-sub-text">${E(x.answer)}</div></details>` : ''}
         </section>`;
     }
 
@@ -969,7 +993,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       panel.className = 'cp-menu cp-subs-panel px-menu px-scroll';
       panel.setAttribute('role', 'dialog');
       panel.setAttribute('aria-label', tr('Subagents'));
-      panel.innerHTML = subsPanelBody();
+      setHTML(panel, subsPanelBody());
       root.appendChild(panel);
       placeMenu(panel, anchor, root, 400);
     }
@@ -982,7 +1006,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const panel = document.querySelector('#chatRoot .cp-subs-panel:not(.is-out)');
       if (!panel || !CH.open) return;
       const kept = new Set([...panel.querySelectorAll('details[open]')].map((d) => d.dataset.k));
-      panel.innerHTML = subsPanelBody();
+      if (!setHTML(panel, subsPanelBody())) return;
       panel.querySelectorAll('details[data-k]').forEach((d) => { if (kept.has(d.dataset.k)) d.open = true; });
     }
 
@@ -2075,13 +2099,10 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function placeMenu(menu, anchor, root, minWidth) {
       const r = anchor.getBoundingClientRect();
       const rr = root.getBoundingClientRect();
-      const w = Math.max(minWidth, r.width);
-      let left = r.left - rr.left;
-      if (left + w > rr.width - 8) left = Math.max(8, rr.width - w - 8);
-      menu.style.minWidth = w + 'px';
-      menu.style.left = left + 'px';
+      menu.style.minWidth = Math.max(minWidth, r.width) + 'px';
+      const { width, height: mh } = menu.getBoundingClientRect(); // its texts can make it wider
+      menu.style.left = Math.max(8, Math.min(r.left - rr.left, rr.width - width - 8)) + 'px';
       menu.style.top = (r.bottom - rr.top + 6) + 'px';
-      const mh = menu.getBoundingClientRect().height;
       if (r.bottom + mh + 8 > window.innerHeight) { menu.style.top = Math.max(8, r.top - rr.top - mh - 6) + 'px'; menu.classList.add('is-up'); }
     }
 
@@ -2143,7 +2164,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       const item = (m) => ({
         icon: ICONS.robot,
         label: m.label || m.id,
-        sub: tr(m.description) || m.id,
+        sub: modelAbout(m.description) || m.id,
         active: m.key === cur,
         disabled: !!m.disabled,
         tag: CH.suggestion && CH.suggestion.key === m.key ? tr('Suggested') : m.isDefault ? tr('Default') : '',
