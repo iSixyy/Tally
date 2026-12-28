@@ -1,13 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { pageScript } = require('./helpers');
 
-// chat.js is a plain browser script; without `document` only its pure helpers load.
-const file = path.join(__dirname, '..', 'src', 'renderer', 'chat.js');
-const ChatUI = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\nChatUI;');
+const ChatUI = pageScript('chat.js', 'ChatUI');
 // Values made inside the vm context have its own prototypes; compare them as plain data.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
@@ -136,15 +132,103 @@ test('a message that grows stays one message and takes in its tool rows', () => 
   assert.deepEqual(plain(msgs[2].tools[0].images), [{ id: 'pic' }], 'pictures a tool returns are kept');
 });
 
-test('a chat that has been idle over five minutes is flagged, a small one is not', () => {
+test('the files a call changed arrive with its result, or a moment later', () => {
+  const msgs = [{ id: 'm', role: 'assistant', text: '', tools: [{ id: 't', name: 'Bash', input: {}, output: null }] }];
+  ChatUI.applyTool(msgs, { id: 't', name: 'Bash', output: 'ok' });
+  assert.equal(msgs[0].tools[0].changes, undefined);
+  ChatUI.applyTool(msgs, { id: 't', name: 'Bash', output: 'ok', changes: [{ path: 'src/ping.js' }] });
+  assert.deepEqual(plain(msgs[0].tools[0].changes), [{ path: 'src/ping.js' }]);
+  ChatUI.applyTool(msgs, { id: 't', name: 'Agent', output: '', status: 'background' });
+  ChatUI.applyTool(msgs, { id: 't', name: 'Agent', output: 'Found it', status: null });
+  assert.deepEqual([msgs[0].tools[0].status, msgs[0].tools[0].output], [null, 'Found it'], 'an agent that worked in the background ends later');
+  ChatUI.applyTool(msgs, { id: 'u', name: 'Bash', output: 'ok', changes: [{ path: 'D:\\bot\\index.js' }] });
+  assert.deepEqual(plain(ChatUI.findHits(msgs, 'PING.js')), [0], 'a chat can be searched by file');
+  assert.deepEqual(plain(ChatUI.findHits(msgs, 'bot/index')), [1]);
+});
+
+test('the status names the file being written', () => {
+  const short = (f) => f.split('/').pop();
+  assert.equal(ChatUI.statusText({ state: 'tool', tool: 'Edit', file: 'src/ping.js' }, short), 'Editing ping.js…');
+  assert.equal(ChatUI.statusText({ state: 'tool', tool: 'Write', file: 'src/ping.js', lines: 1 }, short), 'Writing ping.js · 1 line…');
+  assert.equal(ChatUI.statusText({ state: 'tool', tool: 'Write', file: 'src/ping.js', lines: 1240 }, short), 'Writing ping.js · 1,240 lines…');
+  assert.equal(ChatUI.statusText({ state: 'tool', tool: 'Write' }), 'Using Write…');
+});
+
+// ---------- which message is drawn where ----------
+const says = (id) => ({ id, role: 'assistant', text: 'Hi', tools: [] });
+const step = (id, role = 'assistant') => ({ id, role, text: '', tools: [{ id: 't' + id }] });
+const asks = (id, decision, tool = 'Bash') => ({ id, role: 'permission', tool, decision });
+const rowsOf = (messages, from = 0) => plain(ChatUI.hosts(messages, from, messages.length));
+
+test('the steps between two texts are one row, in the message before them', () => {
+  const list = [{ id: 'u', role: 'user', text: 'x' }, step('a'), step('b', 'tool'), says('c'), step('d'), asks('p', 'allow'), step('e'), says('f')];
+  assert.deepEqual(rowsOf(list), [0, 1, 3, 7]);
+  assert.deepEqual(list.map((_, i) => ChatUI.hostOf(list, i)), [0, 1, 1, 3, 3, -1, 3, 7]);
+  assert.deepEqual([plain(ChatUI.blockOf(list, 1).tools.map((t) => t.id)), ChatUI.blockOf(list, 1).last], [['ta', 'tb'], 2]);
+  assert.deepEqual([plain(ChatUI.blockOf(list, 3).tools.map((t) => t.id)), ChatUI.blockOf(list, 3).last], [['td', 'te'], 6]);
+  for (const p of [asks('p'), asks('p', 'deny'), asks('p', 'allow', 'ExitPlanMode')]) assert.deepEqual(rowsOf([says('a'), p, step('b')]), [0, 1, 2], 'a question that is still there parts them');
+  assert.deepEqual(rowsOf([asks('p', 'allow'), step('a')]), [1]);
+  assert.deepEqual(plain(ChatUI.rowsAround([], -1)), [], 'a chat with nothing in it');
+});
+
+test('redrawing only the rows around a change leaves the page as if it was all drawn again', () => {
+  let seed = 7;
+  const any = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  const look = (messages, i) => (/assistant|tool/.test(messages[i].role) ? JSON.stringify(ChatUI.blockOf(messages, i)) : '') + JSON.stringify(messages[i]);
+  const drawn = (messages, from) => new Map(ChatUI.hosts(messages, from, messages.length).map((i) => [i, look(messages, i)]));
+  let n = 0;
+  const fresh = () => [says, step, step, step, (id) => step(id, 'tool'), asks, asks, (id) => ({ id, role: 'user', text: 'x' }), (id) => ({ id, role: 'notice', text: 'x' })][any(9)]('m' + (++n));
+  for (let round = 0; round < 60; round++) {
+    const messages = Array.from({ length: any(30) }, fresh);
+    messages.forEach((m) => { if (m.role === 'permission') m.decision = any(3) ? 'allow' : 'deny'; });
+    const from = ChatUI.pageStart(messages, messages.length, 1 + any(6));
+    const page = drawn(messages, from);
+    for (let k = 0; k < 40; k++) {
+      let i = messages.length - 1 - any(Math.min(4, messages.length - from || 1));
+      const m = messages[i];
+      const what = any(3);
+      if (what === 0 && m && m.role === 'permission') m.decision = any(2) ? 'allow' : 'deny';
+      else if (what === 1 && m && m.role === 'assistant') messages[i] = { ...m, text: any(4) ? m.text : 'Hi', tools: [...m.tools, { id: 'more' + (++n) }] };
+      else { messages.push(fresh()); i = messages.length - 1; }
+      for (const r of ChatUI.rowsAround(messages, i)) {
+        if (r.i < from) continue;
+        if (r.shown) page.set(r.i, look(messages, r.i)); else page.delete(r.i);
+      }
+      assert.deepEqual([...page].sort((a, b) => a[0] - b[0]), [...drawn(messages, from)], `round ${round}, change ${k}`);
+    }
+    // Going back page by page draws each row once.
+    let rows = [];
+    for (let end = messages.length; end > 0;) { const start = ChatUI.pageStart(messages, end, 4); rows = [...plain(ChatUI.hosts(messages, start, end)), ...rows]; end = start; }
+    assert.deepEqual(rows, rowsOf(messages));
+    assert.deepEqual(rows, messages.map((_, i) => i).filter((i) => ChatUI.hostOf(messages, i) === i));
+  }
+});
+
+test('the cache is counted down from the last request, for as long as its answers say it lasts', () => {
   const now = Date.parse('2026-12-26T12:00:00Z');
-  const messages = [{ role: 'user', at: '2026-12-26T11:30:00Z' }, { role: 'assistant', text: 'ok' }];
-  assert.equal(ChatUI.lastActivity(messages), Date.parse('2026-12-26T11:30:00Z'));
-  assert.deepEqual(plain(ChatUI.coldCache(ChatUI.lastActivity(messages), 150000, now)), { idleMinutes: 30, tokens: 150000 });
-  assert.equal(ChatUI.coldCache(now - 4 * 60 * 1000, 150000, now), null, 'four minutes: the cache is still warm');
-  assert.equal(ChatUI.coldCache(now - 30 * 60 * 1000, 5000, now), null, 'a small context is not worth a warning');
-  assert.equal(ChatUI.coldCache(0, 150000, now), null, 'a chat with no messages yet');
-  assert.equal(ChatUI.lastActivity([{ role: 'user', at: 1700000000000 }, { role: 'local', at: 'not a date' }]), 1700000000000);
+  const MIN = 60000;
+  const chat = (minutesAgo, cacheMinutes) => [
+    { role: 'assistant', at: '2026-12-26T08:00:00Z', usage: { sentAt: now - 200 * MIN, cacheMinutes: 5 } },
+    { role: 'user', text: 'more' },
+    { role: 'assistant', at: '2026-12-26T12:00:00Z', usage: { sentAt: now - minutesAgo * MIN, cacheMinutes } },
+  ];
+  const hour = ChatUI.cacheState(chat(30, 60), 150000, now);
+  assert.deepEqual(plain(hour), { tokens: 150000, minutes: 60, left: 30 * MIN, idle: 30 * MIN, soon: false, cold: false });
+  assert.equal(ChatUI.cacheState(chat(51, 60), 150000, now).soon, true, 'the last ten minutes of an hour');
+  assert.equal(ChatUI.cacheState(chat(61, 60), 150000, now).cold, true);
+  // An answer that only read from the cache says nothing about it: the one before does.
+  assert.deepEqual([ChatUI.cacheState(chat(4, undefined), 150000, now).minutes, ChatUI.cacheState(chat(4, undefined), 150000, now).soon], [5, true]);
+  assert.equal(ChatUI.cacheState(chat(6, undefined), 150000, now).cold, true);
+  assert.equal(ChatUI.cacheState(chat(30, 60), 5000, now), null, 'a small context is not worth a warning');
+  assert.equal(ChatUI.cacheState([{ role: 'user', text: 'hi' }], 150000, now), null, 'a chat with no answers yet');
+  assert.equal(ChatUI.cacheState([...chat(1, 60), { role: 'summary' }], 150000, now), null, 'a compacted chat starts a new cache');
+  // Answers without the time of their request: when they were written.
+  assert.equal(ChatUI.cacheState([{ role: 'assistant', at: '2026-12-26T11:58:00Z', usage: {} }], 30000, now).left, 3 * MIN);
+});
+
+test('times about the cache read naturally', () => {
+  assert.deepEqual([3540000, 120000, 119000, 61000, 900].map(ChatUI.leftText), ['59m', '2m', '1:59', '1:01', '0:01']);
+  assert.deepEqual([60000, 25 * 60000, 150 * 60000, 50 * 3600000].map(ChatUI.idleText), ['1 minute', '25 minutes', '2 hours', '2 days']);
 });
 
 test('find lists the messages that contain the text, ignoring case, summaries included', () => {

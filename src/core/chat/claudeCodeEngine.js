@@ -8,13 +8,16 @@
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { spawnTarget } = require('./cli');
-const { applyRecord, newState, usageOf, TOOL_OUTPUT_SHOWN } = require('./transcript');
+const { applyRecord, agentEnded, newState, usageOf, printed, TOOL_OUTPUT_SHOWN } = require('./transcript');
 const { Subagents, AGENT_TOOLS } = require('./subagents');
+const { join, isEdit } = require('./changes');
+const { tr, mark } = require('../i18n');
 
 const PERMISSION_MODES = ['default', 'acceptEdits', 'auto', 'plan'];
+const WRITING_MS = 250; // how often the page hears how far a file is
 const RESULT_TEXT = {
-  error_max_turns: 'Claude reached the turn limit.',
-  error_during_execution: 'Claude Code stopped before it finished.',
+  error_max_turns: mark('Claude reached the turn limit.'),
+  error_during_execution: mark('Claude Code stopped before it finished.'),
 };
 
 class ClaudeCodeSession extends EventEmitter {
@@ -29,6 +32,7 @@ class ClaudeCodeSession extends EventEmitter {
     this.state = newState(opts.images || null);
     this.lastUsage = ''; // last usage reported, to skip repeats
     this.turnUsage = null; // { id, usage } of the message being streamed
+    this.aside = null; // what Claude Code itself wrote in this turn, such as the output of /context
     this.status = '';
     this.mode = opts.permissionMode || 'default';
     this.stopping = false;
@@ -83,7 +87,9 @@ class ClaudeCodeSession extends EventEmitter {
     const wasBusy = this.busy;
     this.busy = false;
     const text = message || (code ? this.stderr.trim().split('\n').slice(-3).join(' ') : '');
-    this.emit('exit', { code, wasBusy, message: text || (wasBusy ? 'Claude Code closed before it finished answering.' : '') });
+    if (this.subagents.halt()) this.emit('subagents', this.subagents.list());
+    for (const t of this.state.byToolId.values()) if (t.status === 'background') { t.status = 'stopped'; this.emitTool(t); }
+    this.emit('exit', { code, wasBusy, message: text || (wasBusy ? tr('Claude Code closed before it finished answering.') : '') });
     for (const resolve of this.pending.values()) resolve(null);
     this.pending.clear();
   }
@@ -125,26 +131,34 @@ class ClaudeCodeSession extends EventEmitter {
       if (o.permissionMode) this.reportMode(o.permissionMode);
       if (o.status) this.setStatus(o.status === 'compacting' ? 'compacting' : 'requesting');
     } else if (o.subtype === 'api_retry') this.setStatus('retrying', { attempt: Number(o.attempt) || null, max: Number(o.max_retries) || null });
-    else if (o.subtype === 'compact_boundary') {
+    else if (o.subtype === 'task_notification') {
+      const tool = agentEnded(this.state, { id: o.tool_use_id, status: o.status, text: o.summary });
+      if (tool) this.emitTool(tool);
+      if (this.subagents.end(o.tool_use_id, o.status)) this.emit('subagents', this.subagents.list());
+    } else if (o.subtype === 'compact_boundary') {
       this.emit('own-compact');
-      this.emit('notice', { text: 'Claude Code compacted its own context.' });
+      this.emit('notice', { text: tr('Claude Code compacted its own context.') });
     }
   }
 
   onStream(ev) {
     if (!ev) return;
-    if (ev.type === 'message_start' && ev.message) this.turnUsage = { id: ev.message.id, usage: ev.message.usage || {} };
-    else if (ev.type === 'content_block_start' && ev.content_block) {
+    if (ev.type === 'message_start' && ev.message) {
+      this.turnUsage = { id: ev.message.id, usage: ev.message.usage || {} };
+      this.state.sentAt = Date.now();
+    } else if (ev.type === 'content_block_start' && ev.content_block) {
       const b = ev.content_block;
+      this.draft = b.type === 'tool_use' && isEdit(b.name) ? { tool: b.name, json: '', file: null, lines: 1, at: 0 } : null;
       if (/thinking/.test(b.type)) this.setStatus('thinking');
       else if (b.type === 'text') this.setStatus('writing');
       else if (b.type === 'tool_use') this.setStatus('tool', { tool: b.name });
     } else if (ev.type === 'content_block_delta') {
       if (ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) this.emit('delta', ev.delta.text);
+      else if (this.draft && ev.delta && ev.delta.partial_json) this.noteDraft(ev.delta.partial_json);
     } else if (ev.type === 'message_delta' && ev.usage && this.turnUsage) {
       // The final numbers of the message: assistant records carry the count so far.
       const known = Object.fromEntries(Object.entries(ev.usage).filter(([, v]) => v != null));
-      const usage = usageOf({ ...this.turnUsage.usage, ...known });
+      const usage = usageOf({ ...this.turnUsage.usage, ...known }, this.state.sentAt);
       const merged = this.state.byMsgId.get(this.turnUsage.id);
       if (merged) { merged.usage = usage; this.emitMessage(merged); }
       this.reportUsage(usage);
@@ -152,10 +166,49 @@ class ClaudeCodeSession extends EventEmitter {
     }
   }
 
+  // Which file is being written, and how long it is by now, while its text still arrives. The
+  // path comes first.
+  noteDraft(json) {
+    const d = this.draft;
+    d.lines += (json.match(/(?<!\\)(?:\\\\)*\\n/g) || []).length;
+    if (!d.file) {
+      d.json += json;
+      const m = /"(?:file_path|notebook_path)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(d.json);
+      if (!m) return;
+      try { d.file = JSON.parse(m[1]); } catch { return; }
+      d.json = '';
+    }
+    if (Date.now() - d.at < WRITING_MS) return;
+    d.at = Date.now();
+    this.setStatus('tool', { tool: d.tool, file: d.file, ...(d.tool === 'Write' ? { lines: d.lines } : {}) });
+  }
+
   // The merged message so far: stream-json sends one record per content block and tool
   // results come later, so the page replaces the message with the same id.
   emitMessage(m) {
     if (m && (m.text || m.tools.length)) this.emit('message', m);
+  }
+
+  emitTool(t) {
+    this.emit('tool', { id: t.id, name: t.name, input: t.input, output: t.output, truncated: t.truncated, error: !!t.error, ...(t.status !== undefined ? { status: t.status } : {}), ...(t.images ? { images: t.images } : {}), ...(t.changes ? { changes: t.changes } : {}) });
+  }
+
+  // Files a tool changed that its result said nothing about.
+  addChanges(id, changes) {
+    const t = this.state.byToolId.get(id);
+    if (!t) return;
+    t.changes = join(t.changes, changes);
+    this.emitTool(t);
+  }
+
+  // Says when each tool starts and ends, also the ones of subagents. owner: the call of the
+  // main conversation it belongs to.
+  noteTools(o) {
+    const content = o.message && Array.isArray(o.message.content) ? o.message.content : [];
+    for (const c of content) {
+      if (c && c.type === 'tool_use' && c.id) this.emit('tool-start', { id: c.id, name: c.name, input: c.input || {}, owner: o.parent_tool_use_id || c.id });
+      if (c && c.type === 'tool_result') this.emit('tool-end', { id: c.tool_use_id, failed: !!c.is_error, known: (this.state.byToolId.get(c.tool_use_id) || {}).changes || null });
+    }
   }
 
   // An Agent call of the main conversation names the subagent before its own messages arrive.
@@ -177,6 +230,7 @@ class ClaudeCodeSession extends EventEmitter {
     // Subagents report their own messages. They are not shown in the chat or measured as its
     // context, only added up for the subagents panel.
     if (o.parent_tool_use_id) {
+      this.noteTools(o);
       if (this.subagents.feed(o.parent_tool_use_id, o)) this.emit('subagents', this.subagents.list());
       return;
     }
@@ -189,23 +243,26 @@ class ClaudeCodeSession extends EventEmitter {
         break;
       case 'assistant': {
         const m = o.message || {};
-        // Messages the CLI writes itself for a failed request; the result carries the error.
-        if (m.model === '<synthetic>') break;
         applyRecord(this.state, o);
+        // Claude Code wrote it, not Claude: the output of a command, or why a request failed.
+        // Which one is known when the turn ends.
+        if (m.model === '<synthetic>') { this.aside = (m.id && this.state.byMsgId.get(m.id)) || null; break; }
         this.emitMessage(m.id && this.state.byMsgId.get(m.id));
-        this.reportUsage(usageOf(m.usage));
+        this.reportUsage(usageOf(m.usage, this.state.sentAt));
         this.noteAgents(m.content);
+        this.noteTools(o);
         break;
       }
       case 'user': {
         applyRecord(this.state, o);
         const content = o.message && Array.isArray(o.message.content) ? o.message.content : [];
         for (const c of content) {
-          if (c && c.type === 'tool_result' && this.state.byToolId.has(c.tool_use_id)) {
-            const t = this.state.byToolId.get(c.tool_use_id);
-            this.emit('tool', { id: t.id, name: t.name, input: t.input, output: t.output, truncated: t.truncated, error: !!t.error, ...(t.images ? { images: t.images } : {}) });
-          }
+          const tool = c && c.type === 'tool_result' && this.state.byToolId.get(c.tool_use_id);
+          if (!tool) continue;
+          this.emitTool(tool);
+          if (tool.status === 'background' && this.subagents.background(tool.id)) this.emit('subagents', this.subagents.list());
         }
+        this.noteTools(o);
         // An Agent call that errored: its subagent failed.
         if (content.some((c) => c && c.type === 'tool_result' && c.is_error && this.subagents.fail(c.tool_use_id))) this.emit('subagents', this.subagents.list());
         break;
@@ -221,14 +278,16 @@ class ClaudeCodeSession extends EventEmitter {
         this.stopping = false;
         this.status = '';
         const ok = !o.is_error && o.subtype === 'success';
-        const why = o.result || (Array.isArray(o.errors) && o.errors.filter(Boolean).join('\n')) || this.stderr.trim().split('\n').pop() || RESULT_TEXT[o.subtype] || 'Claude Code stopped with an error.';
+        if (this.aside && ok && !stopped) this.emitMessage(Object.assign(this.aside, { text: printed(this.aside.text) }));
+        this.aside = null;
+        const why = o.result || (Array.isArray(o.errors) && o.errors.filter(Boolean).join('\n')) || this.stderr.trim().split('\n').pop() || (RESULT_TEXT[o.subtype] ? tr(RESULT_TEXT[o.subtype]) : tr('Claude Code stopped with an error.'));
         this.emit('done', { ok: ok || stopped, stopped, subtype: o.subtype, error: ok || stopped ? null : String(why), sessionId: o.session_id || this.sessionId, cost: o.total_cost_usd || null });
         break;
       }
       case 'control_request': {
         const r = o.request || {};
         if (r.subtype === 'can_use_tool') {
-          this.emit('permission', { requestId: o.request_id, tool: r.tool_name || r.toolName || 'tool', input: r.input || r.tool_input || {}, title: r.title || r.description || null });
+          this.emit('permission', { requestId: o.request_id, tool: r.tool_name || r.toolName || 'tool', input: r.input || r.tool_input || {}, title: r.title || r.description || null, toolId: r.tool_use_id || null, ...(r.agent_id ? { agent: r.agent_id } : {}) });
         } else {
           // Requests Tally doesn't handle are answered so the CLI never waits on them.
           this.write({ type: 'control_response', response: { subtype: 'error', request_id: o.request_id, error: 'Not supported by Tally' } });
@@ -299,9 +358,15 @@ class ClaudeCodeSession extends EventEmitter {
     this.mode = mode;
   }
 
+  // The commands and skills this session has, as Claude Code lists them; null before it did.
+  async commands() {
+    const r = this.ready && await this.ready;
+    return (r && r.subtype === 'success' && r.response && r.response.commands) || null;
+  }
+
   must(r) {
-    if (!r) throw new Error('Claude Code did not answer.');
-    if (r.subtype !== 'success') throw new Error(r.error || 'Claude Code refused the change.');
+    if (!r) throw new Error(tr('Claude Code did not answer.'));
+    if (r.subtype !== 'success') throw new Error(r.error || tr('Claude Code refused the change.'));
     return r;
   }
 
@@ -337,7 +402,7 @@ function runOneShot({ claudePath, cwd, env, model = 'haiku', prompt, timeoutMs =
     const child = spawnImpl(t.command, t.args, { cwd, env, shell: t.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } reject(new Error('The summary took too long')); }, timeoutMs);
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } reject(new Error(tr('The summary took too long'))); }, timeoutMs);
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.setEncoding('utf8');
@@ -348,7 +413,7 @@ function runOneShot({ claudePath, cwd, env, model = 'haiku', prompt, timeoutMs =
       let o = null;
       try { o = JSON.parse(out.trim().split('\n').filter(Boolean).pop() || ''); } catch { /* not JSON */ }
       if (o && !o.is_error && typeof o.result === 'string' && o.result.trim()) resolve({ text: o.result.trim(), usage: usageOf(o.usage) });
-      else reject(new Error((o && (o.result || o.subtype)) || err.trim().split('\n').pop() || `claude exited with code ${code}`));
+      else reject(new Error((o && (o.result || o.subtype)) || err.trim().split('\n').pop() || tr('claude exited with code {code}', { code })));
     });
     child.stdin.on('error', () => {});
     child.stdin.end(String(prompt));

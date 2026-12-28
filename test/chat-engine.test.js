@@ -43,7 +43,9 @@ test('streams a reply: session id, text deltas, merged message, usage once, done
   assert.ok(messages.length >= 1 && messages.every((e) => e.p.id === messages[0].p.id && e.p.text === 'Echo: hello'), 'thinking alone is never a message');
   assert.deepEqual(events.filter((e) => e.type === 'status').map((e) => e.p.state), ['requesting', 'thinking']);
   // The count so far, then the final one.
-  assert.deepEqual(events.filter((e) => e.type === 'usage').pop().p, { input: 10, cacheRead: 1000, cacheWrite: 50, output: 5, contextTokens: 1065 });
+  const { sentAt, ...usage } = events.filter((e) => e.type === 'usage').pop().p;
+  assert.deepEqual(usage, { input: 10, cacheRead: 1000, cacheWrite: 50, output: 5, contextTokens: 1065 });
+  assert.ok(Math.abs(Date.now() - sentAt) < 10000, 'the cache is counted from the request');
   assert.equal(events.find((e) => e.type === 'done').p.ok, true);
   assert.equal(s.busy, false);
   const args = JSON.parse(fs.readFileSync(log, 'utf8').trim());
@@ -106,13 +108,35 @@ test('a mode picked before the first message is not set back by it', async (t) =
   assert.ok(!events.some((e) => e.type === 'mode' && e.p === 'default'));
 });
 
+test('what an edit changed comes with its result, and its file is known while it is written', async (t) => {
+  const { s, events } = start();
+  t.after(() => s.close());
+  const dir = s.opts.cwd;
+  fs.writeFileSync(path.join(dir, 'ping.js'), "// ping\nsay('Pong!');\n");
+  fs.writeFileSync(path.join(dir, 'index.js'), 'one\n');
+  const steps = [];
+  s.on('tool-start', ({ id, name, owner }) => steps.push(`start ${id} ${name} ${owner}`));
+  s.on('tool-end', ({ id, known }) => steps.push(`end ${id}${known ? ' known' : ''}`));
+  s.send('write CODE');
+  await until(events, (e) => e.type === 'done');
+  assert.deepEqual(steps, ['start e1 Edit e1', 'end e1 known', 'start b1 Bash b1', 'end b1', 'start a1 Agent a1', 'end a1', 'start s1 Edit a1', 'end s1']);
+  const file = fs.realpathSync.native(path.join(dir, 'ping.js'));
+  const [edit] = events.filter((e) => e.type === 'tool').map((e) => e.p);
+  assert.deepEqual(edit.input, { file_path: edit.changes[0].path }, 'the texts are not sent twice');
+  assert.deepEqual([fs.realpathSync.native(edit.changes[0].path), edit.changes[0].added, edit.changes[0].removed], [file, 1, 1]);
+  const status = events.filter((e) => e.type === 'status').map((e) => e.p).find((p) => p.file);
+  assert.deepEqual([status.state, status.tool, path.basename(status.file), status.lines], ['tool', 'Edit', 'ping.js', undefined]);
+  s.addChanges('b1', [{ path: file, added: 1, removed: 0, hunks: [] }]);
+  assert.deepEqual(events.pop().p.changes.length, 1);
+});
+
 test('permission requests go to the host and the answer reaches the CLI', async (t) => {
   for (const allow of [true, false]) {
     const { s, events } = start();
     t.after(() => s.close());
     s.send('NEEDPERM');
     const perm = await until(events, (e) => e.type === 'permission');
-    assert.deepEqual(perm.p, { requestId: 'perm1', tool: 'Bash', input: { command: 'ls' }, title: null });
+    assert.deepEqual(perm.p, { requestId: 'perm1', tool: 'Bash', input: { command: 'ls' }, title: null, toolId: 'tu9' });
     s.answerPermission('perm1', allow, perm.p.input);
     await until(events, (e) => e.type === 'done');
     assert.equal(events.find((e) => e.type === 'message').p.text, allow ? 'PERM:allow' : 'PERM:deny');

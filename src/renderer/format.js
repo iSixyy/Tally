@@ -9,25 +9,21 @@ const Fmt = {
     return String(s == null ? '' : s).replace(/[^\s@]+(?=@[^\s@]+\.[^\s@])/g, '••••••');
   },
   tokens(n) {
-    if (n == null) return '–';
-    if (n >= 999.5e6) return (n / 1e9).toFixed(2) + 'B';
-    if (n >= 999.5e3) return (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';
-    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + 'K';
-    return String(Math.round(n));
+    return n == null ? '–' : I18N.compact(n);
   },
   bytes(n) {
-    if (n >= 999.5e6) return (n / 1e9).toFixed(1) + ' GB';
+    if (n >= 999.5e6) return I18N.number(n / 1e9, 1) + ' GB';
     if (n >= 999.5e3) return Math.round(n / 1e6) + ' MB';
     return Math.max(1, Math.round(n / 1e3)) + ' KB';
   },
   pct(n) {
     if (n == null) return '–';
-    return n < 9.95 && n % 1 ? n.toFixed(1) : String(Math.round(n));
+    return n < 9.95 && n % 1 ? I18N.number(n, 1) : String(Math.round(n));
   },
   countdown(iso) {
     if (!iso) return '—';
     const ms = Date.parse(iso) - Date.now();
-    if (ms <= 0) return 'a moment'; // read as "Resets in a moment"
+    if (ms <= 0) return tr('a moment'); // read as "Resets in a moment"
     const s = Math.floor(ms / 1000);
     const d = Math.floor(s / 86400);
     const h = Math.floor((s % 86400) / 3600);
@@ -37,9 +33,7 @@ const Fmt = {
     return `${m}m ${String(s % 60).padStart(2, '0')}s`;
   },
   resetDay(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    return d.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return iso ? I18N.dayTime(iso) : '';
   },
   // Percentage left on the tightest limit; null while unknown. A window that already
   // reset says nothing about now.
@@ -81,15 +75,15 @@ const Fmt = {
     });
   },
   ago(ts) {
-    if (!ts) return 'never';
+    if (!ts) return tr('never');
     const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-    if (s < 5) return 'just now';
-    if (s < 60) return `${s}s ago`;
+    if (s < 5) return tr('just now');
+    if (s < 60) return tr('{s}s ago', { s });
     const m = Math.round(s / 60);
-    if (m < 60) return `${m}m ago`;
+    if (m < 60) return tr('{m}m ago', { m });
     const h = Math.round(m / 60);
-    if (h < 48) return `${h}h ago`;
-    return `${Math.round(h / 24)}d ago`;
+    if (h < 48) return tr('{h}h ago', { h });
+    return tr('{d}d ago', { d: Math.round(h / 24) });
   },
   level(p, meter) {
     const warn = (meter && meter.warning) || 75;
@@ -111,6 +105,14 @@ const Fmt = {
     const now = (w) => (w && !(w.resetsAt && Date.parse(w.resetsAt) <= Date.now()) ? w : null);
     return { session: now(u.session), weekly: now(u.weekly) };
   },
+  // What an account that isn't fine is doing, in words.
+  status(a) {
+    return { loading: tr('loading'), signed_out: tr('signed out'), expired: tr('expired'), error: tr('error') }[a.status] || '';
+  },
+  // A chat keeps the name it starts with, in English, until its first message gives it another.
+  chatTitle(c) {
+    return c.title === 'New chat' ? tr('New chat') : c.title || tr('Untitled');
+  },
   signedIn(a) {
     return a.status !== 'signed_out' && a.status !== 'expired';
   },
@@ -131,8 +133,7 @@ const Fmt = {
     return ((parts[0] || '?')[0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
   },
   dayLabel(date) {
-    const d = new Date(date + 'T12:00:00');
-    return d.toLocaleDateString('en-US', { weekday: 'short' });
+    return I18N.day(date, { weekday: 'short' });
   },
   // Accounts that can't be checked keep old data, which says nothing about the others.
   oldestData(accounts) {
@@ -142,9 +143,9 @@ const Fmt = {
   },
   greeting() {
     const h = new Date().getHours();
-    if (h < 5) return 'Working late';
-    if (h < 12) return 'Good morning';
-    if (h < 18) return 'Good afternoon';
-    return 'Good evening';
+    if (h < 5) return tr('Working late');
+    if (h < 12) return tr('Good morning');
+    if (h < (I18N.language === 'es' ? 21 : 18)) return tr('Good afternoon');
+    return tr('Good evening');
   },
 };

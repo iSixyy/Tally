@@ -226,7 +226,7 @@ code { font-family: var(--f-code); }
 .badge.pro { color: var(--text); }
 .badge.team, .badge.enterprise { background: #1d3842; color: var(--info); }
 .badge.live { background: var(--ok-soft); color: var(--ok); }
-.badge.live:has(+ *) { padding: 2px 7px; }
+.badge.live:not(:last-child) { padding: 2px 7px; }
 
 /* ---------- limits ---------- */
 .meters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 12px; }
@@ -453,6 +453,16 @@ input[type="checkbox"]:checked::after { content: ""; position: absolute; inset: 
 
 /* ---------- launch dialog ---------- */
 .modal.launch { width: min(680px, 94vw); }
+
+/* Go to anything, Ctrl+K (palette.js) */
+.modal.palette { width: min(640px, 94vw); align-self: start; margin-top: min(9vh, 72px); padding: 12px 12px 10px; }
+.pal-in { display: flex; align-items: center; gap: 11px; height: 42px; padding: 0 12px; }
+.pal-in .pi { color: var(--text-3); }
+.pal-in input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font-size: 15px; user-select: text; }
+.pal-list { max-height: min(430px, 56vh); margin-top: 8px; }
+.pal-list .avatar { margin: -2px 0 -3px -1px; }
+.set-row.is-found, h3.is-found { animation: found 1.8s steps(12); }
+@keyframes found { from { background-color: var(--accent-soft); } }
 .launch-id { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
 .folder-list { max-height: min(300px, calc(100vh - 380px)); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: var(--n1); background: var(--well); border: var(--px) solid var(--line); }
 .folder-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--n1); text-align: left; flex-shrink: 0; }
@@ -525,12 +535,14 @@ input[type="checkbox"]:checked::after { content: ""; position: absolute; inset: 
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .detail-pet { display: none; }
   .chart-with { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .hero-say { max-width: 215px; } /* what is left beside Tally's words */
 }
 @media (max-width: 1000px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tiles .tile:nth-child(3)::before { display: none; }
-  .bubble { max-width: 240px; }
+  .bubble { max-width: 215px; }
+  .table th, .table td { padding-left: 6px; padding-right: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

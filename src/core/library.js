@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { writeJsonAtomic } = require('./integration');
+const { tr, mark } = require('./i18n');
 
 const KINDS = ['prompt', 'claudemd'];
 const MAX_BODY = 200 * 1024;
@@ -14,25 +15,25 @@ const MAX_BODY = 200 * 1024;
 const STARTERS = [
   {
     kind: 'prompt',
-    title: 'Careful code review',
-    tags: ['review'],
-    body: 'Review the changes on this branch for correctness bugs first, then readability. For each finding give the file and line, what goes wrong and a concrete fix. Skip style nits unless they hide a bug.',
+    title: mark('Careful code review'),
+    tags: [mark('review')],
+    body: mark('Review the changes on this branch for correctness bugs first, then readability. For each finding give the file and line, what goes wrong and a concrete fix. Skip style nits unless they hide a bug.'),
   },
   {
     kind: 'claudemd',
-    title: 'Project basics',
-    tags: ['starter'],
-    body: '# Project notes for Claude\n\n## Commands\n- Install: `npm ci`\n- Test: `npm test`\n- Lint: `npm run lint`\n\n## Conventions\n- Keep changes small and focused.\n- Add tests for new logic.\n- Never commit secrets.\n',
+    title: mark('Project basics'),
+    tags: [mark('starter')],
+    body: mark('# Project notes for Claude\n\n## Commands\n- Install: `npm ci`\n- Test: `npm test`\n- Lint: `npm run lint`\n\n## Conventions\n- Keep changes small and focused.\n- Add tests for new logic.\n- Never commit secrets.\n'),
   },
 ];
 
 function clean(item) {
   const kind = KINDS.includes(item.kind) ? item.kind : 'prompt';
-  const title = String(item.title || '').trim().slice(0, 120) || (kind === 'prompt' ? 'Untitled prompt' : 'Untitled template');
+  const title = String(item.title || '').trim().slice(0, 120) || (kind === 'prompt' ? tr('Untitled prompt') : tr('Untitled template'));
   const tags = [...new Set((Array.isArray(item.tags) ? item.tags : String(item.tags || '').split(','))
     .map((t) => String(t).trim().toLowerCase()).filter(Boolean))].slice(0, 12);
   const body = String(item.body || '');
-  if (body.length > MAX_BODY) throw new Error('That text is too long (200 KB max).');
+  if (body.length > MAX_BODY) throw new Error(tr('That text is too long (200 KB max).'));
   return { kind, title, tags, body };
 }
 
@@ -48,10 +49,10 @@ class Library {
       const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.items = Array.isArray(data.items) ? data.items : [];
     } catch (e) {
-      if (e.code !== 'ENOENT') throw new Error('The library file could not be read: ' + e.message, { cause: e });
+      if (e.code !== 'ENOENT') throw new Error(tr('The library file could not be read: {error}', { error: e.message }), { cause: e });
       const now = Date.now();
       // Starters sit in the past, so anything the user saves is always listed above them.
-      this.items = STARTERS.map((s, i) => ({ id: crypto.randomUUID(), ...s, createdAt: now - STARTERS.length + i, updatedAt: now - STARTERS.length + i }));
+      this.items = STARTERS.map((s, i) => ({ id: crypto.randomUUID(), ...s, title: tr(s.title), body: tr(s.body), tags: s.tags.map((t) => tr(t)), createdAt: now - STARTERS.length + i, updatedAt: now - STARTERS.length + i }));
       this.persist();
     }
     return this.items;
@@ -94,7 +95,7 @@ class Library {
 // What applying a template to `folder` would find there.
 function preview(folder) {
   const file = path.join(folder, 'CLAUDE.md');
-  if (!fs.statSync(folder).isDirectory()) throw new Error('That is not a folder.');
+  if (!fs.statSync(folder).isDirectory()) throw new Error(tr('That is not a folder.'));
   const exists = fs.existsSync(file);
   return { file, exists, current: exists ? fs.readFileSync(file, 'utf8').slice(0, 20000) : '' };
 }
@@ -104,8 +105,8 @@ function preview(folder) {
 function applyTemplate(folder, body, mode) {
   const { file, exists } = preview(folder);
   const current = exists ? fs.readFileSync(file, 'utf8') : ''; // the whole file, not the preview
-  if (!['create', 'replace', 'append'].includes(mode)) throw new Error('Choose how to apply the template.');
-  if (exists && mode === 'create') throw new Error('This folder already has a CLAUDE.md. Choose replace or append.');
+  if (!['create', 'replace', 'append'].includes(mode)) throw new Error(tr('Choose how to apply the template.'));
+  if (exists && mode === 'create') throw new Error(tr('This folder already has a CLAUDE.md. Choose replace or append.'));
   let backup = null;
   if (exists) {
     backup = `${file}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`;

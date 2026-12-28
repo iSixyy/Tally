@@ -37,7 +37,7 @@ function userText(content) {
     : Array.isArray(content) ? content.filter((c) => c && c.type === 'text').map((c) => c.text) : [];
   const text = parts.join('\n').trim();
   if (!text) return '';
-  if (/^(<command-|<local-command|<system-reminder|<bash-|Caveat:)/.test(text)) return '';
+  if (/^(<command-|<local-command|<system-reminder|<task-notification|<bash-|Caveat:)/.test(text)) return '';
   return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
 }
 

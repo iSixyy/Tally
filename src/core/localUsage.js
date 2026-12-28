@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
-const { StringDecoder } = require('string_decoder');
+const { takeLines } = require('./lines');
 const { recordCost, cacheSaving } = require('./pricing');
 
 const KEEP_MS = 8 * 24 * 3600 * 1000;
@@ -14,6 +14,10 @@ const HOUR = 3600 * 1000;
 // Small slices also keep the main process responsive.
 const READ_SLICE = 4 * 1024 * 1024;
 const YIELD_EVERY = 256 * 1024; // characters parsed between yields to the event loop
+// Only the answers of Claude say what they used: a small part of a chat.
+const ANSWER = Buffer.from('"assistant"');
+const USED = Buffer.from('"usage"');
+const hasUsage = (line) => line.includes(ANSWER) && line.includes(USED);
 const WATCH_DEBOUNCE = 800;
 const FALLBACK_SCAN = 30 * 1000; // in case the watcher misses a change
 
@@ -22,7 +26,7 @@ class LocalUsage extends EventEmitter {
     super();
     this.configDir = configDir;
     this.root = path.join(configDir, 'projects');
-    this.files = new Map(); // path -> { offset, partial, decoder }
+    this.files = new Map(); // path -> { offset, begun }, as in lines.js
     this.records = new Map(); // dedupe key -> record
     this.lastActivity = 0;
     this.version = 0; // bumps whenever records change; keys the stats cache
@@ -101,7 +105,7 @@ class LocalUsage extends EventEmitter {
     let changed = false;
     for (const { p, size } of files) {
       let st = this.files.get(p);
-      if (!st || size < st.offset) st = { offset: 0, partial: '', decoder: new StringDecoder('utf8') };
+      if (!st || size < st.offset) st = { offset: 0, begun: [] };
       if (size > st.offset) changed = (await this.readChunk(p, st, size)) || changed;
       this.files.set(p, st);
     }
@@ -121,10 +125,7 @@ class LocalUsage extends EventEmitter {
         const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - st.offset), st.offset);
         if (!bytesRead) break;
         st.offset += bytesRead;
-        // The decoder keeps a character that was split between two slices.
-        const lines = (st.partial + st.decoder.write(buf.subarray(0, bytesRead))).split('\n');
-        st.partial = lines.pop();
-        for (const line of lines) {
+        for (const line of takeLines(st, buf.subarray(0, bytesRead), hasUsage)) {
           if (this.ingest(line)) changed = true;
           sinceYield += line.length;
           if (sinceYield > YIELD_EVERY) { sinceYield = 0; await new Promise((r) => setImmediate(r)); }
@@ -137,7 +138,6 @@ class LocalUsage extends EventEmitter {
   }
 
   ingest(line) {
-    if (!line || line.indexOf('"usage"') === -1 || line.indexOf('"assistant"') === -1) return false;
     let o;
     try { o = JSON.parse(line); } catch { return false; }
     const m = o && o.message;

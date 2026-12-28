@@ -16,39 +16,41 @@
   <link rel="stylesheet" href="chatMotion.css" />
 </head>
 <body>
-  <!-- <i data-icon="name"></i> becomes that icon (pixel.js). -->
+  <!-- <i data-icon="name"></i> becomes that icon (pixel.js). data-tr: its text, title and
+       aria-label are shown in the language of the app (showPageTexts in app.js). -->
   <header class="titlebar">
     <div class="brand">
       <div class="logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="1 1 14 14" shape-rendering="crispEdges"><path fill="#EEF2E6" d="M2 3h2v1h-2zM5 3h2v1h-2zM8 3h2v1h-2zM11 3h2v1h-2zM2 4h2v1h-2zM5 4h2v1h-2zM8 4h2v1h-2zM2 5h2v1h-2zM5 5h2v1h-2zM8 5h1v1h-1zM2 6h2v1h-2zM5 6h2v1h-2zM2 7h2v1h-2zM2 8h1v1h-1zM11 8h2v1h-2zM9 9h1v1h-1zM11 9h2v1h-2zM8 10h2v1h-2zM11 10h2v1h-2zM5 11h2v1h-2zM8 11h2v1h-2zM11 11h2v1h-2zM3 12h1v1h-1zM5 12h2v1h-2zM8 12h2v1h-2zM11 12h2v1h-2z"/><path fill="#FFD95A" d="M13 4h2v1h-2zM11 5h4v1h-4zM9 6h4v1h-4zM7 7h4v1h-4zM5 8h4v1h-4zM3 9h4v1h-4zM1 10h4v1h-4zM1 11h2v1h-2z"/></svg></div>
       <span class="brand-name">Tally</span>
     </div>
-    <div class="live-pill" id="livePill"><i></i><span id="liveText">Connecting…</span></div>
+    <div class="live-pill" id="livePill"><i></i><span id="liveText" data-tr>Connecting…</span></div>
     <div class="win-actions">
-      <button class="icon-btn" id="btnRefreshAll" title="Refresh all (Ctrl+R)" aria-label="Refresh all accounts"><i data-icon="refresh"></i></button>
-      <button class="icon-btn" id="btnPin" title="Keep on top" aria-label="Keep on top" aria-pressed="false"><i data-icon="pin"></i></button>
+      <button class="icon-btn" id="btnFind" data-tr title="Go to a chat, account or setting (Ctrl+K)" aria-label="Go to a chat, account or setting"><i data-icon="search"></i></button>
+      <button class="icon-btn" id="btnRefreshAll" data-tr title="Refresh all (Ctrl+R)" aria-label="Refresh all accounts"><i data-icon="refresh"></i></button>
+      <button class="icon-btn" id="btnPin" data-tr title="Keep on top" aria-label="Keep on top" aria-pressed="false"><i data-icon="pin"></i></button>
       <div class="sep"></div>
-      <button class="win-btn" id="btnMin" title="Minimize" aria-label="Minimize"><i data-icon="minus"></i></button>
-      <button class="win-btn" id="btnMax" title="Maximize" aria-label="Maximize"><i data-icon="maximize"></i></button>
-      <button class="win-btn close" id="btnClose" title="Close" aria-label="Close"><i data-icon="x"></i></button>
+      <button class="win-btn" id="btnMin" data-tr title="Minimize" aria-label="Minimize"><i data-icon="minus"></i></button>
+      <button class="win-btn" id="btnMax" data-tr title="Maximize" aria-label="Maximize"><i data-icon="maximize"></i></button>
+      <button class="win-btn close" id="btnClose" data-tr title="Close" aria-label="Close"><i data-icon="x"></i></button>
     </div>
   </header>
 
   <div class="shell">
     <aside class="sidebar">
-      <nav class="nav" aria-label="Pages">
-        <button class="nav-item" data-view="chat"><i data-icon="chat"></i><span>Chat</span></button>
-        <button class="nav-item active" data-view="overview"><i data-icon="overview"></i><span>Overview</span></button>
-        <button class="nav-item" data-view="sessions"><i data-icon="sessions"></i><span>Sessions</span></button>
-        <button class="nav-item" data-view="library"><i data-icon="library"></i><span>Library</span></button>
+      <nav class="nav" data-tr aria-label="Pages">
+        <button class="nav-item" data-view="chat"><i data-icon="chat"></i><span data-tr>Chat</span></button>
+        <button class="nav-item active" data-view="overview"><i data-icon="overview"></i><span data-tr>Overview</span></button>
+        <button class="nav-item" data-view="sessions"><i data-icon="sessions"></i><span data-tr>Sessions</span></button>
+        <button class="nav-item" data-view="library"><i data-icon="library"></i><span data-tr>Library</span></button>
         <button class="nav-item" data-view="tools"><i data-icon="robot"></i><span>AI Hub</span></button>
-        <button class="nav-item" data-view="activity"><i data-icon="activity"></i><span>Activity</span></button>
-        <button class="nav-item" data-view="settings"><i data-icon="settings"></i><span>Settings</span></button>
+        <button class="nav-item" data-view="activity"><i data-icon="activity"></i><span data-tr>Activity</span></button>
+        <button class="nav-item" data-view="settings"><i data-icon="settings"></i><span data-tr>Settings</span></button>
       </nav>
 
-      <div class="side-label">Accounts <span id="accCount">0</span></div>
+      <div class="side-label"><span data-tr>Accounts</span> <span id="accCount">0</span></div>
       <div class="side-accounts" id="sideAccounts"></div>
 
-      <button class="add-btn" id="btnAdd"><i data-icon="plus"></i>Add account</button>
+      <button class="add-btn" id="btnAdd"><i data-icon="plus"></i><span data-tr>Add account</span></button>
     </aside>
 
     <main class="main" id="main"></main>
@@ -57,6 +59,8 @@
   <div class="modal-backdrop" id="modal" hidden></div>
   <div class="toast" id="toast" role="status" hidden></div>
 
+  <script src="../core/i18n.js"></script>
+  <script src="../i18n/es.js"></script>
   <script src="pixel.js"></script>
   <script src="mascot.js"></script>
   <script src="scene.js"></script>
@@ -69,7 +73,10 @@
   <script src="brain.js"></script>
   <script src="chatRender.js"></script>
   <script src="attach.js"></script>
+  <script src="pick.js"></script>
+  <script src="complete.js"></script>
   <script src="viewer.js"></script>
   <script src="chat.js"></script>
+  <script src="palette.js"></script>
 </body>
 </html>

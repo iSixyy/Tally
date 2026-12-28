@@ -6,6 +6,9 @@
 
 const crypto = require('crypto');
 const path = require('path');
+const I18N = require('../i18n');
+
+const { tr, mark } = I18N;
 
 const MB = 1024 * 1024;
 const MAX_TOTAL = 20 * MB; // the API takes 32 MB per request, and base64 adds a third
@@ -28,8 +31,8 @@ const BY_EXTENSION = {
   imageOther: 'heic heif tif tiff bmp avif ico psd raw cr2 nef',
 };
 const KIND_OF = new Map(Object.entries(BY_EXTENSION).flatMap(([kind, list]) => list.split(' ').map((e) => [e, kind])));
-const KIND_NAME = { audio: 'audio', video: 'video', office: 'Office documents', archive: 'compressed files', imageOther: 'images in this format', image: 'images', pdf: 'PDFs', text: 'text files', other: 'this type of file' };
-const HINT = { office: ' Export it as PDF or text first.', imageOther: ' Save it as PNG or JPG first.', archive: ' Extract it and attach the files you need.' };
+const KIND_NAME = { audio: mark('audio'), video: mark('video'), office: mark('Office documents'), archive: mark('compressed files'), imageOther: mark('images in this format'), image: mark('images'), pdf: mark('PDFs'), text: mark('text files'), other: mark('this type of file') };
+const HINT = { office: mark('Export it as PDF or text first.'), imageOther: mark('Save it as PNG or JPG first.'), archive: mark('Extract it and attach the files you need.') };
 
 const extOf = (name) => (/\.([a-z0-9]{1,10})$/i.exec(String(name || '')) || ['', ''])[1].toLowerCase();
 
@@ -72,8 +75,8 @@ function classify(name, bytes) {
 }
 
 function acceptsText(accepts) {
-  const list = [accepts.image && 'images (PNG, JPG, GIF, WebP)', accepts.pdf && 'PDFs', accepts.text && 'text and code files'].filter(Boolean);
-  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0] || 'text messages only';
+  const list = [accepts.image && tr('images (PNG, JPG, GIF, WebP)'), accepts.pdf && tr('PDFs'), accepts.text && tr('text and code files')].filter(Boolean);
+  return list.length ? I18N.list(list) : tr('text messages only');
 }
 
 // Why this model cannot read the file, or null when it can.
@@ -81,10 +84,11 @@ function refusal(file, { label, accepts } = {}) {
   const can = accepts || CLAUDE_ACCEPTS;
   if (can[file.kind]) return null;
   const ext = extOf(file.name);
-  return `${label || 'This model'} can't read ${KIND_NAME[file.kind] || KIND_NAME.other}${ext ? ` (.${ext})` : ''}. It accepts ${acceptsText(can)}.${HINT[file.kind] || ''}`;
+  const kind = tr(KIND_NAME[file.kind] || KIND_NAME.other) + (ext ? ` (.${ext})` : '');
+  return tr("{model} can't read {kind}. It accepts {list}.", { model: label || tr('This model'), kind, list: acceptsText(can) }) + (HINT[file.kind] ? ` ${tr(HINT[file.kind])}` : '');
 }
 
-const sizeText = (n) => (n >= MB ? (n / MB).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const sizeText = (n) => (n >= MB ? I18N.number(n / MB, 1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 const validThumb = (t) => (typeof t === 'string' && t.length < 80000 && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(t) ? t : null);
 
 // Files waiting to be sent, kept here so the window only handles their ids.
@@ -95,17 +99,17 @@ class Tray {
   add({ name, data, size, path: file, thumb, width, height }, { engine = 'cli', label, accepts } = {}) {
     const bytes = Buffer.from(data || []);
     const clean = cleanName(name);
-    if (!bytes.length) throw new Error(`${clean} is empty.`);
+    if (!bytes.length) throw new Error(tr('{name} is empty.', { name: clean }));
     const { kind, mime, text } = classify(clean, bytes);
     const f = { id: crypto.randomUUID(), name: clean, kind, mime, size: Math.max(bytes.length, Number(size) || 0), thumb: kind === 'image' ? validThumb(thumb) : null, tokens: null, byPath: null };
     const no = refusal(f, { label, accepts });
     if (no) throw new Error(no);
-    if (kind === 'image' && bytes.length > MAX_IMAGE) throw new Error(`${clean} is too big for an image (${sizeText(bytes.length)}, the limit is ${sizeText(MAX_IMAGE)}).`);
-    if (f.size > MAX_TOTAL && kind !== 'text') throw new Error(`${clean} is too big (${sizeText(f.size)}, the limit is ${sizeText(MAX_TOTAL)}).`);
+    if (kind === 'image' && bytes.length > MAX_IMAGE) throw new Error(tr('{name} is too big for an image ({size}, the limit is {max}).', { name: clean, size: sizeText(bytes.length), max: sizeText(MAX_IMAGE) }));
+    if (f.size > MAX_TOTAL && kind !== 'text') throw new Error(tr('{name} is too big ({size}, the limit is {max}).', { name: clean, size: sizeText(f.size), max: sizeText(MAX_TOTAL) }));
     if (kind === 'text') {
       f.tokens = Math.ceil(Math.max(text.length, f.size > bytes.length ? f.size : 0) / 4);
       if (f.tokens * 4 <= MAX_INLINE_CHARS) f.text = text;
-      else if (engine === 'cli' && file && path.isAbsolute(String(file))) { f.byPath = String(file); f.tokens = 50; } else throw new Error(`${clean} is too long to send whole (about ${Math.round(f.tokens / 1000)}K tokens). Put it in the chat's folder and ask about it, so only the parts needed are read.`);
+      else if (engine === 'cli' && file && path.isAbsolute(String(file))) { f.byPath = String(file); f.tokens = 50; } else throw new Error(tr("{name} is too long to send whole (about {n}K tokens). Put it in the chat's folder and ask about it, so only the parts needed are read.", { name: clean, n: Math.round(f.tokens / 1000) }));
     } else f.data = bytes.toString('base64');
     if (kind === 'image' && width > 0 && height > 0) f.tokens = imageTokens(width, height);
     this.files.set(f.id, f);
@@ -130,19 +134,19 @@ class Tray {
   take(ids, model = {}) {
     const list = (Array.isArray(ids) ? ids : []).map((id) => {
       const f = this.files.get(String(id));
-      if (!f) throw new Error('An attached file is no longer available. Attach it again.');
+      if (!f) throw new Error(tr('An attached file is no longer available. Attach it again.'));
       return f;
     });
-    if (list.length > MAX_FILES) throw new Error(`Attach at most ${MAX_FILES} files per message.`);
+    if (list.length > MAX_FILES) throw new Error(tr('Attach at most {n} files per message.', { n: MAX_FILES }));
     for (const f of list) {
       const no = refusal(f, model);
       if (no) throw new Error(`${f.name}: ${no}`);
-      if (f.byPath && model.engine === 'api') throw new Error(`${f.name} is too long to send with the API engine.`);
+      if (f.byPath && model.engine === 'api') throw new Error(tr('{name} is too long to send with the API engine.', { name: f.name }));
     }
     const total = list.reduce((s, f) => s + (f.byPath ? 0 : f.size), 0);
-    if (total > MAX_TOTAL) throw new Error(`The attached files add up to ${sizeText(total)}; the limit is ${sizeText(MAX_TOTAL)} per message.`);
+    if (total > MAX_TOTAL) throw new Error(tr('The attached files add up to {size}; the limit is {max} per message.', { size: sizeText(total), max: sizeText(MAX_TOTAL) }));
     const chars = list.reduce((s, f) => s + (f.text ? f.text.length : 0), 0);
-    if (chars > MAX_TEXT_CHARS) throw new Error(`The attached text files add up to about ${Math.round(chars / 4000)}K tokens; the limit is ${MAX_TEXT_CHARS / 4000}K per message. Send them in parts.`);
+    if (chars > MAX_TEXT_CHARS) throw new Error(tr('The attached text files add up to about {n}K tokens; the limit is {max}K per message. Send them in parts.', { n: Math.round(chars / 4000), max: MAX_TEXT_CHARS / 4000 }));
     return list;
   }
 
@@ -185,7 +189,7 @@ function fromContent(content) {
     } else if (c.type === 'image' || c.type === 'document') {
       const s = c.source || {};
       const show = c.type === 'image' && s.type === 'base64' && IMAGE_TYPES.includes(s.media_type) && typeof s.data === 'string' && s.data.length <= MAX_SHOWN_IMAGE;
-      out.push({ name: label || (c.type === 'image' ? 'Image' : 'Document'), kind: c.type === 'image' ? 'image' : 'pdf', thumb: show ? `data:${s.media_type};base64,${s.data}` : null });
+      out.push({ name: label || (c.type === 'image' ? tr('Image') : tr('Document')), kind: c.type === 'image' ? 'image' : 'pdf', thumb: show ? `data:${s.media_type};base64,${s.data}` : null });
       label = null;
     }
   }

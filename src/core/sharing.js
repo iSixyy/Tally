@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { tr } = require('./i18n');
 
 // Folders Claude Code uses per conversation: transcripts, rewind checkpoints, todos and
 // task lists, plans.
@@ -22,11 +23,16 @@ function isLink(p) {
   try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
 }
 
+// True when both paths end up in the same place, through any link on the way.
+function samePlace(a, b) {
+  const [ra, rb] = [real(a), real(b)];
+  return !!ra && !!rb && samePath(ra, rb);
+}
+
+// The folder does not have to be the link itself: people also link the whole account folder,
+// or the main one to it. Merging a folder into itself would delete every chat in it.
 function itemLinked(configDir, hub, item) {
-  const p = path.join(configDir, item);
-  if (!isLink(p)) return false;
-  const r = real(p);
-  return !!r && samePath(r, real(path.join(hub, item)) || path.join(hub, item));
+  return samePlace(path.join(configDir, item), path.join(hub, item));
 }
 
 function status(configDir, hub) {
@@ -75,6 +81,10 @@ function mergeInto(src, dst, backupDir, stats) {
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
     const s = path.join(src, e.name);
     const d = path.join(dst, e.name);
+    if (!isLink(s) && samePlace(s, d)) {
+      if (!isLink(d)) continue; // src became a link to dst meanwhile: this is the only copy
+      fs.unlinkSync(d); // the shared one was only a link to this one, which moves there now
+    }
     if (e.isDirectory() && !isLink(s)) {
       mergeInto(s, d, path.join(backupDir, e.name), stats);
       try { fs.rmdirSync(s); } catch { /* not empty: something was kept */ }
@@ -110,7 +120,7 @@ function enable(configDir, hub) {
   if (samePath(configDir, hub)) return stats;
   const inside = (parent, child) => { const r = path.relative(path.resolve(parent), path.resolve(child)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
   if (inside(hub, configDir) || inside(configDir, hub)) {
-    throw new Error('This account folder is nested with the main Claude folder; it cannot be linked.');
+    throw new Error(tr('This account folder is nested with the main Claude folder; it cannot be linked.'));
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupRoot = path.join(hub, 'tally-merge-backups', path.basename(configDir) + '-' + stamp);
@@ -123,10 +133,10 @@ function enable(configDir, hub) {
     if (fs.existsSync(p)) {
       try {
         mergeInto(p, target, path.join(backupRoot, it), stats);
-        fs.rmSync(p, { recursive: true, force: true });
+        if (isLink(p)) fs.unlinkSync(p); else fs.rmSync(p, { recursive: true, force: true });
       } catch (e) {
         const err = new Error(e.code === 'EBUSY' || e.code === 'EPERM'
-          ? 'Some chat files are in use. Close every Claude Code window of this account and try again.'
+          ? tr('Some chat files are in use. Close every Claude Code window of this account and try again.')
           : e.message);
         err.code = e.code;
         throw err;

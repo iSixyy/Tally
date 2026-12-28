@@ -2,13 +2,15 @@
 // Local models through Ollama's HTTP API. Only addresses on this computer are allowed,
 // so search and summaries that use Ollama never send anything elsewhere.
 
+const { tr } = require('./i18n');
+
 const DEFAULT_URL = 'http://127.0.0.1:11434';
 
 function localUrl(url) {
   let u;
-  try { u = new URL(url || DEFAULT_URL); } catch { throw new Error('That is not a valid address'); }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Use an http address');
-  if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(u.hostname)) throw new Error('Ollama must run on this computer (localhost)');
+  try { u = new URL(url || DEFAULT_URL); } catch { throw new Error(tr('That is not a valid address')); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(tr('Use an http address'));
+  if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(u.hostname)) throw new Error(tr('Ollama must run on this computer (localhost)'));
   return u.origin;
 }
 
@@ -26,7 +28,7 @@ async function call(base, pathname, { method = 'GET', body, timeout = 3000, fetc
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!res.ok) {
-      const err = new Error((data && data.error) || 'Ollama answered ' + res.status);
+      const err = new Error((data && data.error) || tr('{name} answered {status}', { name: 'Ollama', status: res.status }));
       err.status = res.status;
       throw err;
     }
@@ -63,7 +65,7 @@ async function status(base = DEFAULT_URL, { fetch } = {}) {
     }));
     return { running: true, url: localUrl(base), version: (version && version.version) || null, models, loaded };
   } catch (e) {
-    return { running: false, url: (() => { try { return localUrl(base); } catch { return base; } })(), error: e.name === 'AbortError' ? 'Not running' : e.message };
+    return { running: false, url: (() => { try { return localUrl(base); } catch { return base; } })(), error: e.name === 'AbortError' ? tr('Not running') : e.message };
   }
 }
 
@@ -71,7 +73,7 @@ async function status(base = DEFAULT_URL, { fetch } = {}) {
 async function embed(base, model, inputs, { fetch, timeout = 120000 } = {}) {
   const data = await call(base, '/api/embed', { method: 'POST', body: { model, input: inputs }, timeout, fetch });
   const out = data && data.embeddings;
-  if (!Array.isArray(out) || out.length !== inputs.length) throw new Error('Ollama returned no embeddings');
+  if (!Array.isArray(out) || out.length !== inputs.length) throw new Error(tr('Ollama returned no embeddings'));
   return out;
 }
 
@@ -79,7 +81,7 @@ async function embed(base, model, inputs, { fetch, timeout = 120000 } = {}) {
 async function chat(base, model, messages, { fetch, timeout = 300000 } = {}) {
   const data = await call(base, '/api/chat', { method: 'POST', body: { model, messages, stream: false }, timeout, fetch });
   const text = data && data.message && data.message.content;
-  if (typeof text !== 'string') throw new Error('Ollama returned no answer');
+  if (typeof text !== 'string') throw new Error(tr('Ollama returned no answer'));
   return text;
 }
 

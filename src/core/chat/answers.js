@@ -4,10 +4,12 @@
 // The text becomes part of the instructions the chat starts with, so it costs nothing per
 // message beyond those few lines, and it is cached with the rest of the prompt.
 
+const { mark } = require('../i18n');
+
 const STYLES = {
-  normal: { label: 'Normal', sub: 'Claude decides how much to write' },
-  brief: { label: 'Brief', sub: 'Short answers, diffs instead of whole files, filtered command output' },
-  thorough: { label: 'Thorough', sub: 'The reasoning and trade-offs, and whole changed files' },
+  normal: { label: mark('Normal'), sub: mark('Claude decides how much to write') },
+  brief: { label: mark('Brief'), sub: mark('Short answers, diffs instead of whole files, filtered command output') },
+  thorough: { label: mark('Thorough'), sub: mark('The reasoning and trade-offs, and whole changed files') },
 };
 const RULE_MAX = 500;
 

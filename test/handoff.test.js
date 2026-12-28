@@ -15,6 +15,7 @@ function chat() {
     user('Fix the login bug on the settings page'),
     user('<system-reminder>internal</system-reminder>'),
     user('<command-name>/clear</command-name>'),
+    user('<task-notification>\n<status>completed</status>\n</task-notification>'),
     user('meta note', { isMeta: true }),
     claude([{ type: 'text', text: 'Looking at it.' }, { type: 'tool_use', name: 'Edit', input: { file_path: 'D:/Work/src/login.js' } }]),
     claude([{ type: 'tool_use', name: 'Edit', input: { file_path: 'D:/Work/src/login.js' } }, { type: 'tool_use', name: 'Bash', input: { command: 'npm test\necho done' } }]),

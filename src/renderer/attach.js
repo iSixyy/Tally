@@ -9,15 +9,16 @@ const Attach = (() => {
   const MAX_EDGE = 1568;
   const MB = 1048576;
   const MAX_IMAGE = 3.5 * MB;
-  const KIND_NAME = { image: 'images', pdf: 'PDFs', text: 'text files' };
 
-  const sizeText = (n) => (n >= MB ? (n / MB).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  const sizeText = (n) => (n >= MB ? I18N.number(n / MB, 1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  const cannotRead = (kind, model) => ({ image: tr("{model} can't read images", { model }), pdf: tr("{model} can't read PDFs", { model }), text: tr("{model} can't read text files", { model }) }[kind]
+    || tr("{model} can't read this file", { model }));
 
   // Why an attached file cannot go to this model (it can change after attaching), or null.
   function problem(file, model) {
     if (!model || !file || file.loading) return null;
-    if (model.accepts && !model.accepts[file.kind]) return `${model.label} can't read ${KIND_NAME[file.kind] || 'this file'}`;
-    if (file.byPath && model.engine === 'api') return `Too long for ${model.label} on the API`;
+    if (model.accepts && !model.accepts[file.kind]) return cannotRead(file.kind, model.label);
+    if (file.byPath && model.engine === 'api') return tr('Too long for {model} on the API', { model: model.label });
     return null;
   }
 
@@ -30,8 +31,8 @@ const Attach = (() => {
   // The second line of a chip.
   function detail(file, bad) {
     if (bad) return bad;
-    if (file.loading) return 'Reading…';
-    return file.byPath ? 'Long file: Claude reads it in parts' : sizeText(file.size);
+    if (file.loading) return tr('Reading…');
+    return file.byPath ? tr('Long file: Claude reads it in parts') : sizeText(file.size);
   }
 
   const canvasBlob = (bmp, { width, height }, type, q) => new Promise((resolve) => {
@@ -53,7 +54,7 @@ const Attach = (() => {
     if (/^image\//.test(file.type) && !/svg/.test(file.type)) {
       const native = /^image\/(png|jpeg|gif|webp)$/.test(file.type);
       const bmp = await createImageBitmap(file).catch(() => null);
-      if (!bmp && native) throw new Error(`${out.name} can't be opened: the image is damaged.`);
+      if (!bmp && native) throw new Error(tr("{name} can't be opened: the image is damaged.", { name: out.name }));
       if (bmp) {
         const to = fit(bmp.width, bmp.height);
         let blob = file;
@@ -63,13 +64,13 @@ const Attach = (() => {
         }
         const small = await canvasBlob(bmp, fit(bmp.width, bmp.height, 320), 'image/jpeg', 0.8);
         bmp.close();
-        if (!blob) throw new Error(`${out.name} could not be read.`);
+        if (!blob) throw new Error(tr('{name} could not be read.', { name: out.name }));
         return { ...out, width: to.width, height: to.height, size: blob.size, data: await blob.arrayBuffer(), thumb: small ? await dataUrl(small) : null };
       }
     }
     // The start of a very big file is enough to know what it is.
     const part = file.size > 25 * MB ? file.slice(0, MB) : file;
-    try { return { ...out, data: await part.arrayBuffer() }; } catch { throw new Error(`${out.name} could not be read. Folders can't be attached.`); }
+    try { return { ...out, data: await part.arrayBuffer() }; } catch { throw new Error(tr("{name} could not be read. Folders can't be attached.", { name: out.name })); }
   }
 
 
@@ -103,14 +104,14 @@ const Attach = (() => {
       const box = document.querySelector('#chatComposer .cp-composer');
       if (!box) return;
       if (!$('#chatFiles')) box.insertAdjacentHTML('afterbegin', '<div class="cp-files" id="chatFiles"><div class="cp-notes" role="alert"></div><div class="cp-file-row"></div></div>');
-      if (!$('#chatClip')) box.querySelector('.cp-composer-bar').insertAdjacentHTML('afterbegin', `<button class="cp-clip" id="chatClip" data-attach="pick" title="Attach files (you can also paste or drop them)" aria-label="Attach files">${ICONS.clip}</button>`);
+      if (!$('#chatClip')) box.querySelector('.cp-composer-bar').insertAdjacentHTML('afterbegin', `<button class="cp-clip" id="chatClip" data-attach="pick" title="${tr('Attach files (you can also paste or drop them)')}" aria-label="${tr('Attach files')}">${ICONS.clip}</button>`);
       $('#chatClip').disabled = !o.ready();
       const model = o.model();
-      patch($('#chatFiles .cp-notes'), notes.map((x) => ({ key: x.key, cls: 'cp-filenote', title: '', html: `${ICONS.alert}<span>${E(x.text)}</span><button data-attach="dismiss" data-key="${x.key}" title="Dismiss" aria-label="Dismiss">${ICONS.x}</button>` })));
+      patch($('#chatFiles .cp-notes'), notes.map((x) => ({ key: x.key, cls: 'cp-filenote', title: '', html: `${ICONS.alert}<span>${E(x.text)}</span><button data-attach="dismiss" data-key="${x.key}" title="${tr('Dismiss')}" aria-label="${tr('Dismiss')}">${ICONS.x}</button>` })));
       patch($('#chatFiles .cp-file-row'), files.map((f) => {
         const bad = problem(f, model);
         return { key: f.key, cls: `cp-file${bad ? ' bad' : ''}${f.loading ? ' loading' : ''}`, title: bad || f.name,
-          html: `${f.thumb ? `<img src="${E(f.thumb)}" alt=""/>` : `<i>${f.loading ? Pixel.counting() : ICONS.file}</i>`}<span><b>${E(f.name)}</b><em>${E(detail(f, bad))}</em></span>${f.loading ? '' : `<button data-attach="remove" data-key="${f.key}" title="Remove" aria-label="Remove ${E(f.name)}">${ICONS.x}</button>`}` };
+          html: `${f.thumb ? `<img src="${E(f.thumb)}" alt=""/>` : `<i>${f.loading ? Pixel.counting() : ICONS.file}</i>`}<span><b>${E(f.name)}</b><em>${E(detail(f, bad))}</em></span>${f.loading ? '' : `<button data-attach="remove" data-key="${f.key}" title="${tr('Remove')}" aria-label="${tr('Remove {name}', { name: E(f.name) })}">${ICONS.x}</button>`}` };
       }));
     }
 
@@ -119,11 +120,11 @@ const Attach = (() => {
 
     async function add(list) {
       if (!list.length) return;
-      if (!o.ready()) { toast('Pick an account and a model first.'); return; }
+      if (!o.ready()) { toast(tr('Pick an account and a model first.')); return; }
       notes = [];
       const target = o.target();
       const room = Math.max(0, MAX_FILES - files.length);
-      if (list.length > room) note(`Up to ${MAX_FILES} files fit in one message; the rest were not attached.`);
+      if (list.length > room) note(tr('Up to {n} files fit in one message; the rest were not attached.', { n: MAX_FILES }));
       const slots = list.slice(0, room).map((file) => ({ file, chip: { key: 'f' + ++n, name: file.name || 'image.png', loading: true } }));
       files.push(...slots.map((s) => s.chip));
       changed();
@@ -131,7 +132,7 @@ const Attach = (() => {
         let meta = null;
         try { meta = await o.call('attach', { ...target, file: await prepare(file, o.pathOf(file)) }); } catch (e) {
           const why = o.errText(e);
-          note(why.includes(chip.name) ? why : `${chip.name} was not attached. ${why}`);
+          note(why.includes(chip.name) ? why : tr('{name} was not attached. {why}', { name: chip.name, why }));
         }
         const i = files.indexOf(chip);
         if (i >= 0) files.splice(i, 1, ...(meta ? [{ ...meta, key: chip.key }] : []));
@@ -169,7 +170,7 @@ const Attach = (() => {
       const p = $('#chatPane');
       if (!p) return;
       if (on && !p.querySelector('.cp-drop')) {
-        p.insertAdjacentHTML('beforeend', `<div class="cp-drop" aria-hidden="true"><div><tally-pet state="wave"></tally-pet><b>Drop to attach</b><span>Images, PDFs, text and code</span></div></div>`);
+        p.insertAdjacentHTML('beforeend', `<div class="cp-drop" aria-hidden="true"><div><tally-pet state="wave"></tally-pet><b>${tr('Drop to attach')}</b><span>${tr('Images, PDFs, text and code')}</span></div></div>`);
         void p.offsetWidth; // so the first time fades in too
       }
       p.classList.toggle('dropping', on);
@@ -198,10 +199,10 @@ const Attach = (() => {
       tokens: () => files.reduce((s, f) => s + (f.tokens || 0), 0),
       // Why the message cannot be sent yet, or null.
       blocked() {
-        if (files.some((f) => f.loading)) return 'Still reading the attached files…';
+        if (files.some((f) => f.loading)) return tr('Still reading the attached files…');
         const model = o.model();
         const bad = files.map((f) => problem(f, model)).find(Boolean);
-        return bad ? bad + '. Remove it or pick another model.' : null;
+        return bad ? tr('{problem}. Remove it or pick another model.', { problem: bad }) : null;
       },
       // The files for a message; the tray is empty afterwards.
       take() { const list = files; files = []; notes = []; changed(); return list; },

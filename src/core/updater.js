@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { tr } = require('./i18n');
 
 const REPO = 'iSixyy/Tally';
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -55,10 +56,10 @@ function pickAssets(release, portable) {
 // Latest release info, or { upToDate: true }. Throws on network or API errors.
 async function checkLatest(currentVersion, { portable = false, fetchImpl = fetch } = {}) {
   const res = await fetchImpl(LATEST_URL, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Tally-updater' } });
-  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  if (!res.ok) throw new Error(tr('{name} answered {status}', { name: 'GitHub', status: res.status }));
   const release = await res.json();
   const picked = pickAssets(release, portable);
-  if (!picked) throw new Error('The latest release has no file for this install.');
+  if (!picked) throw new Error(tr('The latest release has no file for this install.'));
   if (compareVersions(picked.version, currentVersion) <= 0) return { upToDate: true, version: picked.version };
   return {
     upToDate: false,
@@ -72,7 +73,7 @@ async function checkLatest(currentVersion, { portable = false, fetchImpl = fetch
 // Streams url to file while hashing it. onProgress(bytes) is called as data arrives.
 async function downloadTo(url, file, { fetchImpl = fetch, onProgress } = {}) {
   const res = await fetchImpl(url, { headers: { 'User-Agent': 'Tally-updater' } });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+  if (!res.ok || !res.body) throw new Error(tr('Download failed ({status})', { status: res.status }));
   const hash = crypto.createHash('sha256');
   let bytes = 0;
   const counter = new Transform({
@@ -92,14 +93,14 @@ async function downloadTo(url, file, { fetchImpl = fetch, onProgress } = {}) {
 // A file whose hash does not match is deleted and an error is thrown.
 async function downloadVerified(info, dir, { fetchImpl = fetch, onProgress } = {}) {
   const sumsRes = await fetchImpl(info.sumsUrl, { headers: { 'User-Agent': 'Tally-updater' } });
-  if (!sumsRes.ok) throw new Error(`Could not read the checksums (${sumsRes.status})`);
+  if (!sumsRes.ok) throw new Error(tr('Could not read the checksums ({status})', { status: sumsRes.status }));
   const expected = parseSums(await sumsRes.text())[info.file.name];
-  if (!expected) throw new Error(`${info.file.name} is not listed in SHA256SUMS.txt.`);
+  if (!expected) throw new Error(tr('{name} is not listed in SHA256SUMS.txt.', { name: info.file.name }));
   const file = path.join(dir, info.file.name);
   const actual = await downloadTo(info.file.url, file, { fetchImpl, onProgress });
   if (actual !== expected) {
     try { fs.unlinkSync(file); } catch { /* already gone */ }
-    throw new Error('The download does not match its published checksum, so it was deleted.');
+    throw new Error(tr('The download does not match its published checksum, so it was deleted.'));
   }
   return file;
 }

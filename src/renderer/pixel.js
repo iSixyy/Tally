@@ -163,13 +163,31 @@ const Pixel = (() => {
     return Math.max(1, Math.round(size * d)) / d;
   }
 
+  // The grid as styles: the one of this screen now, and the ones its zoom steps will need. The
+  // browser then changes the zoom and the grid together. Set from a script, the grid came after
+  // the zoom, and the whole page was worked out twice for each step.
+  const ZOOM = Math.sqrt(1.2); // from one step of Ctrl and + to the next
+  const near = (a, b) => Math.abs(a / b - 1) < 1e-4;
+  function gridRules(ratio) {
+    // A hair over: a size a hair under a whole pixel would lose that pixel.
+    const grid = (d) => `:root { --px: ${pixelSize(d) * (1 + 1e-6)}px; --px-s: ${pixelSize(d, 1) * (1 + 1e-6)}px; }`;
+    const steps = Array.from({ length: 41 }, (_, i) => ratio * ZOOM ** (i - 20)).filter((d) => d > 0.2 && d < 12);
+    return { steps, css: [grid(ratio), ...steps.map((d) => `@media (min-resolution: ${d * (1 - 1e-4)}dppx) and (max-resolution: ${d * (1 + 1e-4)}dppx) { ${grid(d)} }`)].join('\n') };
+  }
+
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
+    const sheet = document.head.appendChild(document.createElement('style'));
+    let steps = [];
     const fit = () => {
-      root.style.setProperty('--px', pixelSize(window.devicePixelRatio) + 'px');
-      root.style.setProperty('--px-s', pixelSize(window.devicePixelRatio, 1) + 'px');
-      // Asks again when the window moves to a screen with another scale.
-      window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', fit, { once: true });
+      const ratio = window.devicePixelRatio;
+      if (!steps.some((d) => near(d, ratio))) {
+        const g = gridRules(ratio);
+        steps = g.steps;
+        sheet.textContent = g.css;
+      }
+      // Asks again when the zoom changes or the window moves to a screen with another scale.
+      window.matchMedia(`(resolution: ${ratio}dppx)`).addEventListener('change', fit, { once: true });
     };
     fit();
     // Nothing moves while the window is hidden (tray or minimized).
@@ -180,7 +198,7 @@ const Pixel = (() => {
     document.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = icon(el.dataset.icon); });
   }
 
-  return { icon, tally, counting, pixelSize, GRIDS };
+  return { icon, tally, counting, pixelSize, gridRules, GRIDS };
 })();
 
 if (typeof module !== 'undefined') module.exports = Pixel;

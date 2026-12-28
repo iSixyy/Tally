@@ -8,6 +8,8 @@
 //   copy    handled here (one delegated listener): copies a code block or a message
 //   toggle  handled here: expands / collapses tool output, long code and kept summaries
 //   branch, retry, allow, deny   left to the chat page (data-id / data-req carry the ids)
+//   expand  left to the page: opens what is only drawn once it is open (data-k says which)
+//   openfile, showfile, copypath   left to the page (data-path carries the file)
 const ChatRender = (() => {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MAX_INPUT = 400000; // characters rendered as Markdown; the rest is shown as plain text
@@ -16,20 +18,14 @@ const ChatRender = (() => {
   const ICON = Object.fromEntries(Object.entries({
     copy: 'copy', branch: 'branch', retry: 'refresh', chevron: 'next', shield: 'shield', alert: 'alert', compact: 'compact', file: 'file', mark: 'prompt',
     read: 'file', edit: 'edit', bash: 'terminal', search: 'search', web: 'globe', mcp: 'plug', tool: 'hammer',
+    new: 'plus', deleted: 'trash', moved: 'swap', external: 'external', folder: 'folder',
   }).map(([name, drawing]) => [name, Pixel.icon(drawing)]));
 
-  const tokens = (n) => {
-    n = Number(n) || 0;
-    const fix = (v, d) => v.toFixed(d).replace(/\.0$/, '');
-    if (n >= 999.5e3) return fix(n / 1e6, n >= 1e8 ? 0 : 1) + 'M';
-    if (n >= 1e3) return fix(n / 1e3, n >= 1e5 ? 0 : 1) + 'K';
-    return String(Math.round(n));
-  };
+  const tokens = (n) => I18N.compact(Number(n) || 0).replace(/[.,]0(?=[A-Z])/, ''); // "32K", "32.5K"
 
   const time = (at) => {
     const t = typeof at === 'number' ? at : Date.parse(at || '');
-    if (!t) return '';
-    return new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return t ? I18N.time(t) : '';
   };
 
   // ---------------------------------------------------------------- syntax highlighting
@@ -70,11 +66,22 @@ const ChatRender = (() => {
   }
 
   // Returns escaped, highlighted HTML for the code (no line wrappers).
-  function highlight(code, lang) {
+  // breaks: filled with the line breaks outside any token, as [place in the code, place in the HTML].
+  // What comes before one of them reads the same whatever is written after it.
+  function highlight(code, lang, breaks) {
     const l = langOf(lang);
-    if (l === 'diff') return code.split('\n').map(highlightLine).join('\n');
     const rules = LANGS[l];
-    if (!rules || code.length > 200000) return esc(code);
+    if (l === 'diff' || !rules || code.length > 200000) {
+      let html = '';
+      code.split('\n').forEach((line, i, all) => {
+        html += l === 'diff' ? highlightLine(line) : esc(line);
+        if (i === all.length - 1) return;
+        html += '\n';
+        if (breaks) breaks.push([(breaks.length ? breaks[breaks.length - 1][0] : 0) + line.length + 1, html.length]);
+      });
+      return html;
+    }
+    const templates = rules.some((r) => r.re.source.includes('`'));
     let out = '';
     let plain = '';
     let i = 0;
@@ -92,14 +99,17 @@ const ChatRender = (() => {
       } else {
         plain += code[i];
         i++;
+        // A template string without its end yet: it may take in every line from here.
+        if (code[i - 1] === '`' && templates) breaks = null;
+        if (breaks && code[i - 1] === '\n') { out += esc(plain); plain = ''; breaks.push([i, out.length]); }
       }
     }
     return out + esc(plain);
   }
 
-  // Wraps each line in a span so CSS can number lines. Spans opened by a multi-line token
-  // (block comments, template strings) are closed and reopened at the line break.
-  function lines(html) {
+  // The lines of highlighted code. Spans opened by a multi-line token (block comments, template
+  // strings) are closed and reopened at the line break.
+  function lineList(html) {
     const parts = html.split('\n');
     const open = [];
     return parts.map((p) => {
@@ -107,22 +117,25 @@ const ChatRender = (() => {
       const re = /<span class="([^"]+)">|<\/span>/g;
       let m;
       while ((m = re.exec(p))) { if (m[1]) open.push(m[1]); else open.pop(); }
-      const suffix = '</span>'.repeat(open.length);
-      return `<span class="cr-ln">${prefix}${p}${suffix}</span>`;
-    }).join('');
+      return `${prefix}${p}${'</span>'.repeat(open.length)}`;
+    });
   }
+  // Each line in a span, so CSS can number them.
+  const lines = (html) => lineList(html).map((l) => `<span class="cr-ln">${l}</span>`).join('');
 
   const LONG_CODE = 28;
 
   function codeBlock(code, lang, { lineNumbers = true } = {}) {
     const text = String(code || '').replace(/\n$/, '');
-    const n = text.split('\n').length;
     const label = String(lang || '').trim() || 'text';
+    return codeBox(lines(highlight(text, label)), label, text.split('\n').length, lineNumbers);
+  }
+  function codeBox(inner, label, n, lineNumbers = true) {
     const long = n > LONG_CODE;
     return `<div class="cr-code${long ? ' cr-code--long' : ''}${lineNumbers ? ' cr-code--nums' : ''}" data-lang="${esc(langOf(label))}">
-<div class="cr-code-head"><span class="cr-code-lang">${esc(label)}</span><span class="cr-code-meta">${n} line${n === 1 ? '' : 's'}</span>
-<button type="button" class="cr-icon-btn" data-cr="copy" title="Copy code">${ICON.copy}<span>Copy</span></button></div>
-<pre class="cr-pre"><code>${lines(highlight(text, label))}</code></pre>${long ? `<button type="button" class="cr-code-more" data-cr="toggle">Show all ${n} lines</button>` : ''}</div>`;
+<div class="cr-code-head"><span class="cr-code-lang">${esc(label)}</span><span class="cr-code-meta">${trn(n, '{n} line', '{n} lines')}</span>
+<button type="button" class="cr-icon-btn" data-cr="copy" title="${tr('Copy code')}">${ICON.copy}<span>${tr('Copy')}</span></button></div>
+<pre class="cr-pre"><code>${inner}</code></pre>${long ? `<button type="button" class="cr-code-more" data-cr="toggle">${tr('Show all {n} lines', { n })}</button>` : ''}</div>`;
   }
 
   // ---------------------------------------------------------------- markdown
@@ -133,7 +146,7 @@ const ChatRender = (() => {
   // by the path of a file. Values in `escaped` mode were escaped before.
   function thumb({ id, path, name }, escaped) {
     const q = escaped ? (x) => x : esc;
-    return `<button type="button" class="cr-thumb" data-cr="image"${id ? ` data-img="${esc(id)}"` : ` data-img-path="${q(path)}"`} title="${q(name || path || 'Open picture')}"></button>`;
+    return `<button type="button" class="cr-thumb" data-cr="image"${id ? ` data-img="${esc(id)}"` : ` data-img-path="${q(path)}"`} title="${q(name || path || tr('Open picture'))}"></button>`;
   }
   const gallery = (images) => (images && images.length ? `<div class="cr-gallery">${images.map((i) => thumb(i)).join('')}</div>` : '');
 
@@ -260,18 +273,26 @@ const ChatRender = (() => {
   }
 
   // ---------------------------------------------------------------- streaming
-  // Re-rendering the whole reply every frame gets slow on long answers, so completed blocks
-  // (everything before the last blank line outside a code fence) are rendered once and cached.
+  // Re-rendering the whole reply every frame gets slow on long answers, so completed blocks are
+  // rendered once and cached: everything before the last blank line outside a code fence, and
+  // around a fence that starts its line, which no list or paragraph can take in.
   function stableCut(text) {
-    let open = false;
+    let open = null;
     let cut = 0;
     let pos = 0;
-    for (const line of text.split('\n')) {
-      if (isFence(line)) open = !open;
+    const all = text.split('\n');
+    all.forEach((line, i) => {
+      const at = pos;
       pos += line.length + 1;
-      if (!open && !line.trim()) cut = pos;
-    }
-    return Math.min(cut, text.length);
+      const whole = i < all.length - 1; // the last line may still grow
+      if (isFence(line)) {
+        const alone = !/^\s|\|/.test(line);
+        if (!open && alone && whole) cut = at;
+        if (open && open.alone && alone && whole) cut = pos;
+        open = open ? null : { alone };
+      } else if (!open && whole && !line.trim()) cut = pos;
+    });
+    return cut;
   }
   // The row of a reply that is being written. streamInto() fills its .cr-md.
   function streaming() {
@@ -282,7 +303,7 @@ const ChatRender = (() => {
   // Shows `text` in that element, which must only grow between calls. Finished blocks are
   // added once and never touched again; only the last, unfinished one is redrawn.
   function streamInto(md, text) {
-    if (!md._done || !text.startsWith(md._done)) { md._done = ''; md.innerHTML = '<div class="cr-tail"></div>'; }
+    if (md._done == null || !text.startsWith(md._done)) { md._done = ''; md.innerHTML = '<div class="cr-tail"></div>'; }
     const tail = md.lastElementChild;
     const rest = text.slice(md._done.length);
     const cut = stableCut(rest);
@@ -291,7 +312,43 @@ const ChatRender = (() => {
       if (ready.trim()) tail.insertAdjacentHTML('beforebegin', blocks(ready, 0));
       md._done += ready;
     }
-    tail.innerHTML = blocks(rest.slice(cut), 0);
+    const live = rest.slice(cut);
+    if (!streamCode(tail, live)) { tail._code = null; tail.innerHTML = blocks(live, 0); }
+  }
+
+  // Code goes on for hundreds of lines before it is a finished block. Its finished lines are
+  // added once too, and only the last ones are redrawn.
+  const openCode = /^(```|~~~)([^\n|]*)\n/;
+  function streamCode(tail, live) {
+    const head = openCode.exec(live);
+    if (!head || live.includes('\r')) return false;
+    const text = live.slice(head[0].length).replace(/\n$/, '');
+    const all = text.split('\n');
+    if (all.some((l) => l.trim().startsWith(head[1]))) return false; // it is closed
+    const label = head[2].trim().split(/\s+/)[0] || 'text';
+    const n = all.length;
+    let s = tail._code;
+    if (!s || s.head !== head[0] || s.long !== n > LONG_CODE || !text.startsWith(s.text)) {
+      tail.innerHTML = codeBox('', label, n);
+      s = tail._code = { head: head[0], long: n > LONG_CODE, n, at: 0, lines: 0, box: tail.firstElementChild, code: tail.querySelector('code') };
+    }
+    const breaks = [];
+    const html = highlight(text.slice(s.at), label, breaks);
+    // The last finished line waits for one more: a word can be coloured for what follows it.
+    const [at, cut] = breaks[breaks.length - 2] || [0, 0];
+    while (s.code.childElementCount > s.lines) s.code.lastElementChild.remove();
+    const done = cut ? lines(html.slice(0, cut - 1)) : '';
+    s.code.insertAdjacentHTML('beforeend', done + lines(html.slice(cut)));
+    if (cut) s.lines += text.slice(s.at, s.at + at).split('\n').length - 1;
+    s.at += at;
+    s.text = text;
+    if (n !== s.n) {
+      s.n = n;
+      s.box.querySelector('.cr-code-meta').textContent = trn(n, '{n} line', '{n} lines');
+      const more = s.box.querySelector('.cr-code-more');
+      if (more && !s.box.classList.contains('cr-open')) more.textContent = tr('Show all {n} lines', { n });
+    }
+    return true;
   }
 
   // The reply is complete: its last block joins the others, ready for patch().
@@ -303,28 +360,44 @@ const ChatRender = (() => {
   // ---------------------------------------------------------------- patching
   // Changes `el` into `html` touching only the nodes that differ, so a message that grows
   // keeps its open cards, loaded pictures, text selection and scroll positions.
+  // Returns the node that is in the page now.
   function morph(from, to) {
-    if (from.isEqualNode(to)) return;
-    if (from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
-    if (from.nodeType !== 1) { from.nodeValue = to.nodeValue; return; }
+    if (from.isEqualNode(to)) return from;
+    if (from.nodeName !== to.nodeName) { from.replaceWith(to); return to; }
+    if (from.nodeType !== 1) { from.nodeValue = to.nodeValue; return from; }
     if (from.classList.contains('cr-thumb')) {
-      if (from.dataset.img !== to.dataset.img || from.dataset.imgPath !== to.dataset.imgPath) from.replaceWith(to);
-      return;
+      if (from.dataset.img === to.dataset.img && from.dataset.imgPath === to.dataset.imgPath) return from;
+      from.replaceWith(to);
+      return to;
     }
-    for (const c of ['cr-open', 'cr-copied']) if (from.classList.contains(c)) to.classList.add(c);
+    // What the page opens (data-cr="expand") is open or not in the html already. The rest stays as
+    // the user left it: a call that failed comes open, but only the first time.
+    if (to.dataset.lazy == null) {
+      for (const c of ['cr-open', 'cr-copied']) if (from.classList.contains(c)) to.classList.add(c);
+      if (from.classList.contains('cr-tool--error') && !from.classList.contains('cr-open')) to.classList.remove('cr-open');
+    }
+    if (from.hidden && from.classList.contains('cr-gallery')) to.hidden = true; // the page shows it again with a new picture
     if (from.dataset.on && from.dataset.imgPath === to.dataset.imgPath) to.dataset.on = from.dataset.on;
     for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
     for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
-    if (from.classList.contains('cr-code-more') && from.parentElement.classList.contains('cr-open')) return;
-    morphChildren(from, to);
+    if (!(from.classList.contains('cr-code-more') && from.parentElement.classList.contains('cr-open'))) morphChildren(from, to);
+    return from;
   }
+  // Nodes with a data-k keep it wherever they go; the rest are matched in order.
   function morphChildren(from, to) {
     // What the page added itself (a gallery for files named in the text) is not in the html.
     const old = [...from.childNodes].filter((n) => !n._own);
-    const own = [...from.childNodes].find((n) => n._own) || null;
-    const fresh = [...to.childNodes];
-    fresh.forEach((n, i) => { if (old[i]) morph(old[i], n); else from.insertBefore(n, own); });
-    old.slice(fresh.length).forEach((n) => n.remove());
+    const keyOf = (n) => (n.dataset && n.dataset.k) || '';
+    const plain = old.filter((n) => !keyOf(n));
+    const pairs = [...to.childNodes].map((n) => [n, keyOf(n) ? old.find((x) => keyOf(x) === keyOf(n)) : plain.shift()]);
+    const kept = new Set(pairs.map(([, was]) => was));
+    for (const n of old) if (!kept.has(n)) n.remove();
+    let last = null;
+    for (const [n, was] of pairs) {
+      const place = last ? last.nextSibling : from.firstChild;
+      if (was && was !== place) from.insertBefore(was, place);
+      last = was ? morph(was, n) : from.insertBefore(n, place);
+    }
   }
   function patch(el, html) {
     const t = document.createElement('template');
@@ -342,7 +415,7 @@ const ChatRender = (() => {
     if (!u) return '';
     const input = u.contextTokens || (Number(u.input) || 0) + (Number(u.cacheRead) || 0) + (Number(u.cacheWrite) || 0);
     const reread = Number(u.cacheRead) || 0;
-    return `<span class="cr-usage" title="Re-read from cache: ${tokens(reread)}">${tokens(input)} in · ${tokens(u.output)} out</span>`;
+    return `<span class="cr-usage" title="${tr('Re-read from cache: {n}', { n: tokens(reread) })}">${tr('{input} in · {output} out', { input: tokens(input), output: tokens(u.output) })}</span>`;
   }
 
   // Files sent with a message: a preview for images, a named chip for the rest.
@@ -351,31 +424,34 @@ const ChatRender = (() => {
     if (!Array.isArray(list) || !list.length) return '';
     return `<div class="cr-files">${list.map((f) => (f.kind === 'image' && SAFE_THUMB.test(f.thumb || '')
       ? `<img class="cr-file-img" src="${f.thumb}" alt="${esc(f.name)}" title="${esc(f.name)}"/>`
-      : `<span class="cr-file" title="${esc(f.name)}">${ICON.file}<b>${esc(f.name)}</b><em>${esc({ image: 'Image', pdf: 'PDF' }[f.kind] || 'Text')}</em></span>`)).join('')}</div>`;
+      : `<span class="cr-file" title="${esc(f.name)}">${ICON.file}<b>${esc(f.name)}</b><em>${esc({ image: tr('Image'), pdf: 'PDF' }[f.kind] || tr('Text'))}</em></span>`)).join('')}</div>`;
   }
 
+  // opts.tools: every call to show with it, when it speaks for the steps after it too, and
+  // opts.last: the last of those messages, which is the one its footer is about.
   function message(m, opts = {}) {
     if (!m) return '';
-    if (m.role === 'tool') return (m.tools || []).map((t) => tool(t, opts)).join('');
     if (m.role === 'summary') return summary(m);
     if (m.role === 'error') return error(m);
     const user = m.role === 'user';
-    const id = esc(m.id || '');
-    const at = time(m.at);
+    const end = opts.last || m;
+    const id = esc(end.id || '');
+    const at = time(end.at);
+    const says = !!String(m.text || '').trim();
     const actions = opts.actions === false ? '' : `<div class="cr-actions">
-<button type="button" class="cr-icon-btn" data-cr="copy" title="Copy message">${ICON.copy}</button>
-${user && opts.canEdit ? `<button type="button" class="cr-icon-btn" data-cr="edit" data-id="${id}" title="Edit and send again from here">${ICON.edit}</button>` : ''}
-${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" data-id="${id}" title="Branch from here">${ICON.branch}</button>` : ''}</div>`;
-    const tools = !user && m.tools && m.tools.length ? `<div class="cr-tools">${m.tools.map((t) => tool(t, opts)).join('')}</div>` : '';
+${says ? `<button type="button" class="cr-icon-btn" data-cr="copy" title="${tr('Copy message')}">${ICON.copy}</button>` : ''}
+${user && opts.canEdit ? `<button type="button" class="cr-icon-btn" data-cr="edit" data-id="${id}" title="${tr('Edit and send again from here')}">${ICON.edit}</button>` : ''}
+${!user && end.id && opts.canBranch !== false ? `<button type="button" class="cr-icon-btn" data-cr="branch" data-id="${id}" title="${tr('Branch from here')}">${ICON.branch}</button>` : ''}</div>`;
+    const tools = user ? '' : work(opts.tools || m.tools || [], opts);
     if (user) {
       return `<div class="cr-msg cr-msg--user" data-id="${id}"><div class="cr-main">${gallery(m.images)}${attachments(m.attachments)}${m.text || !((m.images || []).length + (m.attachments || []).length) ? `<div class="cr-bubble"><div class="cr-body">${markdown(m.text) || '&nbsp;'}</div></div>` : ''}
 <div class="cr-foot">${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
     }
-    // Steps without a word of their own: the page shows them together, as one list (chatRender.css).
-    const steps = tools && !String(m.text || '').trim() ? ' cr-msg--steps' : '';
+    // Steps without a word of their own (chatRender.css).
+    const steps = tools && !says ? ' cr-msg--steps' : '';
     return `<div class="cr-msg cr-msg--assistant${steps}" data-id="${id}"><div class="cr-avatar" aria-hidden="true">${ICON.mark}</div>
 <div class="cr-main"><div class="cr-body">${markdown(m.text)}</div>${tools}
-<div class="cr-foot">${m.model ? `<span class="cr-model" title="${esc(m.model)}">${esc(modelName(m.model))}</span>` : ''}${usageLine(m.usage)}${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
+<div class="cr-foot">${end.model ? `<span class="cr-model" title="${esc(end.model)}">${esc(modelName(end.model))}</span>` : ''}${usageLine(end.usage)}${at ? `<span class="cr-time">${esc(at)}</span>` : ''}${actions}</div></div></div>`;
   }
 
   // ---------------------------------------------------------------- tools
@@ -392,9 +468,12 @@ ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" da
     return 'tool';
   }
   const shorten = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-  function keyArg(name, input) {
+  // The one thing that tells a call from others like it. A file is named from the chat's folder.
+  function keyArg(input, folder) {
     const i = input && typeof input === 'object' ? input : {};
-    const v = i.command || i.file_path || i.path || i.notebook_path || i.pattern || i.url || i.query || i.description;
+    const file = i.file_path || i.notebook_path;
+    if (file && !i.command) { const p = shortPath(file, folder); return shorten(p.dir + p.name, 160); }
+    const v = i.command || i.pattern || i.path || i.url || i.query || i.description;
     if (v) return shorten(v, 160);
     const first = Object.values(i).find((x) => typeof x === 'string');
     return first ? shorten(first, 160) : '';
@@ -405,82 +484,255 @@ ${!user && m.id ? `<button type="button" class="cr-icon-btn" data-cr="branch" da
     return n;
   };
 
-  function diffView(input) {
-    const edits = Array.isArray(input.edits) ? input.edits : [input];
-    const rows = [];
-    for (const e of edits.slice(0, 20)) {
-      if (typeof e.old_string !== 'string' && typeof e.new_string !== 'string') continue;
-      for (const l of String(e.old_string || '').split('\n').slice(0, 60)) rows.push(`<span class="cr-ln cr-t-del">- ${esc(l)}</span>`);
-      for (const l of String(e.new_string || '').split('\n').slice(0, 60)) rows.push(`<span class="cr-ln cr-t-add">+ ${esc(l)}</span>`);
-    }
-    if (!rows.length && typeof input.content === 'string') {
-      for (const l of input.content.split('\n').slice(0, 80)) rows.push(`<span class="cr-ln cr-t-add">+ ${esc(l)}</span>`);
-    }
-    return rows.length ? `<pre class="cr-pre cr-diff"><code>${rows.join('')}</code></pre>` : '';
+  const STATUS = { get running() { return `${Pixel.counting()}${tr('Running##tool')}`; }, get error() { return tr('Failed##tool'); }, get stopped() { return tr('Stopped##subagent'); }, get background() { return tr('In the background##tool'); }, get done() { return tr('Done##tool'); } };
+  const status = (is) => `<span class="cr-status cr-status--${is}">${STATUS[is]}</span>`;
+  // idle: nothing is running in the chat any more, so a call without a result was stopped.
+  const stateOf = (t, idle) => (t.error ? 'error' : t.status || (t.output != null ? 'done' : idle ? 'stopped' : 'running'));
+  const chevron = `<span class="cr-chev">${ICON.chevron}</span>`;
+  const note = (text) => `<div class="cr-more-note">${text}</div>`;
+
+  // What a call was given, when its line has no room for it, and what it answered.
+  function details(t) {
+    const command = String((t.input && t.input.command) || '');
+    const asked = /\n/.test(command.trim()) || command.length > 100 ? `<pre class="cr-pre cr-cmd"><code>${lines(highlight(command.trim(), 'sh'))}</code></pre>` : '';
+    const out = t.output == null ? '' : String(t.output).replace(/\n$/, '');
+    const all = out ? out.split('\n') : [];
+    const shown = all.slice(0, 400);
+    return asked + (out ? `<pre class="cr-pre cr-out"><code>${shown.map((l) => `<span class="cr-ln">${esc(l)}</span>`).join('')}</code></pre>` : '')
+      + (all.length > shown.length ? note(trn(all.length - shown.length, '{n} more line not shown', '{n} more lines not shown')) : '');
   }
 
+  // The line of one call: what it is, what it works on and how it went.
+  function toolLine(t, is, folder, more = '') {
+    return `<span class="cr-tool-icon">${ICON[toolKind(t.name)]}</span>
+<span class="cr-tool-name">${esc(prettyName(t.name))}</span><span class="cr-tool-arg">${esc(keyArg(t.input, folder))}</span>
+${t.truncated ? `<span class="cr-badge">${tr('trimmed')}</span>` : ''}${is ? status(is) : ''}${more}`;
+  }
+
+  // One call as a card that opens. brief: it only says how it went when that is worth reading.
   function tool(t, opts = {}) {
     if (!t) return '';
-    const kind = toolKind(t.name);
-    const status = t.error ? 'error' : (t.status || (t.output == null ? 'running' : 'done'));
-    const arg = keyArg(t.name, t.input);
-    const input = t.input && typeof t.input === 'object' ? t.input : {};
-    const diff = kind === 'edit' ? diffView(input) : '';
-    const out = t.output == null ? '' : String(t.output);
-    const outLines = out ? out.replace(/\n$/, '').split('\n') : [];
-    const shown = outLines.slice(0, 400);
-    const body = (diff || out)
-      ? `<div class="cr-tool-body">${diff}${out ? `<pre class="cr-pre cr-out"><code>${shown.map((l) => `<span class="cr-ln">${esc(l)}</span>`).join('')}</code></pre>${outLines.length > shown.length ? `<div class="cr-more-note">${outLines.length - shown.length} more lines not shown</div>` : ''}` : ''}</div>`
-      : '';
-    // A picture file that was just written shows under its card.
-    const made = kind === 'edit' && status === 'done' && IMAGE_FILE.test(input.file_path || '') ? input.file_path : '';
-    const open = opts.open || status === 'error' ? ' cr-open' : '';
-    return `<div class="cr-tool cr-tool--${kind} cr-tool--${status}${open}">
-<button type="button" class="cr-tool-head" data-cr="toggle"${body ? '' : ' disabled'}><span class="cr-tool-icon">${ICON[kind]}</span>
-<span class="cr-tool-name">${esc(prettyName(t.name))}</span>${arg ? `<span class="cr-tool-arg">${esc(arg)}</span>` : '<span class="cr-tool-arg"></span>'}
-${t.truncated ? '<span class="cr-badge">trimmed</span>' : ''}<span class="cr-status cr-status--${status}">${status === 'running' ? `${Pixel.counting()}Running` : status === 'error' ? 'Failed' : 'Done'}</span>
-${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</div>${gallery(t.images)}${made ? `<div class="cr-gallery">${thumb({ path: made })}</div>` : ''}`;
+    const is = stateOf(t, opts.idle);
+    const body = details(t);
+    return `<div class="cr-tool cr-tool--${toolKind(t.name)} cr-tool--${is}${is === 'error' ? ' cr-open' : ''}"${t.id ? ` data-k="${esc(t.id)}"` : ''}>
+<button type="button" class="cr-tool-head" data-cr="toggle"${body ? '' : ' disabled'}>${toolLine(t, opts.brief && is === 'done' ? '' : is, opts.folder, body ? chevron : '')}</button>${body ? `<div class="cr-tool-body">${body}</div>` : ''}</div>`;
+  }
+
+  // ---------------------------------------------------------------- what Claude did
+  // Between two texts: a line for its commands, readings and searches, a card for each agent, and
+  // a row for each file it changed, which opens the lines that changed.
+  // opts: { folder: of the chat, isOpen(key), live: more may come, idle, editor: its name }
+  const MANY_FILES = 20;
+  const isAgent = (t) => /^(agent|task)$/i.test(t.name);
+  const isEdit = (t) => toolKind(t.name) === 'edit';
+  const isPicture = (file) => IMAGE_FILE.test(file || '');
+
+  function work(tools, opts) {
+    if (!tools.length) return '';
+    const { files, more } = filesOf(tools, opts.idle);
+    // An edit is its file. One that failed is only a step on the way.
+    const quiet = tools.filter((t) => !isAgent(t) && !(isEdit(t) && (t.changes || (t.output == null && !opts.idle))));
+    const few = files.length <= MANY_FILES || open('files', opts) ? files : files.slice(0, MANY_FILES - 5);
+    const hidden = files.length - few.length;
+    // Pictures that a tool gave back, and picture files that were just written.
+    const made = tools.filter((t) => isEdit(t) && stateOf(t) === 'done' && isPicture((t.input || {}).file_path)).map((t) => ({ path: t.input.file_path }));
+    return `<div class="cr-tools" data-block="${esc(tools[0].id || '')}">${steps(quiet, opts)}${tools.filter(isAgent).map((t) => tool(t, opts)).join('')}${few.map((f) => fileRow(f, opts)).join('')}${
+      hidden ? `<button type="button" class="cr-more-files" data-k="files" data-cr="expand">${trn(hidden + more, '{n} more file', '{n} more files')}</button>`
+        : more ? note(trn(more, 'And {n} more file that is not listed', 'And {n} more files that are not listed')) : ''}${gallery([...tools.flatMap((t) => t.images || []), ...made])}</div>`;
+  }
+  const open = (key, opts) => (opts.isOpen ? opts.isOpen(key) : undefined);
+
+  // A box that is only filled once the user opens it, and stays filled so it can fold.
+  // key: what the page remembers it by.
+  function lazy(key, cls, title, head, body, opts) {
+    const is = open(key, opts);
+    return `<div class="cr-tool ${cls}${is ? ' cr-open' : ''}" data-k="${esc(key)}" data-lazy=""><button type="button" class="cr-tool-head" data-cr="expand" aria-expanded="${!!is}"${title ? ` title="${esc(title)}"` : ''}>${head}${chevron}</button>${
+      is === undefined ? '' : `<div class="cr-tool-body">${body()}</div>`}</div>`;
+  }
+
+  const COUNTED = {
+    bash: (n) => trn(n, '{n} command', '{n} commands'),
+    read: (n) => trn(n, '{n} file read', '{n} files read'),
+    search: (n) => trn(n, '{n} search', '{n} searches'),
+    web: (n) => trn(n, '{n} web page', '{n} web pages'),
+    edit: (n) => trn(n, '{n} edit', '{n} edits'),
+    other: (n) => trn(n, '{n} tool', '{n} tools'),
+  };
+  // All the calls that changed nothing by themselves, in one line that never grows. While Claude
+  // works it also says what is running.
+  function steps(list, opts) {
+    if (!list.length) return '';
+    const states = list.map((t) => stateOf(t, opts.idle));
+    const at = states.lastIndexOf('running');
+    const now = at >= 0 ? list[at] : opts.live ? list[list.length - 1] : null;
+    if (list.length === 1) {
+      const is = states[0];
+      const body = details(list[0]);
+      const line = toolLine(list[0], is === 'done' ? '' : is, opts.folder);
+      return body ? lazy('steps', `cr-steps is-one cr-tool--${is}`, '', line, () => body, opts)
+        : `<div class="cr-tool cr-steps is-one cr-tool--${is}" data-k="steps" data-lazy=""><button type="button" class="cr-tool-head" disabled>${line}</button></div>`;
+    }
+    const kinds = list.map((t) => { const k = toolKind(t.name); return k in COUNTED ? k : 'other'; });
+    const count = Object.keys(COUNTED).map((k) => [k, kinds.filter((x) => x === k).length]).filter(([, n]) => n);
+    const failed = states.filter((x) => x === 'error').length;
+    return lazy('steps', `cr-steps${at >= 0 ? ' cr-tool--running' : ''}`, '', `<span class="cr-tool-icon">${ICON.bash}</span>
+<span class="cr-steps-n">${count.map(([k, n]) => COUNTED[k](n)).join(' · ')}${failed ? ` · <em>${trn(failed, '{n} failed', '{n} failed##many')}</em>` : ''}</span>
+<span class="cr-tool-arg">${now ? esc(keyArg(now.input, opts.folder)) : ''}</span>${at >= 0 ? status('running') : ''}`, () => list.map((t) => tool(t, { ...opts, brief: true })).join(''), opts);
+  }
+
+  // ---------------------------------------------------------------- files and their lines
+  const slashes = (p) => String(p).replace(/\\/g, '/');
+  const fileKey = (p) => slashes(p).toLowerCase();
+
+  // A path from the folder of the chat: "../" leads to what is next to it. Of a file that is
+  // somewhere else, only the end.
+  function shortPath(file, folder) {
+    const to = slashes(file).split('/');
+    const from = slashes(folder || '').replace(/\/+$/, '').split('/');
+    let same = 0;
+    while (same < from.length && same < to.length - 1 && from[same].toLowerCase() === to[same].toLowerCase()) same++;
+    const up = from.length - same;
+    const short = same > 1 && up < 3 ? '../'.repeat(up) + to.slice(same).join('/') : to.length > 4 ? `…/${to.slice(-3).join('/')}` : to.join('/');
+    const cut = short.lastIndexOf('/') + 1;
+    return { dir: short.slice(0, cut), name: short.slice(cut) };
+  }
+
+  // The files that some calls changed, each one once: { path, kind, from, added, removed, busy:
+  // being written right now, parts: its changes in order }. more: how many were not listed.
+  function filesOf(tools, idle) {
+    const files = new Map();
+    let more = 0;
+    for (const t of tools) {
+      const path = t.input && (t.input.file_path || t.input.notebook_path);
+      for (const c of t.changes || (isEdit(t) && t.output == null && path && !idle ? [{ path, busy: true }] : [])) {
+        if (c.more) { more += c.more; continue; }
+        const moved = c.from && files.get(fileKey(c.from));
+        if (moved) files.delete(fileKey(c.from));
+        const f = moved || files.get(fileKey(c.path)) || { was: c.kind !== 'new', is: true, from: null, added: null, removed: null, parts: [] };
+        files.set(fileKey(c.path), f);
+        f.path = c.path;
+        if (c.busy) { f.busy = true; continue; }
+        f.is = c.kind !== 'deleted';
+        f.from = f.from || c.from || null;
+        for (const k of ['added', 'removed']) if (c[k] != null) f[k] = (f[k] || 0) + c[k];
+        f.parts.push(c);
+      }
+    }
+    // One that was made and thrown away on the way changed nothing.
+    return { more, files: [...files.values()].filter((f) => f.was || f.is).map((f) => ({ ...f, kind: !f.was ? 'new' : !f.is ? 'deleted' : f.from ? 'moved' : '' })) };
+  }
+
+  const pathHtml = (file, folder) => { const p = shortPath(file, folder); return `<span class="cr-path"><span>${esc(p.dir)}</span><b>${esc(p.name)}</b></span>`; };
+  const KINDS = { get new() { return tr('New##file'); }, get deleted() { return tr('Deleted##file'); }, get moved() { return tr('Moved##file'); } };
+  const kindHtml = (kind) => (kind ? `<span class="cr-badge cr-badge--${kind}">${KINDS[kind]}</span>` : '');
+  const countHtml = (f) => `<span class="cr-count">${f.added ? `<span class="cr-plus">+${I18N.number(f.added)}</span>` : ''}${f.removed ? `<span class="cr-minus">−${I18N.number(f.removed)}</span>` : ''}</span>`;
+
+  function fileRow(f, opts) {
+    const head = `<span class="cr-tool-icon">${ICON[f.kind || 'edit']}</span>${pathHtml(f.path, opts.folder)}${kindHtml(f.kind)}${countHtml(f)}${f.busy ? `<span class="cr-status cr-status--running">${Pixel.counting()}${tr('Editing##file')}</span>` : ''}`;
+    return lazy('f:' + fileKey(f.path), `cr-change${f.kind ? ` is-${f.kind}` : ''}`, f.path, head, () => fileBody(f, opts), opts);
+  }
+
+  function fileBody(f, opts) {
+    const path = ` data-path="${esc(f.path)}"`;
+    const buttons = f.kind === 'deleted' ? '' : `${opts.editor ? `<button type="button" class="cr-icon-btn" data-cr="openfile"${path} data-line="${lineOf(f)}">${ICON.external}<span>${tr('Open in {editor}', { editor: esc(opts.editor) })}</span></button>` : ''}<button type="button" class="cr-icon-btn" data-cr="showfile"${path} title="${tr('Show in folder')}">${ICON.folder}</button>`;
+    const bar = `<div class="cr-file-bar"><span class="cr-file-path">${esc(f.path)}</span>${buttons}<button type="button" class="cr-icon-btn" data-cr="copypath"${path} title="${tr('Copy path')}">${ICON.copy}</button></div>`;
+    const from = f.from ? note(tr('It was {path}', { path: esc(f.from) })) : '';
+    const code = diffHtml(f.parts, f.path);
+    if (isPicture(f.path) && f.kind !== 'deleted') return `${bar}${from}<div class="cr-gallery">${thumb({ path: f.path })}</div>${code}`;
+    const none = f.added == null ? tr('Its lines are not known.') : f.kind === 'new' ? tr('An empty file.') : f.from ? '' : tr('No line changed.');
+    return bar + from + (code || (none && !f.busy ? note(none) : ''));
+  }
+
+  // Where the last change starts, to open the file there.
+  function lineOf(f) {
+    const h = ((f.parts.findLast((c) => c.hunks.length) || {}).hunks || [])[0];
+    return h && h.b ? h.b + Math.max(0, h.lines.findIndex((l) => l[0] !== ' ')) : 0;
+  }
+
+  // The lines of some changes to a file, coloured as its code. Their numbers and signs are for
+  // the eye only (chatRender.css), so what is copied is code.
+  const MOST_LINES = 1500;
+  function diffHtml(parts, file) {
+    const lang = (/\.(\w+)$/.exec(file) || [])[1];
+    let left = MOST_LINES;
+    let missing = 0;
+    const out = [];
+    for (const c of parts) {
+      missing += c.cut || 0;
+      for (const h of c.hunks) {
+        const shown = h.lines.slice(0, left);
+        left -= shown.length;
+        missing += h.lines.length - shown.length;
+        if (shown.length) out.push(hunkHtml({ ...h, lines: shown }, lang));
+      }
+    }
+    return (out.length ? `<pre class="cr-pre cr-diff"><code>${out.join('<span class="cr-gap"></span>')}</code></pre>` : '')
+      + (missing ? note(trn(missing, '{n} more line not shown', '{n} more lines not shown')) : '');
+  }
+  function hunkHtml(h, lang) {
+    // Each version of the text is coloured whole: a comment can start lines before.
+    const version = (other) => lineList(highlight(h.lines.filter((l) => l[0] !== other).map((l) => l.slice(1)).join('\n'), lang));
+    const before = version('+');
+    const after = version('-');
+    let i = 0;
+    let j = 0;
+    return h.lines.map((l) => {
+      const gone = l[0] === '-';
+      const html = gone ? before[i] : after[j];
+      const n = gone ? h.a + i : h.b + j;
+      if (l[0] !== '+') i++;
+      if (!gone) j++;
+      return `<span class="cr-ln${gone ? ' cr-del' : l[0] === '+' ? ' cr-add' : ''}" data-n="${h.b || h.a ? n : ''}">${html || ' '}</span>`;
+    }).join('');
   }
 
   // ---------------------------------------------------------------- permission
-  function permission(p) {
+  const ANSWERED = { get allow() { return tr('Allowed'); }, get deny() { return tr('Denied'); }, get cancelled() { return tr('Not answered'); } };
+
+  function permission(p, opts = {}) {
     if (!p) return '';
     const input = p.input && typeof p.input === 'object' ? p.input : {};
-    const what = input.command || input.file_path || input.path || input.url || '';
-    const preview = what
-      ? `<pre class="cr-pre cr-perm-preview"><code>${esc(shorten(what, 2000))}</code></pre>`
-      : (Object.keys(input).length ? `<pre class="cr-pre cr-perm-preview"><code>${esc(shorten(JSON.stringify(input, null, 2), 2000))}</code></pre>` : '');
     const req = esc(p.requestId || '');
     const decided = ['allow', 'deny', 'cancelled'].includes(p.decision);
     if (p.tool === 'ExitPlanMode' && input.plan) return plan(p, input.plan, req, decided);
-    const verb = toolKind(p.tool) === 'bash' ? 'run a command' : toolKind(p.tool) === 'edit' ? 'change a file' : toolKind(p.tool) === 'read' ? 'read a file' : `use ${esc(prettyName(p.tool))}`;
+    // Answered: one line is enough.
+    if (decided) {
+      return `<div class="cr-perm cr-perm--done"><span class="cr-perm-icon">${ICON.shield}</span><span class="cr-tool-name">${esc(prettyName(p.tool))}</span><span class="cr-tool-arg">${esc(keyArg(input, opts.folder))}</span>
+<span class="cr-badge cr-badge--${p.decision}">${p.always ? tr('Allowed for this chat') : ANSWERED[p.decision]}</span></div>`;
+    }
+    // What would change, line by line, or what would run.
+    const what = String(input.command || input.file_path || input.path || input.url || '');
+    const [file] = p.changes ? filesOf([p]).files : [];
+    const preview = file
+      ? `<div class="cr-perm-file" title="${esc(file.path)}">${pathHtml(file.path, opts.folder)}${kindHtml(file.kind)}${countHtml(file)}</div>${diffHtml(file.parts, file.path)}`
+      : what || Object.keys(input).length ? `<pre class="cr-pre cr-perm-preview"><code>${esc(shorten(what || JSON.stringify(input, null, 2), 2000))}</code></pre>` : '';
+    const wants = { bash: tr('Claude wants to run a command'), edit: tr('Claude wants to change a file'), read: tr('Claude wants to read a file') }[toolKind(p.tool)]
+      || tr('Claude wants to use {tool}', { tool: esc(prettyName(p.tool)) });
     // A plan is approved each time; every other tool can be allowed for the rest of this chat.
     const canAlways = p.tool !== 'ExitPlanMode';
-    return `<div class="cr-perm${decided ? ' cr-perm--' + p.decision : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
-<div><b>Claude wants to ${verb}</b><span class="cr-perm-tool">${esc(prettyName(p.tool))}</span></div></div>${preview}
-<div class="cr-perm-actions">${decided
-    ? `<span class="cr-badge cr-badge--${p.decision}">${p.always ? 'Allowed for this chat' : { allow: 'Allowed', deny: 'Denied', cancelled: 'Not answered' }[p.decision]}</span>`
-    : `<button type="button" class="px-btn px-btn--primary" data-cr="allow" data-req="${req}">Allow</button>${canAlways ? `<button type="button" class="px-btn px-btn--ghost" data-cr="allowchat" data-req="${req}" title="Runs ${esc(prettyName(p.tool))} without asking for the rest of this chat only. Take it back from the mode menu.">Allow in this chat</button>` : ''}<button type="button" class="px-btn px-btn--ghost" data-cr="deny" data-req="${req}">Deny</button>`}</div></div>`;
+    return `<div class="cr-perm${file ? ' cr-perm--file' : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
+<div><b>${wants}</b><span class="cr-perm-tool">${esc(prettyName(p.tool))}</span></div></div>${preview}
+<div class="cr-perm-actions"><button type="button" class="px-btn px-btn--primary" data-cr="allow" data-req="${req}">${tr('Allow')}</button>${canAlways ? `<button type="button" class="px-btn px-btn--ghost" data-cr="allowchat" data-req="${req}" title="${tr('Runs {tool} without asking for the rest of this chat only. Take it back from the mode menu.', { tool: esc(prettyName(p.tool)) })}">${tr('Allow in this chat')}</button>` : ''}<button type="button" class="px-btn px-btn--ghost" data-cr="deny" data-req="${req}">${tr('Deny')}</button></div></div>`;
   }
 
   // The plan Claude wrote in plan mode, waiting for a yes.
   function plan(p, text, req, decided) {
     return `<div class="cr-perm cr-plan${decided ? ' cr-perm--' + p.decision : ''}"><div class="cr-perm-head"><span class="cr-perm-icon">${ICON.shield}</span>
-<div><b>Claude's plan</b><span class="cr-perm-tool">Nothing changes until you approve it</span></div></div><div class="cr-plan-body">${markdown(text)}</div>
+<div><b>${tr("Claude's plan")}</b><span class="cr-perm-tool">${tr('Nothing changes until you approve it')}</span></div></div><div class="cr-plan-body">${markdown(text)}</div>
 <div class="cr-perm-actions">${decided
-    ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: 'Approved', deny: 'Keep planning', cancelled: 'Not answered' }[p.decision]}</span>`
-    : `<button type="button" class="px-btn px-btn--primary" data-cr="allow" data-req="${req}">Approve and start</button><button type="button" class="px-btn px-btn--ghost" data-cr="deny" data-req="${req}">Keep planning</button>`}</div></div>`;
+    ? `<span class="cr-badge cr-badge--${p.decision}">${{ allow: tr('Approved'), deny: tr('Keep planning'), cancelled: tr('Not answered') }[p.decision]}</span>`
+    : `<button type="button" class="px-btn px-btn--primary" data-cr="allow" data-req="${req}">${tr('Approve and start')}</button><button type="button" class="px-btn px-btn--ghost" data-cr="deny" data-req="${req}">${tr('Keep planning')}</button>`}</div></div>`;
   }
 
   // ---------------------------------------------------------------- summary & error
   function summary(m) {
-    const text = m.text || 'Context compacted';
+    const text = m.text || tr('Context compacted');
     const from = m.from != null ? tokens(m.from) : null;
     const to = m.to != null ? tokens(m.to) : null;
-    const label = from && to ? `Context compacted · ${from} → ${to}` : text.replace(/:\s*/, ' · ');
+    const label = from && to ? tr('Context compacted · {from} → {to}', { from, to }) : text.replace(/:\s*/, ' · ');
     const kept = m.summary ? `<div class="cr-summary-body">${markdown(m.summary)}</div>` : '';
     // A summary the next message has not used yet: the user can check it and correct it.
-    const review = m.editable ? `<div class="cr-summary-review"><span>Claude continues from this summary. Check it, and fix anything it got wrong before you send the next message.</span><button type="button" class="px-btn" data-cr="editsummary" data-id="${esc(m.id || '')}">Review summary</button></div>` : '';
+    const review = m.editable ? `<div class="cr-summary-review"><span>${tr('Claude continues from this summary. Check it, and fix anything it got wrong before you send the next message.')}</span><button type="button" class="px-btn" data-cr="editsummary" data-id="${esc(m.id || '')}">${tr('Review summary')}</button></div>` : '';
     return `<div class="cr-summary"><div class="cr-summary-line"><span class="cr-rule"></span>
 <button type="button" class="cr-summary-pill" data-cr="toggle"${kept ? '' : ' disabled'}>${ICON.compact}<span>${esc(label)}</span>${kept ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>
 <span class="cr-rule"></span></div>${kept}${review}</div>`;
@@ -488,8 +740,8 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
 
   function error(m) {
     return `<div class="cr-error" data-id="${esc(m.id || '')}"><span class="cr-error-icon">${ICON.alert}</span>
-<div class="cr-error-text">${esc(m.text || 'Something went wrong.')}</div>
-<button type="button" class="px-btn px-btn--ghost" data-cr="retry"${m.id ? ` data-id="${esc(m.id)}"` : ''}>${ICON.retry}Retry</button></div>`;
+<div class="cr-error-text">${esc(m.text || tr('Something went wrong.'))}</div>
+<button type="button" class="px-btn px-btn--ghost" data-cr="retry"${m.id ? ` data-id="${esc(m.id)}"` : ''}>${ICON.retry}${tr('Retry')}</button></div>`;
   }
 
   // ---------------------------------------------------------------- copy + toggle (delegated)
@@ -511,7 +763,7 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
         btn.classList.add(ok ? 'cr-copied' : 'cr-copy-failed');
         const label = btn.querySelector('span');
         const before = label ? label.textContent : null;
-        if (label) label.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+        if (label) label.textContent = ok ? tr('Copied') : tr('Press Ctrl+C');
         setTimeout(() => { btn.classList.remove('cr-copied', 'cr-copy-failed'); if (label && before != null) label.textContent = before; }, 1400);
       };
       try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); } catch { done(false); }
@@ -519,12 +771,12 @@ ${body ? `<span class="cr-chev">${ICON.chevron}</span>` : ''}</button>${body}</d
       const box = btn.closest('.cr-tool, .cr-code, .cr-summary');
       if (!box) return;
       box.classList.toggle('cr-open');
-      if (box.classList.contains('cr-code')) btn.textContent = box.classList.contains('cr-open') ? 'Show less' : `Show all ${box.querySelectorAll('.cr-ln').length} lines`;
+      if (box.classList.contains('cr-code')) btn.textContent = box.classList.contains('cr-open') ? tr('Show less') : tr('Show all {n} lines', { n: box.querySelectorAll('.cr-ln').length });
     }
   }
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', onClick);
 
-  return { markdown, codeBlock, highlight, message, tool, permission, summary, error, streaming, streamInto, endStream, patch, usageLine, toolKind, HANDLED_ACTIONS: ['copy', 'toggle'] };
+  return { markdown, codeBlock, highlight, message, tool, permission, shortPath, filesOf, summary, error, streaming, streamInto, endStream, patch, usageLine, toolKind, HANDLED_ACTIONS: ['copy', 'toggle'] };
 })();
 // A top-level const is not a property of window, where the chat page looks for it.
 if (typeof window !== 'undefined') window.ChatRender = ChatRender;

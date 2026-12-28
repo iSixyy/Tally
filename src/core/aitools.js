@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
+const { tr } = require('./i18n');
 
 const KEEP_MS = 8 * 24 * 3600 * 1000;
 const READ_SLICE = 4 * 1024 * 1024;
@@ -321,11 +322,11 @@ class AiTools {
       const installed = src.installed();
       tools.push({ id, name, kind: 'usage', installed, dashboard: DASHBOARDS[id], note, ...(installed ? src.stats(now) : {}) });
     };
-    local('codex', 'Codex CLI', this.codex, 'Tokens and plan limits from local session logs.');
-    local('gemini', 'Gemini CLI', this.gemini, 'Tokens from local chat recordings.');
+    local('codex', 'Codex CLI', this.codex, tr('Tokens and plan limits from local session logs.'));
+    local('gemini', 'Gemini CLI', this.gemini, tr('Tokens from local chat recordings.'));
     for (const [id, name] of [['cursor', 'Cursor'], ['windsurf', 'Windsurf']]) {
       const d = detectEditor(name, { home: this.home, env: this.env });
-      tools.push({ id, name, kind: 'presence', installed: d.installed, lastActivity: d.lastActivity, dashboard: DASHBOARDS[id], note: 'Usage is kept on its servers, not on this computer. See its dashboard.' });
+      tools.push({ id, name, kind: 'presence', installed: d.installed, lastActivity: d.lastActivity, dashboard: DASHBOARDS[id], note: tr('Usage is kept on its servers, not on this computer. See its dashboard.') });
     }
     return tools;
   }
