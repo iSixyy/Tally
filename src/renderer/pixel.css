@@ -51,6 +51,18 @@ html.px-hidden *, html.px-hidden *::before, html.px-hidden *::after { animation-
 }
 @keyframes menu { from { clip-path: inset(0 0 70% 0); } to { clip-path: inset(-4px); } }
 
+/* Lists to choose from by typing (pick.js). */
+.pick { display: flex; align-items: center; gap: 12px; padding: 3px 10px 5px 9px; border-radius: var(--n1); cursor: pointer; }
+.pick:hover, .pick.is-on { background: var(--raise); }
+.pick.is-on > b, .pick.is-on > .pi { color: var(--accent); }
+.pick > .pi { color: var(--text-3); margin-inline: calc(var(--px) * (9 - var(--w)) / 2); } /* names line up whatever the icon */
+.pick > b { font: var(--t-s); flex-shrink: 0; max-width: 62%; }
+.pick > span { flex: 1; font-size: 12px; color: var(--text-3); }
+.pick > b, .pick > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick > em { font: var(--m-s); font-style: normal; padding: 1px 5px; background: var(--raise); color: var(--text-2); flex-shrink: 0; }
+.pick:hover > em, .pick.is-on > em { background: var(--raise-2); }
+.pick-h { padding: 7px 9px 5px; font: var(--m-s); color: var(--text-3); }
+
 /* ---------------- controls ---------------- */
 .px-card { position: relative; background: var(--well); border: var(--px) solid var(--line); border-radius: var(--n1); }
 button.px-card { cursor: pointer; text-align: left; }

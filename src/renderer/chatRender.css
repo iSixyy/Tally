@@ -85,17 +85,16 @@ ul.cr-list { list-style: "▪  "; }
 .cr-t-add { color: #9fdea8; background: var(--ok-soft); }
 .cr-t-del { color: #ffaca5; background: var(--crit-soft); }
 
-/* ---------- tool cards ---------- */
+/* ---------- what Claude did ---------- */
 /* Claude's mark shows once per turn, and steps in a row read as one list. */
 .cm-row--assistant + .cm-row--assistant .cr-avatar { visibility: hidden; }
 .cr-msg--steps .cr-body { display: none; }
-.cm-row--assistant:has(+ .cm-row--assistant):has(> .cr-msg--steps) { margin-bottom: 4px; }
-.cm-row--assistant:has(+ .cm-row--assistant) > .cr-msg--steps { margin: 0; }
-.cm-row--assistant:has(+ .cm-row--assistant) > .cr-msg--steps .cr-foot { display: none; }
+.cp-msgs > .cm-row.is-joined { margin-bottom: 4px; }
+.is-joined > .cr-msg--steps { margin: 0; }
+.is-joined > .cr-msg--steps .cr-foot { display: none; }
 .cr-tools { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 2px; }
 .cr-msg--steps .cr-tools { margin: 0; }
-.cr-tool { margin: 0 0 4px 40px; border-radius: var(--n1); background: var(--panel); overflow: hidden; }
-.cr-tools .cr-tool { margin: 0; }
+.cr-tool { border-radius: var(--n1); background: var(--panel); overflow: hidden; }
 .cr-tool-head { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 34px; padding: 3px 12px; text-align: left; }
 .cr-tool-head:disabled { cursor: default; }
 .cr-tool-head:not(:disabled):hover { background: var(--raise); }
@@ -110,12 +109,60 @@ ul.cr-list { list-style: "▪  "; }
 .cr-status--running { color: var(--text); }
 .cr-status--error { color: var(--crit-text); }
 .cr-chev { display: grid; flex-shrink: 0; color: var(--text-3); }
+.cr-tool-head .cr-chev { margin-left: auto; }
 .cr-open > .cr-tool-head .cr-chev, .cr-summary.cr-open .cr-chev { rotate: 90deg; }
 .cr-tool-body { background: var(--ink); }
 .cr-tool-body .cr-pre { max-height: 360px; overflow: auto; font-size: 12px; }
+.cr-pre + .cr-pre { border-top: var(--px) solid var(--panel); }
+.cr-cmd .cr-ln { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cr-cmd code { min-width: 0; }
 .cr-more-note { padding: 6px 14px 9px; font-size: 12px; color: var(--text-3); }
 .cr-tool--error > .cr-tool-head { background: var(--crit-soft); }
-.cr-tool--error .cr-tool-icon { color: var(--crit); }
+.cr-tool--error > .cr-tool-head .cr-tool-icon { color: var(--crit); }
+
+/* Commands, readings and searches: one quiet line of the same height however many there are. */
+.cr-steps { background: none; }
+.cr-steps > .cr-tool-head { min-height: 28px; background: none; }
+.cr-steps > .cr-tool-head :is(.cr-tool-name, .cr-tool-arg) { color: var(--text-3); }
+.cr-steps-n { font: var(--m-s); color: var(--text-3); white-space: nowrap; }
+.cr-steps-n em { font-style: normal; color: var(--crit-text); }
+.cr-steps > .cr-tool-head:not(:disabled):hover :is(.cr-steps-n, .cr-tool-name, .cr-tool-arg) { color: var(--text-2); }
+.cr-steps:not(.is-one) > .cr-tool-body { padding: 2px 0 4px 20px; background: var(--dots-v) 20px 0 / var(--px) 100% no-repeat; }
+.cr-steps .cr-tool { background: none; }
+.cr-steps .cr-tool > .cr-tool-head { min-height: 28px; }
+
+/* The files it changed, which open their lines. */
+.cr-change > .cr-tool-head { min-height: 36px; }
+.cr-change > .cr-tool-head .cr-tool-icon { color: var(--accent); }
+.cr-change.is-new > .cr-tool-head .cr-tool-icon { color: var(--ok); }
+.cr-change.is-deleted > .cr-tool-head .cr-tool-icon { color: var(--crit); }
+.cr-path { display: flex; min-width: 0; font: 12.5px/20px var(--f-code); white-space: pre; }
+.cr-path > * { overflow: hidden; text-overflow: ellipsis; }
+.cr-path > span { min-width: 0; color: var(--text-3); } /* the folder gives way, not the name */
+.cr-path > span:empty { display: none; }
+.cr-path > b { flex-shrink: 0; max-width: 100%; font-weight: 600; color: var(--text); }
+.cr-change.is-deleted .cr-path > b { text-decoration: line-through; color: var(--text-2); }
+.cr-badge--new { background: var(--ok-soft); color: var(--ok); }
+.cr-badge--deleted { background: var(--crit-soft); color: var(--crit-text); }
+.cr-count { display: flex; gap: 8px; flex-shrink: 0; font: var(--m-s); white-space: nowrap; }
+.cr-count:empty { display: none; }
+.cr-plus { color: var(--ok); }
+.cr-minus { color: var(--crit-text); }
+.cr-file-bar { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 12px; border-top: var(--px) solid var(--ink); background: var(--panel); }
+.cr-file-path { flex: 1; min-width: 0; margin-right: 8px; font: 11.5px var(--f-code); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.cr-more-files { min-height: 28px; padding: 1px 12px 3px 41px; font: var(--t-s); text-align: left; color: var(--text-2); }
+.cr-more-files:hover { color: var(--text); }
+
+/* Numbers and signs are for the eye: what is copied is the code. */
+.cr-tool-body .cr-diff { max-height: 480px; }
+.cr-diff .cr-ln { padding-left: 0; }
+.cr-diff .cr-ln::before { content: attr(data-n) "  "; display: inline-block; width: 6.6ch; padding-right: 1ch; text-align: right; white-space: pre; color: var(--text-3); user-select: none; }
+.cr-diff .cr-add { background: var(--ok-soft); }
+.cr-diff .cr-del { background: var(--crit-soft); }
+.cr-diff .cr-add::before { content: attr(data-n) " +"; color: var(--ok); }
+.cr-diff .cr-del::before { content: attr(data-n) " −"; color: var(--crit-text); }
+.cr-diff .cr-t-c { color: #9db0a6; }
+.cr-gap { display: block; height: 15px; background: var(--dots) 0 50% / 100% var(--px) no-repeat; }
 
 /* ---------- questions: a permission or a plan ---------- */
 .cr-perm { margin: 2px 0 14px 40px; padding: 12px 14px 14px; border-radius: var(--n2); background: var(--panel); border: var(--px) solid var(--accent); }
@@ -124,10 +171,16 @@ ul.cr-list { list-style: "▪  "; }
 .cr-perm-tool { font-size: 12px; color: var(--text-2); }
 .cr-perm-icon { width: 36px; height: 36px; border-radius: var(--n1); display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
 .cr-perm-preview { max-height: 180px; margin-top: 10px; overflow: auto; border-radius: var(--n1); background: var(--ink); }
+.cr-perm--file { width: 100%; }
+.cr-perm-file { display: flex; align-items: center; gap: 11px; margin-top: 10px; padding: 5px 12px; background: var(--raise); }
+.cr-perm-file + .cr-pre { max-height: 280px; overflow: auto; font-size: 12px; background: var(--ink); }
 .cr-perm-preview code { min-width: 0; padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cr-perm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .cr-perm--allow, .cr-perm--deny, .cr-perm--cancelled { border-color: var(--line); }
 .cr-perm--allow .cr-perm-icon, .cr-perm--deny .cr-perm-icon, .cr-perm--cancelled .cr-perm-icon { background: var(--raise); color: var(--text-3); }
+.cr-perm--done { display: flex; align-items: center; gap: 11px; min-height: 28px; margin-block: 0 4px; padding: 0 12px; border: 0; background: none; }
+.cr-perm--done .cr-perm-icon { width: 18px; height: auto; flex-shrink: 0; background: none; color: var(--text-3); }
+.cr-perm--done :is(.cr-tool-name, .cr-tool-arg) { color: var(--text-3); }
 .cr-plan { width: 100%; }
 .cr-plan-body { max-height: 380px; margin: 10px 0 0; padding: 10px 14px; overflow: auto; border-radius: var(--n1); background: var(--well); font-size: 13.5px; line-height: 1.6; user-select: text; }
 

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 
 function tmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'tally-' + prefix + '-'));
@@ -27,4 +28,12 @@ function line({ id, t = Date.now(), cwd = 'D:\\Work', model = 'claude-opus-5-5',
   }) + '\n';
 }
 
-module.exports = { tmpDir, write, line };
+// What a script of the page defines, by name. They are plain browser scripts, so they are
+// evaluated instead of required, after the translations as in index.html. Without `document`
+// only their pure helpers load.
+function pageScript(file, name, globals = {}) {
+  const read = (...p) => fs.readFileSync(path.join(__dirname, '..', 'src', ...p), 'utf8');
+  return vm.runInNewContext(`${read('core', 'i18n.js')}\n${read('renderer', file)}\n${name};`, { ...globals });
+}
+
+module.exports = { tmpDir, write, line, pageScript };

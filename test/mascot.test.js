@@ -3,11 +3,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
+const { pageScript } = require('./helpers');
+globalThis.tr = require('../src/core/i18n').tr; // in the page, i18n.js comes first
 const Mascots = require('../src/renderer/mascot');
 
-const chatFile = path.join(__dirname, '..', 'src', 'renderer', 'chat.js');
-const { petState } = vm.runInNewContext(fs.readFileSync(chatFile, 'utf8') + '\nChatUI;');
+const { petState } = pageScript('chat.js', 'ChatUI');
 const { tally } = Mascots.pets;
 
 test('Tally has a drawing for everything it does, sitting and peeking', () => {
@@ -62,7 +62,7 @@ test('in the chat it acts out what Claude is doing', () => {
 });
 
 test('every state the pages ask for exists', () => {
-  const dir = path.dirname(chatFile);
+  const dir = path.join(__dirname, '..', 'src', 'renderer');
   const asked = new Set();
   for (const f of ['app.js', 'chat.js', 'v12.js', 'v13.js', 'hub.js', 'brain.js']) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');

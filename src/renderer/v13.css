@@ -36,7 +36,7 @@
 .lib-card-tags { display: flex; gap: 8px; flex-wrap: wrap; }
 .lib-card-tags em { font: var(--m-s); color: var(--text-3); }
 .lib-body { font: 11.5px/1.5 var(--f-code); color: var(--text-2); white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: hidden; background: var(--well); border-radius: var(--n1); padding: 10px 12px; user-select: text; }
-.lib-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+.lib-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-top: auto; }
 .lib-actions .hint { margin-right: auto !important; }
 .modal.lib-edit, .modal.lib-apply { width: min(760px, 94vw); }
 .lib-text { min-height: 260px; font-family: var(--f-code); font-size: 12px; }

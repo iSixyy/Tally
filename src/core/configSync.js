@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { claudeJsonPath } = require('./projects');
 const { readConfig, writeJsonAtomic } = require('./integration');
+const { tr } = require('./i18n');
 
 const DIRS = ['agents', 'commands', 'skills'];
 const NEVER = new Set(['.credentials.json']);
@@ -48,7 +49,7 @@ const sameFile = (a, b) => {
 // Returns { changes: [{ kind, name, action }] } where action is add | update | same.
 function plan(source, target, selection = {}) {
   if (path.resolve(source.configDir).toLowerCase() === path.resolve(target.configDir).toLowerCase()) {
-    throw new Error('Source and target are the same account.');
+    throw new Error(tr('Source and target are the same account.'));
   }
   const changes = [];
   const sSet = readConfig(settingsFile(source));
@@ -141,11 +142,11 @@ function backups(target) {
 
 // Puts back what a sync changed: previous values, previous files, and removes added files.
 function undo(target, stamp) {
-  if (!/^[0-9TZ-]+$/.test(String(stamp))) throw new Error('Invalid backup');
+  if (!/^[0-9TZ-]+$/.test(String(stamp))) throw new Error(tr('Invalid backup'));
   const dir = path.join(target.configDir, BACKUP_DIR, stamp);
   const mfile = path.join(dir, 'manifest.json');
   const m = JSON.parse(fs.readFileSync(mfile, 'utf8'));
-  if (m.undone) throw new Error('That sync was already undone.');
+  if (m.undone) throw new Error(tr('That sync was already undone.'));
 
   if (Object.keys(m.settings).length) {
     const file = settingsFile(target);

@@ -4,7 +4,9 @@
 // used), and the Anthropic API lists its own through the Models API.
 
 const { ClaudeCodeSession } = require('./claudeCodeEngine');
+const commandList = require('./commands');
 const { CLAUDE_ACCEPTS } = require('./attachments');
+const { tr, mark } = require('../i18n');
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL_ID = /^[a-z0-9][a-z0-9.[\]-]{1,80}$/i;
@@ -54,7 +56,7 @@ function fromApi(list) {
       id: m.id,
       alias: null,
       label: String(m.display_name || prettyModel(m.id)).replace(/^Claude\s+/i, ''),
-      description: 'Billed to your API key',
+      description: mark('Billed to your API key'),
       family: familyOf(m.id),
       efforts: e && e.supported ? EFFORTS.filter((x) => e[x] && e[x].supported) : [],
       accepts: { image: can('image_input'), pdf: can('pdf_input'), text: true },
@@ -65,7 +67,7 @@ function fromApi(list) {
   });
 }
 
-// Asks the installed Claude Code which models it offers this account.
+// Asks the installed Claude Code what it offers this account: { models, commands }.
 async function askCli(opts, timeoutMs = 30000) {
   const session = new ClaudeCodeSession({ ...opts, probe: true });
   let exit = null;
@@ -79,10 +81,10 @@ async function askCli(opts, timeoutMs = 30000) {
       const now = await session.applied();
       const mine = now && models.find((m) => m.id === now.model);
       if (mine) for (const m of models) m.isDefault = m === mine;
-      return models;
+      return { models, commands: commandList.fromCli(r.response.commands) };
     }
     const why = (exit && exit.message) || (r && r.error) || '';
-    throw new Error(why ? `Claude Code could not list its models: ${why}` : 'Claude Code did not list its models. Update Claude Code and try again.');
+    throw new Error(why ? tr('Claude Code could not list its models: {error}', { error: why }) : tr('Claude Code did not list its models. Update Claude Code and try again.'));
   } finally { session.close(); }
 }
 

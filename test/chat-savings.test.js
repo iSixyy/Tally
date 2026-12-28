@@ -3,8 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
-const { tmpDir } = require('./helpers');
+const { tmpDir, pageScript } = require('./helpers');
 const { Savings, startSaving, countRequest, CEILING } = require('../src/core/chat/savings');
 const { cacheSaving, recordCost } = require('../src/core/pricing');
 
@@ -51,8 +50,7 @@ test('the cache saving takes off what writing to the cache costs', () => {
 });
 
 test('the panel adds up, labels the estimate and has an empty state', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'savings.js'), 'utf8');
-  const UI = vm.runInNewContext(src + '\nSavingsUI;', { Fmt: { tokens: String, dayLabel: String }, tipHtml: (t, rows, foot) => JSON.stringify([t, rows, foot]), tipAttr: (x) => `data-tip='${x}'`, Date });
+  const UI = pageScript('savings.js', 'SavingsUI', { Fmt: { tokens: String, dayLabel: String }, tipHtml: (t, rows, foot) => JSON.stringify([t, rows, foot]), tipAttr: (x) => `data-tip='${x}'`, Date });
   const day = (date, cost, cacheSaved) => ({ date, cost, cacheSaved, cacheRead: 10 });
   const own = { since: Date.now(), days: [{ date: '2026-01-02', compact: 100, branch: 20, usd: 3, spentUsd: 1 }, { date: '2025-12-20', compact: 9, branch: 0, usd: 9, spentUsd: 0 }] };
   const s = UI.compute([{ days: [day('2026-01-01', 1, 4), day('2026-01-02', 1, 2)] }, { days: [day('2026-01-02', 2, 2)] }], own);

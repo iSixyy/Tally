@@ -5,7 +5,34 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 ## [Unreleased]
 
 ### Fixed
+- After signing in to an account folder as someone else, the new email and plan show at the next check instead of up to 30 minutes later.
 - The "Tally" shortcut in the Start menu now opens the `Tally.exe` you keep. It pointed at a temporary folder and stopped working when Tally was closed.
+
+## [1.13.0] - 2026-12-28
+
+See which files Claude changes, line by line. Tally also speaks Spanish, works lighter, and no longer deletes chats when two folders are linked.
+
+### Added
+- **The files Claude changes** have a row each in the chat, with their path and the lines added and removed. Click one to see those lines, and from there open the file in your code editor at that place, show it in its folder or copy its path. It covers edits, what commands and subagents change, and files that are new, deleted or moved, and it is still there when you open the chat again. The question before an edit shows the same lines.
+- **Spanish:** the whole app, with its tray menu, notifications, setup guides and exports, and dates, numbers and prices written the Spanish way. Tally starts in the language of Windows. Change it in Settings → **Language**; it takes effect at once.
+- **Chat notifications:** Windows tells you when Claude finishes, stops with an error or needs a permission in a chat you are not looking at. You can allow or deny from the notification.
+- **`/` in the text box** lists the commands and skills of Claude Code, of the project and your own, the prompts of your Library and Tally's actions.
+- **`@` in the text box** lists the files and folders of the project.
+- **Ctrl+K** goes to any chat, account, folder, page or setting.
+- **Cache countdown** next to the text box: how long the next message still finds the chat in Claude's prompt cache.
+
+### Changed
+- **Commands, readings and searches** share one gray line that opens, so the files stand out.
+- **Smoother and lighter.** While Claude works in a long chat, Tally needs about a quarter of the processor it did, and each step of Ctrl and + or - takes about half the time. Long blocks of code no longer slow down while they are written, long chats open in about half the time, and counting your activity when Tally starts is over three times faster.
+- The question before writing to a cold chat uses the time that Claude gives with each answer, an hour on a subscription, in place of a fixed five minutes.
+- The buttons under the text box make room for longer names instead of overlapping.
+
+### Fixed
+- **Shared chat history could delete chats.** If the folder of an account and the main Claude folder were the same place through a link (for example, `~/.claude` linked to `~/.claude-work`), Tally merged the chats into themselves and deleted them. It now sees that they are already shared and leaves them alone.
+- When a subagent that works in the background asks for a permission, the question stays until you answer it. It went away with the answer that started the subagent.
+- The notes that Claude Code writes to itself when a subagent ends no longer show as messages of yours when a chat is opened again.
+- In a small window, what Tally says on the Overview no longer covers the greeting.
+- Lists and paragraphs no longer break into loose pieces for a moment while Claude writes them.
 
 ## [1.12.0] - 2026-12-28
 

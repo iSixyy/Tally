@@ -14,7 +14,9 @@ const modelSwitch = require('./core/modelSwitch');
 const notifiers = require('./core/notifiers');
 const { Extras } = require('./core/extras');
 const { duration } = require('./core/duration');
+const I18N = require('./core/i18n');
 
+const { tr } = I18N;
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const UPDATE_EVERY = 6 * HOUR;
@@ -91,7 +93,6 @@ function createV12(ctx) {
     sendPhone(`Tally · ${title}\n${body}`);
   }
 
-  const timeOf = (ms) => new Date(ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
   // ---------- limits history + forecast ----------
   function refreshForecast(acc) {
@@ -109,8 +110,8 @@ function createV12(ctx) {
       const key = acc.id + '|' + kind + '|' + (limit.resetsAt || '');
       if (forecastSeen.has(key)) continue;
       forecastSeen.add(key);
-      const name = kind === 'session' ? 'Current session' : 'Weekly limit';
-      alert(`${acc.label} · ${name}`, `At this pace it reaches ${f[kind].target}% around ${timeOf(f[kind].eta)} (now ${Math.round(limit.percent)}%).`);
+      const name = kind === 'session' ? tr('Current session') : tr('Weekly limit');
+      alert(`${acc.label} · ${name}`, tr('At this pace it reaches {pct}% around {time} (now {now}%).', { pct: f[kind].target, time: I18N.dayTime(f[kind].eta), now: Math.round(limit.percent) }));
     }
   }
 
@@ -144,15 +145,15 @@ function createV12(ctx) {
       if (d.action === 'switch') {
         extras.setSwitchState(acc.id, modelSwitch.applySwitch(acc.configDir, d.limit));
         sl.switchError = null;
-        alert(`${acc.label} · Switched to Sonnet`, `${d.limit.label} is at ${Math.round(d.limit.percent)}%. New Claude Code sessions of this account use Sonnet until the weekly reset.`);
+        alert(`${acc.label} · ${tr('Switched to Sonnet')}`, tr('{limit} is at {pct}%. New Claude Code sessions of this account use Sonnet until the weekly reset.', { limit: I18N.limit(d.limit.label), pct: Math.round(d.limit.percent) }));
       } else {
         const changed = modelSwitch.applyRestore(acc.configDir, st);
         extras.setSwitchState(acc.id, null);
         sl.switchError = null;
-        if (changed) alert(`${acc.label} · Model restored`, `New sessions of this account use ${st.previousModel || 'the default model'} again (${d.reason}).`);
+        if (changed) alert(`${acc.label} · ${tr('Model restored')}`, tr('New sessions of this account use {model} again ({reason}).', { model: st.previousModel || tr('the default model'), reason: tr(d.reason) }));
       }
     } catch (e) {
-      sl.switchError = 'Could not update settings.json: ' + e.message;
+      sl.switchError = tr('Could not update settings.json: {error}', { error: e.message });
     }
     push();
   }
@@ -186,31 +187,31 @@ function createV12(ctx) {
   }
 
   function onLimitAlert(acc, limit, level) {
-    const what = level >= 100 ? 'Limit reached' : `${Math.round(limit.percent)}% used`;
+    const what = level >= 100 ? tr('Limit reached.') : tr('{pct}% used.', { pct: Math.round(limit.percent) });
     const reset = limit.resetsAt ? Date.parse(limit.resetsAt) - Date.now() : 0;
-    sendPhone(`Tally · ${acc.label} · ${limit.label}\n${what}.${reset > 0 ? ` Resets in ${duration(reset)}.` : ''}`);
+    sendPhone(`Tally · ${acc.label} · ${I18N.limit(limit.label)}\n${what}${reset > 0 ? ` ${tr('Resets in {time}.', { time: duration(reset) })}` : ''}`);
   }
 
   // ---------- projects + quick switch ----------
   function openProject(folder, mode) {
     const p = extras.projectFor(folder);
     const acc = p && store.find(p.accountId);
-    if (!acc) return { ok: false, error: 'No account is assigned to that folder.' };
-    if (!fs.existsSync(p.path)) return { ok: false, error: 'That folder does not exist anymore.' };
+    if (!acc) return { ok: false, error: tr('No account is assigned to that folder.') };
+    if (!fs.existsSync(p.path)) return { ok: false, error: tr('That folder does not exist anymore.') };
     openTerminal(acc, 'claude' + (mode === 'continue' ? ' --continue' : ''), p.path);
     return { ok: true };
   }
 
   function trayItems() {
     const items = [{
-      label: 'Open Claude Code with…',
+      label: tr('Open Claude Code with…'),
       enabled: store.accounts.length > 0,
       submenu: store.accounts.map((a) => ({ label: a.label, click: () => { showWindow(); send('x:open-launch', a.id); } })),
     }];
     const projects = extras.projects().filter((p) => store.find(p.accountId));
     if (projects.length) {
       items.push({
-        label: 'Projects',
+        label: tr('Projects'),
         submenu: projects.map((p) => ({
           label: `${path.basename(p.path) || p.path}  ·  ${store.find(p.accountId).label}`,
           click: () => openProject(p.path, 'new'),
@@ -220,7 +221,7 @@ function createV12(ctx) {
     return items;
   }
 
-  const trayKey = () => JSON.stringify([store.accounts.map((a) => a.id + a.label), extras.projects()]);
+  const trayKey = () => JSON.stringify([I18N.language, store.accounts.map((a) => a.id + a.label), extras.projects()]);
 
   function registerShortcut() {
     const wanted = extras.settings.quickShortcut || '';
@@ -233,7 +234,7 @@ function createV12(ctx) {
       ok = globalShortcut.register(wanted, () => { showWindow(); send('x:quick', {}); });
     } catch { ok = false; }
     if (ok) shortcut = wanted;
-    else shortcutError = 'That shortcut is taken by another app.';
+    else shortcutError = tr('That shortcut is taken by another app.');
   }
 
   // ---------- updates ----------
@@ -257,8 +258,8 @@ function createV12(ctx) {
 
   async function installUpdate() {
     const info = update.info;
-    if (!info) return { ok: false, error: 'There is no update to install.' };
-    if (!app.isPackaged) return { ok: false, error: 'Updates install only in the built app.' };
+    if (!info) return { ok: false, error: tr('There is no update to install.') };
+    if (!app.isPackaged) return { ok: false, error: tr('Updates install only in the built app.') };
     update.status = 'downloading';
     update.progress = 0;
     update.size = info.file.size || 0;
@@ -307,10 +308,10 @@ function createV12(ctx) {
     ipcMain.handle('x:secret', (_e, { name, value }) => {
       const v = String(value || '').trim();
       if (name === 'telegramToken' && v && !notifiers.validTelegram(v, extras.settings.telegramChatId || '0')) {
-        return { ok: false, error: 'That does not look like a Telegram bot token (123456:ABC…).' };
+        return { ok: false, error: tr('That does not look like a Telegram bot token (123456:ABC…).') };
       }
       if (name === 'discordWebhook' && v && !notifiers.validDiscord(v)) {
-        return { ok: false, error: 'That does not look like a Discord webhook URL.' };
+        return { ok: false, error: tr('That does not look like a Discord webhook URL.') };
       }
       try {
         extras.setSecret(name, v ? box.seal(v) : null);
@@ -322,20 +323,20 @@ function createV12(ctx) {
     });
 
     ipcMain.handle('x:test-phone', async () => {
-      const res = await sendPhone('Tally · Test message. Phone alerts work.');
-      return res.length ? res : [{ channel: 'Phone', ok: false, error: 'No channel is set up yet.' }];
+      const res = await sendPhone(tr('Tally · Test message. Phone alerts work.'));
+      return res.length ? res : [{ channel: tr('Phone'), ok: false, error: tr('No channel is set up yet.') }];
     });
 
     ipcMain.handle('x:project-set', (_e, { folder, accountId }) => {
       if (!folder) return { ok: false };
-      if (accountId && !store.find(accountId)) return { ok: false, error: 'Unknown account.' };
+      if (accountId && !store.find(accountId)) return { ok: false, error: tr('Unknown account.') };
       extras.setProject(folder, accountId || null);
       push();
       return { ok: true, state: state() };
     });
 
     ipcMain.handle('x:project-pick', async () => {
-      const r = await dialog.showOpenDialog({ title: 'Project folder', properties: ['openDirectory'] });
+      const r = await dialog.showOpenDialog({ title: tr('Project folder'), properties: ['openDirectory'] });
       return r.canceled ? null : r.filePaths[0];
     });
 

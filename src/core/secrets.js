@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { tr } = require('./i18n');
 
 const NAMES = ['anthropic-admin', 'anthropic-api', 'openai-admin', 'openrouter'];
 
@@ -31,11 +32,11 @@ class Secrets {
   }
 
   set(name, value) {
-    if (!NAMES.includes(name)) throw new Error('Unknown key');
+    if (!NAMES.includes(name)) throw new Error(tr('Unknown key'));
     const v = String(value || '').trim();
-    if (!v) throw new Error('The key is empty');
-    if (v.length > 4096 || /\s/.test(v)) throw new Error('That does not look like an API key');
-    if (!this.available()) throw new Error('Secure storage is not available on this computer, so the key was not saved');
+    if (!v) throw new Error(tr('The key is empty'));
+    if (v.length > 4096 || /\s/.test(v)) throw new Error(tr('That does not look like an API key'));
+    if (!this.available()) throw new Error(tr('Secure storage is not available on this computer, so the key was not saved'));
     const data = this.read();
     data[name] = this.safe.encryptString(v).toString('base64');
     this.write(data);

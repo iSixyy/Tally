@@ -1,6 +1,7 @@
 /* Chat: smooth scrolling, motion, pictures and message editing.
-   Rules: rows off screen are neither laid out nor painted; what repeats only changes opacity
-   and place, in steps; nothing here runs with prefers-reduced-motion. */
+   Rules: rows off screen and what is folded are neither laid out nor painted; what repeats only
+   changes opacity and place, in steps; nothing here runs with prefers-reduced-motion. A row never
+   depends on others through :has(): each letter Claude writes would check them all. */
 :root { interpolate-size: allow-keywords; }
 
 /* ---------- cost: keep layout local ---------- */
@@ -8,8 +9,8 @@
 .cp-msgs { contain: strict; will-change: scroll-position; }
 .cp-msgs > .cm-row { margin-bottom: 10px; content-visibility: auto; contain-intrinsic-size: auto 160px; }
 .cp-msgs > .cm-row:nth-last-child(-n + 3) { content-visibility: visible; }
-.cp-msgs:has(> .cp-welcome), .cp-msgs:has(> .cp-hello) { display: flex; flex-direction: column; }
-.cp-msgs:has(> .cp-welcome) > *, .cp-msgs:has(> .cp-hello) > * { margin: auto; }
+.cp-msgs.is-empty { display: flex; flex-direction: column; }
+.cp-msgs.is-empty > * { margin: auto; }
 .cf-list .cr { content-visibility: auto; contain-intrinsic-size: auto 43px; }
 .cp-composer textarea { field-sizing: content; min-height: 21px; overflow-y: auto; }
 
@@ -22,8 +23,8 @@
 .cr-tail:empty::after, .cr-tail > :last-child::after { content: ""; display: inline-block; width: calc(var(--px) * 4); height: 15px; margin-left: 4px; vertical-align: -2px; background: var(--accent); animation: caret 0.9s steps(1) infinite; }
 .cr-tail > .cr-code:last-child::after { display: none; }
 @keyframes caret { 60% { opacity: 0; } }
-.cr-tool .cr-tool-body { height: 0; overflow: hidden; visibility: hidden; transition: height 0.16s steps(4), visibility 0.16s; }
-.cr-tool.cr-open .cr-tool-body { height: auto; visibility: visible; }
+.cr-tool > .cr-tool-body { height: 0; overflow: hidden; visibility: hidden; content-visibility: hidden; transition: height 0.16s steps(4), visibility 0.16s, content-visibility 0.16s allow-discrete; }
+.cr-tool.cr-open > .cr-tool-body { height: auto; visibility: visible; content-visibility: visible; }
 
 .cp-jump { opacity: 0; pointer-events: none; translate: -50% calc(var(--px) * 4) !important; transition: opacity 0.14s steps(3), translate 0.14s steps(3); }
 .cp-jump.is-on { opacity: 1; pointer-events: auto; translate: -50% 0 !important; }
@@ -33,8 +34,8 @@
 @keyframes menuUp { from { clip-path: inset(70% 0 0 0); } to { clip-path: inset(-4px); } }
 .cp-menu.is-out { animation: menuOut 0.1s steps(2) forwards; pointer-events: none; }
 @keyframes menuOut { to { opacity: 0; } }
-.cf .cf-list { overflow: hidden; height: auto; transition: height 0.16s steps(5), visibility 0.16s; }
-.cf.shut .cf-list { height: 0; padding-block: 0; visibility: hidden; }
+.cf .cf-list { overflow: hidden; height: auto; transition: height 0.16s steps(5), visibility 0.16s, content-visibility 0.16s allow-discrete; }
+.cf.shut .cf-list { height: 0; padding-block: 0; visibility: hidden; content-visibility: hidden; }
 
 /* ---------- pictures and videos ---------- */
 .cr-gallery { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
@@ -46,7 +47,7 @@
 .cr-thumb.is-on:hover { border-color: var(--chalk-2); }
 .cr-md .cr-thumb { height: 230px; }
 .cr-md .cr-thumb img, .cr-md .cr-thumb video { max-width: min(640px, 36vw); }
-.cr-thumb[hidden], .cr-gallery:not(:has(> .cr-thumb:not([hidden]))) { display: none; }
+.cr-thumb[hidden], .cr-gallery[hidden] { display: none; }
 .cr-thumb-n { display: grid; place-items: end center; height: 100%; width: 200px; padding: 10px; font-size: 12px; color: var(--text-2); overflow: hidden; overflow-wrap: anywhere; }
 .pic-play { position: absolute; z-index: 1; left: 50%; top: 50%; display: grid; place-items: center; width: calc(var(--play, var(--px)) * 23); height: calc(var(--play, var(--px)) * 23); translate: -50% -50%; border-radius: var(--play, var(--px)); color: var(--ink); background: var(--chalk); pointer-events: none; }
 .pic-play .pi { --u: calc(var(--play, var(--px)) * 1.5); translate: var(--px) 0; }
@@ -122,9 +123,7 @@
 
 /* ---------- narrow conversations ---------- */
 .chat-pane { container: chatpane / inline-size; }
-@container chatpane (max-width: 840px) { .cp-kbd { display: none; } .cp-kbd + .cp-send { margin-left: auto; } }
 @container chatpane (max-width: 700px) {
-  .cp-chips .px-chip > .pi:first-child, .cp-est { display: none; }
   .mt-split { display: none; }
   .mt-txt { min-width: 0; }
 }
@@ -133,10 +132,6 @@
   .cp-head .cp-tools { gap: 4px; }
   .cp-act { width: 28px; }
   .cp-composer-bar { gap: 5px; }
-  .cp-chips { flex: 1 1 0; gap: 4px; }
-  .cp-chips .cp-model { flex: 0 1 auto; min-width: 0; padding: 0 7px 2px; }
-  .cp-chips .cp-model span { overflow: hidden; text-overflow: ellipsis; }
-  .cp-chips .cp-model > .pi:last-child { display: none; }
   .cp-subs > span { display: none; }
 }
 

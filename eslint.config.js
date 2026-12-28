@@ -19,7 +19,16 @@ module.exports = [
   },
   {
     files: ['src/renderer/**/*.js'],
-    languageOptions: { sourceType: 'script', globals: { ...globals.browser } },
+    languageOptions: { sourceType: 'script', globals: { ...globals.browser, I18N: 'readonly', tr: 'readonly', trn: 'readonly' } },
+  },
+  {
+    // The page loads them too, with script tags.
+    files: ['src/core/i18n.js', 'src/i18n/*.js'],
+    languageOptions: { sourceType: 'script' },
+  },
+  {
+    files: ['src/i18n/*.js'],
+    languageOptions: { globals: { I18N: 'readonly' } },
   },
   {
     files: ['src/renderer/app.js'],

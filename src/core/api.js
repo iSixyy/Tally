@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { tr, mark } = require('./i18n');
 
 const API = 'https://api.anthropic.com';
 const TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
@@ -63,9 +64,9 @@ async function request(url, opts = {}, timeoutMs = 15000) {
     }
     return body;
   } catch (e) {
-    if (e.name === 'AbortError') throw new ApiError('Request timed out', 0, 'timeout');
+    if (e.name === 'AbortError') throw new ApiError(tr('Request timed out'), 0, 'timeout');
     if (e instanceof ApiError) throw e;
-    throw new ApiError(e.message || 'Network error', 0, 'network');
+    throw new ApiError(e.message || tr('Network error'), 0, 'network');
   } finally {
     clearTimeout(timer);
   }
@@ -86,7 +87,7 @@ async function refreshTokens(configDir, creds) {
     headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
     body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: creds.refreshToken, client_id: CLIENT_ID }),
   });
-  if (!body || !body.access_token) throw new ApiError('Refresh returned no token', 0, 'refresh');
+  if (!body || !body.access_token) throw new ApiError(tr('Refresh returned no token'), 0, 'refresh');
   const tokens = {
     accessToken: body.access_token,
     refreshToken: body.refresh_token || creds.refreshToken,
@@ -96,7 +97,7 @@ async function refreshTokens(configDir, creds) {
   if (writeTokens(configDir, tokens, creds.refreshToken)) return Object.assign({}, creds, tokens);
   // Signed in again or out while renewing: what is stored now wins.
   const current = readCredentials(configDir);
-  if (!current) throw new ApiError('Not signed in', 401, 'no_credentials');
+  if (!current) throw new ApiError(tr('Not signed in'), 401, 'no_credentials');
   return current;
 }
 
@@ -107,7 +108,7 @@ async function renew(configDir, creds) {
     // Another process (Claude Code) may have refreshed in the meantime.
     const again = readCredentials(configDir);
     if (again && again.accessToken !== creds.accessToken && again.expiresAt > Date.now() + 30000) return again;
-    if (e.code === 'invalid_grant') throw new ApiError('Sign-in expired — log in again', 401, 'invalid_grant');
+    if (e.code === 'invalid_grant') throw new ApiError(tr('Sign-in expired — log in again'), 401, 'invalid_grant');
     throw e;
   }
 }
@@ -115,10 +116,10 @@ async function renew(configDir, creds) {
 // Returns a usable access token, refreshing only when the stored one has expired.
 async function getToken(configDir, { allowRefresh }) {
   let creds = readCredentials(configDir);
-  if (!creds) throw new ApiError('Not signed in', 401, 'no_credentials');
+  if (!creds) throw new ApiError(tr('Not signed in'), 401, 'no_credentials');
   const expired = creds.expiresAt && creds.expiresAt < Date.now() + 30000;
   if (expired) {
-    if (!allowRefresh || !creds.refreshToken) throw new ApiError('Session expired — open Claude Code to renew', 401, 'expired');
+    if (!allowRefresh || !creds.refreshToken) throw new ApiError(tr('Session expired — open Claude Code to renew'), 401, 'expired');
     creds = await renew(configDir, creds);
   }
   return creds;
@@ -188,16 +189,17 @@ async function fetchProfile(configDir, opts) {
   };
 }
 
+// Saved with the readings, so they stay in English; I18N.limit() translates them when shown.
 const KIND_LABELS = {
-  session: 'Current session',
+  session: mark('Current session'),
   five_hour: 'Current session',
-  weekly_all: 'Weekly · All models',
+  weekly_all: mark('Weekly · All models'),
   seven_day: 'Weekly · All models',
   weekly_opus: 'Weekly · Opus',
   seven_day_opus: 'Weekly · Opus',
   weekly_sonnet: 'Weekly · Sonnet',
   seven_day_sonnet: 'Weekly · Sonnet',
-  seven_day_oauth_apps: 'Weekly · Connected apps',
+  seven_day_oauth_apps: mark('Weekly · Connected apps'),
   seven_day_cowork: 'Weekly · Cowork',
 };
 

@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const reader = require('../../resources/code-index-reader');
+const { tr } = require('./i18n');
 
 const MAX_FILES = 20000;
 const MAX_FILE_BYTES = 512 * 1024;
@@ -154,8 +155,8 @@ function writeJson(file, data) {
 
 function validFolder(folder) {
   const abs = path.resolve(String(folder || ''));
-  if (!folder || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new Error('That folder does not exist.');
-  if (path.parse(abs).root === abs) throw new Error('Pick a project folder, not a whole drive.');
+  if (!folder || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new Error(tr('That folder does not exist.'));
+  if (path.parse(abs).root === abs) throw new Error(tr('Pick a project folder, not a whole drive.'));
   return abs;
 }
 
@@ -164,7 +165,7 @@ function validFolder(folder) {
  * @returns {Promise<{ folder, files, chunks, reused, truncated, builtAt }>}
  */
 async function build(folder, { onProgress, signal, dir = baseDir } = {}) {
-  if (!dir) throw new Error('The code index is not configured.');
+  if (!dir) throw new Error(tr('The code index is not configured.'));
   const abs = validFolder(folder);
   const prev = reader.loadIndex(dir, abs);
   const old = new Map(((prev && prev.files) || []).map((f) => [f.path, f]));
@@ -172,7 +173,7 @@ async function build(folder, { onProgress, signal, dir = baseDir } = {}) {
   const out = [];
   let reused = 0;
   for (let i = 0; i < files.length; i++) {
-    if (signal && signal.cancelled) throw new Error('Cancelled');
+    if (signal && signal.cancelled) throw new Error(tr('Cancelled'));
     const rel = files[i];
     const full = path.join(abs, rel);
     let st;
@@ -224,4 +225,4 @@ function search(folder, query, k = 8) {
   try { return reader.search(baseDir, folder, query, k); } catch { return []; }
 }
 
-module.exports = { configure, indexDir, build, remove, status, list, search, walk, parseIgnore, ignored, symbolsOf, chunksOf, MAX_FILE_BYTES };
+module.exports = { configure, indexDir, build, remove, status, list, search, walk, parseIgnore, ignored, symbolsOf, chunksOf, MAX_FILE_BYTES, ALWAYS_IGNORED, PRIVATE };

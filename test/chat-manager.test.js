@@ -71,6 +71,83 @@ function setup(t, { sessions = [] } = {}) {
   return { m, events, folder, cfg, transcript, args, until, root, list, saveSessions, ask, texts, idOf, lastArgs, promptOf };
 }
 
+test('"/" offers the project commands before a session and the ones of the session after', async (t) => {
+  const { m, folder, ask } = setup(t);
+  write(path.join(folder, '.claude', 'commands', 'deploy.md'), '---\ndescription: Deploy it\n---\n');
+  const names = async (chatId) => (await m.commands({ chatId, accountId: 'a1', folder })).map((c) => `${c.name}:${c.from}`);
+  assert.deepEqual(await names(null), ['deploy:project', 'ship:user', 'context:claude']);
+  const c = await m.create({ accountId: 'a1', folder, engine: 'cli' });
+  await ask(c.id, 'hello');
+  assert.deepEqual(await names(c.id), ['live:project', 'ship:user', 'context:claude']);
+  assert.deepEqual(await m.files({ folder, query: 'depl' }), ['.claude/commands/deploy.md']);
+  assert.deepEqual(await m.files({}), []);
+});
+
+test('what Claude Code answers to one of its own commands is shown', async (t) => {
+  const { m, folder, ask, events } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, engine: 'cli' });
+  await ask(c.id, '/context');
+  const said = events.filter((e) => e.type === 'message').map((e) => e.message);
+  assert.deepEqual(said.map((x) => [x.role, x.text]), [['user', '/context'], ['assistant', '## Context Usage']]);
+  await ask(c.id, 'NOLOGIN');
+  assert.equal(events.filter((e) => e.type === 'message').pop().message.role, 'user', 'why a request failed is not an answer');
+});
+
+test('a permission answered anywhere is told to the page', async (t) => {
+  const { m, folder, until, events } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, engine: 'cli' });
+  await m.send({ chatId: c.id, text: 'NEEDPERM' });
+  const { requestId } = await until((e) => e.type === 'permission');
+  assert.equal(m.permission({ chatId: c.id, requestId, allow: true }), true);
+  await until((e) => e.type === 'done');
+  assert.deepEqual(events.filter((e) => e.type === 'permission-answered'), [{ chatId: c.id, type: 'permission-answered', requestId, allow: true }]);
+  assert.equal(m.permission({ chatId: c.id, requestId, allow: false }), false, 'only once');
+});
+
+test('a chat says which files Claude changed, with commands and subagents too, also when it is opened again', async (t) => {
+  const { m, folder, ask, until, saveSessions } = setup(t);
+  saveSessions();
+  write(path.join(folder, 'ping.js'), "// ping\nsay('Pong!');\n");
+  write(path.join(folder, 'index.js'), 'one\ntwo\n');
+  const c = await m.create({ accountId: 'a1', folder, engine: 'cli' });
+  await ask(c.id, 'write CODE');
+  const show = (tools) => tools.map((x) => [x.id, ...(x.changes || []).map((f) => `${path.basename(f.path)} ${f.kind || 'edited'} +${f.added} -${f.removed} @${f.hunks[0].b}`)]);
+  const all = [['e1', 'ping.js edited +1 -1 @1'], ['b1', 'index.js edited +1 -1 @1', 'new.txt new +1 -0 @1'], ['a1', 'ping.js edited +1 -1 @1']];
+  // What the command and the subagent did comes a moment after their results.
+  const last = {};
+  for (const [id, , more] of all) last[id] = await until((e) => e.type === 'tool' && e.id === id && (id === 'e1' || (e.changes && (!more || e.changes.length === 2))));
+  assert.deepEqual(show(Object.values(last)), all);
+  assert.deepEqual(show((await m.open(c.id)).messages.flatMap((x) => x.tools)), all);
+  const kept = m.chats.changesFile(c.id);
+  assert.equal(fs.existsSync(kept), true);
+  m.remove(c.id);
+  assert.equal(fs.existsSync(kept), false);
+});
+
+test('what a subagent asks outlives the answer, for as long as Claude Code runs', async (t) => {
+  const { m, folder, ask, until, events } = setup(t);
+  const c = await m.create({ accountId: 'a1', folder, engine: 'cli' });
+  await ask(c.id, 'AGENTASKS');
+  const [p] = (await m.open(c.id)).pending;
+  assert.deepEqual([p.requestId, p.tool, p.agent, p.changes.map((f) => [path.basename(f.path), f.kind, f.added])], ['perm2', 'Write', 'agent7', [['agent.txt', 'new', 1]]]);
+  assert.equal(m.permission({ chatId: c.id, requestId: 'perm2', allow: true }), true);
+  const done = await until((e) => e.type === 'tool' && e.id === 'late1' && e.changes);
+  assert.deepEqual(done.changes.map((f) => [path.basename(f.path), f.kind, f.added]), [['agent.txt', 'new', 1]], 'and what it writes then is shown with it');
+  const agent = () => events.filter((e) => e.type === 'tool' && e.id === 'late1').map((e) => [e.status, e.output]);
+  const panel = () => events.filter((e) => e.type === 'subagents').map((e) => e.subagents.map((x) => x.status + (x.background ? ' in the background' : '')).join());
+  await until((e) => e.type === 'tool' && e.id === 'late1' && e.output === 'Written.');
+  assert.deepEqual([agent()[0], agent().pop()], [['background', ''], [null, 'Written.']], 'its answer takes the place of the note that it started');
+  await until((e) => e.type === 'subagents' && e.subagents[0].status === 'done');
+  assert.ok(panel().includes('running in the background'));
+  await ask(c.id, 'AGENTASKS');
+  assert.equal(events.some((e) => e.type === 'permission-cancel'), false);
+  assert.equal(panel().pop(), 'running in the background');
+  m.closeLive(c.id);
+  await until((e) => e.type === 'permission-cancel' && e.requestId === 'perm2');
+  assert.equal(panel().pop(), 'running', 'nothing runs once Claude Code is closed');
+  assert.equal(agent().pop()[0], 'stopped');
+});
+
 test('lists accounts, models and folders with Tally chats and Claude Code chats', async (t) => {
   const { m, folder } = setup(t, { sessions: [{ id: SID, title: 'Old chat', lastUsed: 5 }] });
   assert.deepEqual(m.accounts(), [{ id: 'a1', label: 'Work', plan: 'Pro', color: '#fff', status: 'ok' }]);

@@ -32,7 +32,7 @@ const ImageViewer = (() => {
     const w = it.width || 1280;
     const h = it.height || 800;
     const media = isVideo(it)
-      ? `<video playsinline preload="metadata"></video>${PLAY}<div class="iv-seek" hidden><i></i><span></span></div><p class="iv-fail" hidden>This video cannot be played here. Open it from its folder.</p>`
+      ? `<video playsinline preload="metadata"></video>${PLAY}<div class="iv-seek" hidden><i></i><span></span></div><p class="iv-fail" hidden>${tr('This video cannot be played here. Open it from its folder.')}</p>`
       : `<img alt="${esc(it.name || '')}" draggable="false" decoding="async"/>`;
     return `<div class="iv-slide" data-i="${i}" style="--ar:${(w / h).toFixed(4)};--nw:${w}px"><div class="iv-card"><div class="iv-media">${media}</div><span class="iv-go">${Pixel.icon('next')}</span></div></div>`;
   }
@@ -47,13 +47,13 @@ const ImageViewer = (() => {
     root.tabIndex = -1;
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', 'Preview');
+    root.setAttribute('aria-label', tr('Preview'));
     root.innerHTML = `<div class="iv-bg" data-iv="close"><canvas width="64" height="40"></canvas><canvas width="64" height="40"></canvas></div>
       <div class="iv-stage">${items.map(slide).join('')}</div>
       <div class="iv-bar"><span class="iv-name"></span><span class="iv-count"></span>
-        <button type="button" data-iv="copy" title="Copy picture (Ctrl+C)">${Pixel.icon('copy')}</button>
-        <button type="button" data-iv="reveal" title="Show in folder">${Pixel.icon('folder')}</button>
-        <button type="button" data-iv="close" title="Close (Esc)">${Pixel.icon('x')}</button></div>
+        <button type="button" data-iv="copy" title="${tr('Copy picture (Ctrl+C)')}">${Pixel.icon('copy')}</button>
+        <button type="button" data-iv="reveal" title="${tr('Show in folder')}">${Pixel.icon('folder')}</button>
+        <button type="button" data-iv="close" title="${tr('Close (Esc)')}">${Pixel.icon('x')}</button></div>
       ${items.length > 2 ? `<div class="iv-strip">${items.map((it, i) => `<button type="button" data-iv="go" data-i="${i}" title="${esc(it.name || '')}">${isVideo(it) ? PLAY : `<img src="${esc(it.src)}" alt="" decoding="async"/>`}</button>`).join('')}</div>` : ''}`;
     root.classList.toggle('has-strip', items.length > 2);
     document.body.appendChild(root);
@@ -137,8 +137,8 @@ const ImageViewer = (() => {
     });
     const it = st.items[st.at];
     if (it.media) tint(it.media);
-    st.root.querySelector('.iv-name').textContent = it.name || (isVideo(it) ? 'Video' : 'Picture');
-    st.root.querySelector('.iv-count').textContent = n > 1 ? `${st.at + 1} of ${n}` : '';
+    st.root.querySelector('.iv-name').textContent = it.name || (isVideo(it) ? tr('Video') : tr('Picture'));
+    st.root.querySelector('.iv-count').textContent = n > 1 ? tr('{n} of {total}', { n: st.at + 1, total: n }) : '';
     st.root.querySelector('[data-iv="reveal"]').hidden = !it.path;
     st.root.querySelector('[data-iv="copy"]').hidden = isVideo(it);
     st.root.querySelectorAll('.iv-strip button').forEach((b, k) => {
@@ -196,8 +196,8 @@ const ImageViewer = (() => {
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       const blob = await new Promise((r) => { c.toBlob(r, 'image/png'); });
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      say('Picture copied');
-    } catch { say('Could not copy the picture.'); }
+      say(tr('Picture copied'));
+    } catch { say(tr('Could not copy the picture.')); }
   }
 
   function onClick(e) {

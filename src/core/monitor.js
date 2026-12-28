@@ -7,6 +7,7 @@ const { EventEmitter } = require('events');
 const api = require('./api');
 const { LocalUsage } = require('./localUsage');
 const { clampInterval } = require('./store');
+const I18N = require('./i18n');
 
 const PROFILE_TTL = 30 * 60 * 1000;
 const ACTIVE_WINDOW = 3 * 60 * 1000;
@@ -32,6 +33,7 @@ class AccountMonitor extends EventEmitter {
     this.shareError = opts.shareError || null;
     this.sharedWith = 1; // how many tracked accounts read this same history (set by main)
     this.lastIncrease = 0;
+    this.token = null; // the sign-in of the last check, to notice when it changes
     this.timer = null;
     this.backoff = cache.backoff || 1;
     this.lastPoll = 0;
@@ -132,8 +134,7 @@ class AccountMonitor extends EventEmitter {
   }
 
   waitText() {
-    const at = new Date(this.retryAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    return `Anthropic is limiting usage checks. Next try at ${at}`;
+    return I18N.tr('Anthropic is limiting usage checks. Next try at {time}', { time: I18N.time(this.retryAt) });
   }
 
   schedule(wait = this.interval()) {
@@ -148,9 +149,10 @@ class AccountMonitor extends EventEmitter {
     const opts = { allowRefresh: !!this.settings.autoRefreshTokens };
     const dir = this.account.configDir;
     try {
-      if (!api.readCredentials(dir)) {
+      const creds = api.readCredentials(dir);
+      if (!creds) {
         this.status = 'signed_out';
-        this.error = 'Not signed in yet';
+        this.error = I18N.tr('Not signed in yet');
         return;
       }
       if (this.waitLeft() > 1000) {
@@ -158,17 +160,20 @@ class AccountMonitor extends EventEmitter {
         this.error = this.waitText();
         return;
       }
-      const prev = this.usage;
-      if (force || !this.profile || Date.now() - this.profile.fetchedAt > PROFILE_TTL) {
+      const switched = !!this.token && this.token !== creds.accessToken; // maybe to another person
+      const who = this.profile && this.profile.accountUuid;
+      if (force || switched || !this.profile || Date.now() - this.profile.fetchedAt > PROFILE_TTL) {
         try {
           this.profile = await api.fetchProfile(dir, opts);
         } catch (e) {
-          if (e.status === 401 || e.status === 429 || !this.profile) throw e;
+          if (e.status === 401 || e.status === 429 || switched || !this.profile) throw e;
         }
       }
+      const prev = this.profile.accountUuid === who ? this.usage : null;
       const usage = await api.fetchUsage(dir, opts);
       if (this.stopped) return; // removed or restarted meanwhile
       this.usage = usage;
+      this.token = (api.readCredentials(dir) || creds).accessToken; // Tally may have renewed it
       // With shared history the transcripts can't tell accounts apart, so "in use" comes
       // from this account's own limits going up between polls.
       if (prev && prev.fetchedAt && Date.now() - prev.fetchedAt < 2 * this.interval()) {
