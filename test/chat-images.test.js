@@ -3,8 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
-const { tmpDir, write } = require('./helpers');
+const { tmpDir, write, pageScript } = require('./helpers');
 const { ImageStore, resolveMedia } = require('../src/core/chat/images');
 
 test('pictures are kept once and the oldest leave when there are too many', () => {
@@ -33,8 +32,7 @@ test('only picture files on this computer are opened', () => {
 });
 
 test('zoom keeps the point under the pointer and never goes below full size', () => {
-  const file = path.join(__dirname, '..', 'src', 'renderer', 'viewer.js');
-  const V = vm.runInNewContext(fs.readFileSync(file, 'utf8') + ';ImageViewer;', { Pixel: require('../src/renderer/pixel') });
+  const V = pageScript('viewer.js', 'ImageViewer', { Pixel: require('../src/renderer/pixel') });
   const v = V.zoomAt({ z: 1, x: 0, y: 0 }, 2, 100, 50);
   assert.deepEqual([v.z, (100 - v.x) / v.z, (50 - v.y) / v.z], [2, 100, 50]);
   assert.deepEqual({ ...V.zoomAt(v, 0.1, 0, 0) }, { z: 1, x: 0, y: 0 });

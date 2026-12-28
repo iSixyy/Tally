@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { tr } = require('./i18n');
 
 const HEAD = 256 * 1024; // the first prompts are at the start; chats can be hundreds of MB
 const PROMPTS = 3;
@@ -137,7 +138,7 @@ class SemanticIndex {
   // Chats ranked by how close their summary is to the question.
   async search(query, { model, limit = 60 } = {}) {
     const d = this.load();
-    if (!d.model || d.model !== model) throw new Error('Build the search index first');
+    if (!d.model || d.model !== model) throw new Error(tr('Build the search index first'));
     const q = String(query || '').trim().slice(0, 500);
     if (!q) return [];
     const [v] = await this.embed(model, [q]);

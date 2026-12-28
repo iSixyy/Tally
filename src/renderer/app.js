@@ -6,6 +6,8 @@ const PALETTE = ['#2DA8DE', '#B29E00', '#B75D8E', '#6E7E01', '#6378D6', '#BA6924
 const SHADES = { output: '#EEF2E6', input: '#A9BAB0', cacheWrite: '#6F877D', cacheRead: '#3F574F' };
 const CHALK = '#EEF2E6'; // chat history that belongs to several accounts, so to none of their colours
 
+I18N.use(tally.language);
+
 const state = { accounts: [], settings: {}, view: 'overview', detailId: null };
 // Extension points for feature scripts loaded after this one (see v13.js): extra pages,
 // extra Settings panels and extra buttons on each Sessions row.
@@ -51,7 +53,7 @@ function acc(id) { return state.accounts.find((a) => a.id === id); }
 function privateText(a, s) { return shownEmails.has(a.id) ? String(s || '') : Fmt.maskEmail(s); }
 function emailButton(a) {
   const shown = shownEmails.has(a.id);
-  return `<button class="email-toggle" data-email="${a.id}" title="${shown ? 'Hide email' : 'Show email'}" aria-pressed="${shown}">${E(privateText(a, a.profile.email))}</button>`;
+  return `<button class="email-toggle" data-email="${a.id}" title="${shown ? tr('Hide email') : tr('Show email')}" aria-pressed="${shown}">${E(privateText(a, a.profile.email))}</button>`;
 }
 function colorFor(a, p, meter) { return Fmt.level(p, meter) || a.color; }
 const inRange = (p) => (p == null ? 0 : Math.min(100, Math.max(0, p)));
@@ -61,7 +63,7 @@ function percent(p, meter) {
   const critical = p != null && p >= ((meter && meter.critical) || 90);
   return `<span class="pct num">${critical ? ICONS.alert : ''}${p == null ? '–' : Fmt.pct(p)}<small>${p == null ? '' : '%'}</small></span>`;
 }
-const strokes = (name, p) => Pixel.tally(p, { label: E(`${name}: ${p == null ? 'no data yet' : Fmt.pct(p) + '% used'}`) });
+const strokes = (name, p) => Pixel.tally(p, { label: E(p == null ? tr('{name}: no data yet', { name }) : tr('{name}: {pct}% used', { name, pct: Fmt.pct(p) })) });
 
 // What is above zero always shows at least one block.
 function bar(p, color, tip) {
@@ -78,9 +80,12 @@ function tipHtml(title, rows, foot) {
 }
 const tipAttr = (html) => `data-tip="${E(html)}"`;
 
-function hourLabel(ts) {
-  return new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric' });
-}
+const replies = (n) => trn(n, '{n} reply', '{n} replies');
+const familyName = (name) => (name === 'Other' ? tr('Other') : name); // the families of core/localUsage.js
+const subscriptionName = (status) => ({ active: tr('active'), trialing: tr('on trial'), past_due: tr('payment due'), canceled: tr('cancelled') }[status] || status);
+const tokensText = (n) => tr('{n} tokens', { n: Fmt.tokens(n) });
+const dayTitle = (date, today) => I18N.day(date) + (today ? ` · ${tr('Today')}` : '');
+const until = (iso) => `<span data-reset="${E(iso || '')}"></span>`; // the time left, filled in by fillTimes()
 
 function hourStarts(n) {
   const now = Math.floor(Date.now() / 3600000) * 3600000;
@@ -89,19 +94,19 @@ function hourStarts(n) {
 
 function breakdownRows(d) {
   return [
-    [SHADES.output, 'Output', Fmt.tokens(d.output)],
-    [SHADES.input, 'Input', Fmt.tokens(d.input)],
-    [SHADES.cacheWrite, 'Cache write', Fmt.tokens(d.cacheWrite)],
-    [SHADES.cacheRead, 'Cache read', Fmt.tokens(d.cacheRead)],
+    [SHADES.output, tr('Output'), Fmt.tokens(d.output)],
+    [SHADES.input, tr('Input'), Fmt.tokens(d.input)],
+    [SHADES.cacheWrite, tr('Cache write'), Fmt.tokens(d.cacheWrite)],
+    [SHADES.cacheRead, tr('Cache read'), Fmt.tokens(d.cacheRead)],
   ];
 }
 
 function limitTip(name, l, color, localTokens) {
-  if (!l) return tipHtml(E(name), [], 'No data yet');
+  if (!l) return tipHtml(E(name), [], tr('No data yet'));
   const p = Math.min(100, l.percent);
-  const rows = [[color, 'Used', Fmt.pct(p) + '%'], ['#35504A', 'Remaining', Fmt.pct(Math.max(0, 100 - p)) + '%']];
-  if (localTokens != null) rows.push(['', 'Tokens in window (this PC)', Fmt.tokens(localTokens)]);
-  const foot = l.resetsAt ? `Resets ${E(Fmt.resetDay(l.resetsAt))} · in <span data-reset="${E(l.resetsAt)}"></span>` : '';
+  const rows = [[color, tr('Used'), Fmt.pct(p) + '%'], ['#35504A', tr('Remaining'), Fmt.pct(Math.max(0, 100 - p)) + '%']];
+  if (localTokens != null) rows.push(['', tr('Tokens in window (this PC)'), Fmt.tokens(localTokens)]);
+  const foot = l.resetsAt ? tr('Resets {day} · in {time}', { day: E(Fmt.resetDay(l.resetsAt)), time: until(l.resetsAt) }) : '';
   return tipHtml(E(name), rows, foot);
 }
 
@@ -109,7 +114,7 @@ function limitTip(name, l, color, localTokens) {
 function sparkline(values, color) {
   const max = Math.max(1, ...values);
   const starts = hourStarts(values.length);
-  return values.map((v, i) => `<div ${tipAttr(tipHtml(`${hourLabel(starts[i])} – ${hourLabel(starts[i] + 3600000)}`, [[color, 'Tokens', Fmt.tokens(v)]], i === values.length - 1 ? 'Current hour' : ''))}><i class="${v ? 'on' : ''}" style="--v:${v ? Math.max(12, (v / max) * 100).toFixed(1) : 0}%"></i></div>`).join('');
+  return values.map((v, i) => `<div ${tipAttr(tipHtml(`${I18N.hour(starts[i])} – ${I18N.hour(starts[i] + 3600000)}`, [[color, tr('Tokens'), Fmt.tokens(v)]], i === values.length - 1 ? tr('Current hour') : ''))}><i class="${v ? 'on' : ''}" style="--v:${v ? Math.max(12, (v / max) * 100).toFixed(1) : 0}%"></i></div>`).join('');
 }
 
 // Accounts that share chat history read the same transcripts: count their tokens once.
@@ -125,19 +130,19 @@ function historyGroups(list) {
   return [...groups.values()].map((g) => ({
     ...g,
     shared: g.accounts.length > 1,
-    label: g.accounts.length > 1 ? 'Shared history' : g.accounts[0].label,
-    labelHtml: g.accounts.length > 1 ? `Shared · ${g.accounts.map((a) => E(a.label)).join(', ')}` : E(g.accounts[0].label),
+    label: g.accounts.length > 1 ? tr('Shared history') : g.accounts[0].label,
+    labelHtml: g.accounts.length > 1 ? tr('Shared · {accounts}', { accounts: g.accounts.map((a) => E(a.label)).join(', ') }) : E(g.accounts[0].label),
     color: g.accounts.length > 1 ? CHALK : g.accounts[0].color,
   }));
 }
-const sharedTag = (a) => (a.sharedWith > 1 ? ` <span class="stag" ${tipAttr(tipHtml('Shared chat history', [], `Tokens of all ${a.sharedWith} accounts that share history — transcripts don't record which account sent each message.`))}>shared</span>` : '');
+const sharedTag = (a) => (a.sharedWith > 1 ? ` <span class="stag" ${tipAttr(tipHtml(tr('Shared chat history'), [], tr("Tokens of all {n} accounts that share history — transcripts don't record which account sent each message.", { n: a.sharedWith })))}>${tr('shared')}</span>` : '');
 
 function planBadge(a) {
   const plan = a.profile && a.profile.plan;
-  if (!plan) return a.status === 'loading' || a.status === 'ok' ? '<span class="badge">Detecting…</span>' : '';
+  if (!plan) return a.status === 'loading' || a.status === 'ok' ? `<span class="badge">${tr('Detecting…')}</span>` : '';
   return `<span class="badge ${E(plan.key)}">${E(plan.name)}</span>`;
 }
-const liveBadge = (a) => (a.active ? '<span class="badge live"><i class="dot-live"></i>Live</span>' : '');
+const liveBadge = (a) => (a.active ? `<span class="badge live"><i class="dot-live"></i>${tr('Live')}</span>` : '');
 
 function avatar(a, size) {
   return `<div class="avatar" style="--c:${a.color};color:${Fmt.inkOn(a.color)}${size ? `;width:${size}px;height:${size}px` : ''}" aria-hidden="true">${E(Fmt.initials(a.label))}</div>`;
@@ -145,17 +150,17 @@ function avatar(a, size) {
 
 function stateBlock(a) {
   const box = (icon, title, text, button = '') => `<div class="overlay-state"><div class="ico">${icon}</div><div class="txt"><b>${title}</b><span>${text}</span></div>${button}</div>`;
-  const login = `<button class="btn primary" data-act="login" data-id="${a.id}">${ICONS.key}Log in</button>`;
+  const login = `<button class="btn primary" data-act="login" data-id="${a.id}">${ICONS.key}${tr('Log in')}</button>`;
   if (a.status === 'ok' || (a.status === 'loading' && a.usage)) return '';
-  if (a.status === 'loading') return box(Pixel.counting(), 'Connecting…', 'Reading credentials and usage');
-  if (a.status === 'signed_out') return box(ICONS.key, 'Waiting for sign-in', 'Finish logging in from the terminal window.', login);
-  if (a.status === 'expired') return box(ICONS.key, 'Session expired', E(a.error || 'Log in again to resume tracking.'), login);
+  if (a.status === 'loading') return box(Pixel.counting(), tr('Connecting…'), tr('Reading credentials and usage'));
+  if (a.status === 'signed_out') return box(ICONS.key, tr('Waiting for sign-in'), tr('Finish logging in from the terminal window.'), login);
+  if (a.status === 'expired') return box(ICONS.key, tr('Session expired'), E(a.error || tr('Log in again to resume tracking.')), login);
   return '';
 }
 
 function errorLine(a) {
   if (a.status !== 'error') return '';
-  return `<div class="err-line">${ICONS.alert}<span>${E(a.error || 'Could not reach the API')} — showing last known data.</span></div>`;
+  return `<div class="err-line">${ICONS.alert}<span>${tr('{error} — showing last known data.', { error: E(a.error || tr('Could not reach the API')) })}</span></div>`;
 }
 
 // ---------- sidebar ----------
@@ -165,10 +170,10 @@ function renderSidebar() {
     const s = a.usage && a.usage.session ? a.usage.session.percent : null;
     const w = a.usage && a.usage.weekly ? a.usage.weekly.percent : null;
     const meter = a.usage && a.usage.meter;
-    const sub = a.profile && a.profile.plan ? a.profile.plan.name : a.status === 'ok' ? '' : a.status.replace('_', ' ');
+    const sub = a.profile && a.profile.plan ? a.profile.plan.name : Fmt.status(a);
     const tip = tipHtml(E(a.label), [
-      [colorFor(a, s, meter), 'Session', s == null ? '–' : Fmt.pct(s) + '%'],
-      [colorFor(a, w, meter), 'Weekly', w == null ? '–' : Fmt.pct(w) + '%'],
+      [colorFor(a, s, meter), tr('Session'), s == null ? '–' : Fmt.pct(s) + '%'],
+      [colorFor(a, w, meter), tr('Weekly'), w == null ? '–' : Fmt.pct(w) + '%'],
     ], E(a.profile && a.profile.email ? privateText(a, a.profile.email) : a.configDir));
     const here = state.view === 'detail' && state.detailId === a.id;
     const ticks = (p) => `<div style="--c:${colorFor(a, p, meter)}"><span style="--v:${inRange(p)}%${p ? ';--least:var(--px)' : ''}"></span></div>`;
@@ -184,40 +189,39 @@ function renderSidebar() {
 // The limit of an account that is closest to its end, among the ones that still count.
 function tightest(a) {
   const { session, weekly } = Fmt.currentLimits(a);
-  return [session && { name: 'session', l: session }, weekly && { name: 'week', l: weekly }].filter(Boolean)
+  return [session && { name: tr('session'), l: session }, weekly && { name: tr('week'), l: weekly }].filter(Boolean)
     .sort((x, y) => y.l.percent - x.l.percent)[0] || null;
 }
 
 // What Tally has to say, the most useful first. A click on it goes to the next one.
 function petFacts(list, groups) {
   const b = (a) => `<b>${E(a.label)}</b>`;
-  const left = (iso) => `<span data-reset="${E(iso || '')}"></span>`;
   const facts = [];
   const near = list.map((a) => ({ a, t: tightest(a) })).filter(({ a, t }) => t && Fmt.level(t.l.percent, a.usage.meter))
     .sort((x, y) => y.t.l.percent - x.t.l.percent);
   if (near.length) {
     const { a, t } = near[0];
-    facts.push(`${b(a)} has used ${Fmt.pct(t.l.percent)}% of its ${t.name}. It resets in ${left(t.l.resetsAt)}.`);
+    facts.push(tr('{account} has used {pct}% of its {limit}. It resets in {time}.', { account: b(a), pct: Fmt.pct(t.l.percent), limit: t.name, time: until(t.l.resetsAt) }));
   }
   const room = Fmt.mostHeadroom(list);
-  if (room && list.length > 1) facts.push(`${b(room.a)} has the most room: ${Fmt.pct(Math.max(0, 100 - room.p))}% left.`);
+  if (room && list.length > 1) facts.push(tr('{account} has the most room: {pct}% left.', { account: b(room.a), pct: Fmt.pct(Math.max(0, 100 - room.p)) }));
   const out = list.filter((a) => !Fmt.signedIn(a));
-  if (out.length) facts.push(out.length === 1 ? `${b(out[0])} needs you to log in again.` : `${out.length} accounts need you to log in again.`);
+  if (out.length) facts.push(trn(out.length, '{account} needs you to log in again.', '{n} accounts need you to log in again.', { account: b(out[0]) }));
   const live = list.filter((a) => a.active);
-  if (live.length) facts.push(live.length === 1 ? `${b(live[0])} is working right now.` : `${live.length} accounts are working right now.`);
+  if (live.length) facts.push(trn(live.length, '{account} is working right now.', '{n} accounts are working right now.', { account: b(live[0]) }));
   const days = groups.filter((g) => g.local).reduce((sum, g) => {
     g.local.days.forEach((d) => sum.set(d.date, (sum.get(d.date) || 0) + d.total));
     return sum;
   }, new Map());
   const [date, most] = [...days].sort((x, y) => y[1] - x[1])[0] || [];
-  if (most) facts.push(`The busiest day this week was ${new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' })}: ${Fmt.tokens(most)} tokens.`);
-  if (!near.length) facts.unshift('All quiet. No limit is close.');
+  if (most) facts.push(tr('The busiest day this week was {day}: {n} tokens.', { day: I18N.day(date, { weekday: 'long' }), n: Fmt.tokens(most) }));
+  if (!near.length) facts.unshift(tr('All quiet. No limit is close.'));
   return facts;
 }
 
 const talk = { at: 0 };
 function drawPet(list, groups) {
-  const facts = list.length ? petFacts(list, groups) : ["Hi! I'm Tally. Add an account and I'll keep count for you."];
+  const facts = list.length ? petFacts(list, groups) : [tr("Hi! I'm Tally. Add an account and I'll keep count for you.")];
   const say = $('#ovSay');
   const pet = $('#ovPet tally-pet');
   if (!say || !pet) return;
@@ -233,20 +237,20 @@ function drawPet(list, groups) {
     : !list.some((a) => a.active) && (hour >= 23 || hour < 6) ? 'sleep' : 'idle';
   if (pet.getAttribute('state') !== mood) pet.setAttribute('state', mood);
   if (pet.getAttribute('level') !== String(level ?? '')) pet.setAttribute('level', level ?? '');
-  $('#ovPet').dataset.tip = tipHtml('Tally', busiest ? [[colorFor(busiest, level, busiest.usage.meter), `${E(busiest.label)} · session`, Fmt.pct(level) + '%']] : [], 'Each lit ring on the tail is 20% of the busiest session.');
+  $('#ovPet').dataset.tip = tipHtml('Tally', busiest ? [[colorFor(busiest, level, busiest.usage.meter), tr('{account} · session', { account: E(busiest.label) }), Fmt.pct(level) + '%']] : [], tr('Each lit ring on the tail is 20% of the busiest session.'));
 }
 
 // The greeting, with Tally on the savannah at this hour of the day.
 const heroHtml = () => `<section class="hero ${ANIM}"><tally-scene></tally-scene><div class="hero-say" id="ovHead"></div>
     <div class="hero-pet"><button class="bubble" id="ovSay" data-act="petsay" aria-live="polite"></button>
-      <button class="pet-btn" id="ovPet" data-act="petsay" aria-label="Tally, the mascot. Press to hear something else"><tally-pet zoom="2"></tally-pet></button></div></section>`;
+      <button class="pet-btn" id="ovPet" data-act="petsay" aria-label="${tr('Tally, the mascot. Press to hear something else')}"><tally-pet zoom="2"></tally-pet></button></div></section>`;
 
 function renderOverview() {
   const list = state.accounts;
   if (!list.length) {
-    if (setHTML(main, `${heroHtml()}<div class="empty ${ANIM}" style="border-top:0;border-radius:0 0 var(--n2) var(--n2)"><h2>No accounts yet</h2><p>Tally looks for signed-in Claude Code folders like <span class="path">%USERPROFILE%\\.claude</span>.<br/>Add a new account or import an existing folder.</p>
-      <div class="row"><button class="btn primary" data-act="add">${ICONS.plus}Add account</button><button class="btn" data-act="discover">${ICONS.search}Scan again</button></div></div>`)) {
-      $('#ovHead').innerHTML = `<h1>${Fmt.greeting()}</h1><p>Nothing to count yet</p>`;
+    if (setHTML(main, `${heroHtml()}<div class="empty ${ANIM}" style="border-top:0;border-radius:0 0 var(--n2) var(--n2)"><h2>${tr('No accounts yet')}</h2><p>${tr('Tally looks for signed-in Claude Code folders like <span class="path">%USERPROFILE%\\.claude</span>.<br/>Add a new account or import an existing folder.')}</p>
+      <div class="row"><button class="btn primary" data-act="add">${ICONS.plus}${tr('Add account')}</button><button class="btn" data-act="discover">${ICONS.search}${tr('Scan again')}</button></div></div>`)) {
+      $('#ovHead').innerHTML = `<h1>${Fmt.greeting()}</h1><p>${tr('Nothing to count yet')}</p>`;
       $('#ovPet tally-pet').play('wave');
     }
     main.dataset.ids = '';
@@ -268,13 +272,13 @@ function renderOverview() {
     main.innerHTML = `${heroHtml()}<div class="tiles ${ANIM}" id="ovTiles"></div>
       <div class="grid" id="ovGrid">${list.map((a) => `<div class="card-slot ${ANIM}" data-slot="${a.id}"></div>`).join('')}</div>`;
   }
-  setHTML($('#ovHead'), `<h1>${Fmt.greeting()}</h1><p>${list.length} account${list.length === 1 ? '' : 's'} · ${active ? `<span class="on">${active} active now</span>` : 'no live sessions'}</p>`);
+  setHTML($('#ovHead'), `<h1>${Fmt.greeting()}</h1><p>${trn(list.length, '{n} account', '{n} accounts')} · ${active ? `<span class="on">${trn(active, '{n} active now##one', '{n} active now')}</span>` : tr('no live sessions')}</p>`);
   drawPet(list, groups);
   setHTML($('#ovTiles'), `
-      <div class="tile"><div class="k">${ICONS.cal}Tokens today</div><div class="v num">${Fmt.tokens(tokensToday)}</div><div class="h">${Fmt.tokens(tokensWeek)} this week · all accounts</div></div>
-      <div class="tile"><div class="k">${ICONS.bolt}Most headroom</div><div class="v num">${coolest ? Fmt.pct(Math.max(0, 100 - coolest.p)) + '<small>% left</small>' : '–'}</div><div class="h">${coolest ? E(coolest.a.label) : 'No data yet'}</div></div>
-      <div class="tile"><div class="k">${ICONS.gauge}Busiest session</div><div class="v num">${hottest ? Fmt.pct(hottest.usage.session.percent) + '<small>%</small>' : '–'}</div><div class="h">${hottest ? E(hottest.label) + ' · resets in <span data-reset="' + E(hottest.usage.session.resetsAt || '') + '"></span>' : 'No data yet'}</div></div>
-      <div class="tile"><div class="k">${ICONS.user}Accounts</div><div class="v num">${list.length}<small> ${ok.length} online</small></div><div class="h">${planSummary(list)}</div></div>`);
+      <div class="tile"><div class="k">${ICONS.cal}${tr('Tokens today')}</div><div class="v num">${Fmt.tokens(tokensToday)}</div><div class="h">${tr('{n} this week · all accounts', { n: Fmt.tokens(tokensWeek) })}</div></div>
+      <div class="tile"><div class="k">${ICONS.bolt}${tr('Most headroom')}</div><div class="v num">${coolest ? Fmt.pct(Math.max(0, 100 - coolest.p)) + `<small>${tr('% left')}</small>` : '–'}</div><div class="h">${coolest ? E(coolest.a.label) : tr('No data yet')}</div></div>
+      <div class="tile"><div class="k">${ICONS.gauge}${tr('Busiest session')}</div><div class="v num">${hottest ? Fmt.pct(hottest.usage.session.percent) + '<small>%</small>' : '–'}</div><div class="h">${hottest ? tr('{account} · resets in {time}', { account: E(hottest.label), time: until(hottest.usage.session.resetsAt) }) : tr('No data yet')}</div></div>
+      <div class="tile"><div class="k">${ICONS.user}${tr('Accounts')}</div><div class="v num">${list.length}<small> ${tr('{n} online', { n: ok.length })}</small></div><div class="h">${planSummary(list)}</div></div>`);
   for (const a of list) setHTML(main.querySelector(`[data-slot="${a.id}"]`), card(a));
 }
 
@@ -285,7 +289,7 @@ function planSummary(list) {
     if (n) counts[n] = (counts[n] || 0) + 1;
   }
   const parts = Object.entries(counts).map(([k, v]) => `${v}× ${E(k)}`);
-  return parts.length ? parts.join(' · ') : 'Detecting plans…';
+  return parts.length ? parts.join(' · ') : tr('Detecting plans…');
 }
 
 // One limit on a card: its strokes (each one is 5%), the number and when it starts again.
@@ -295,12 +299,12 @@ function limitMeter(a, name, longName, l, tokens) {
   const color = colorFor(a, p, meter);
   return `<div class="meter" style="--c:${color}" ${tipAttr(limitTip(longName, l, color, tokens))}>
       <div class="meter-top"><span class="t">${name}</span>${percent(p, meter)}</div>${strokes(name, p)}
-      <div class="meter-foot"><div>Resets in <b data-reset="${E((l && l.resetsAt) || '')}"></b></div><div>${tokens != null ? Fmt.tokens(tokens) + ' tokens' + sharedTag(a) : '&nbsp;'}</div></div></div>`;
+      <div class="meter-foot"><div>${tr('Resets in {time}', { time: `<b data-reset="${E((l && l.resetsAt) || '')}"></b>` })}</div><div>${tokens != null ? tokensText(tokens) + sharedTag(a) : '&nbsp;'}</div></div></div>`;
 }
 
 function limitBar(a, l) {
   const color = colorFor(a, l.percent, a.usage.meter);
-  return `<div class="bar-row"><div class="top"><span>${E(l.label)}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, color, limitTip(l.label, l, color))}</div>`;
+  return `<div class="bar-row"><div class="top"><span>${E(I18N.limit(l.label))}</span><b class="num">${Fmt.pct(l.percent)}%</b></div>${bar(l.percent, color, limitTip(I18N.limit(l.label), l, color))}</div>`;
 }
 
 function card(a) {
@@ -311,7 +315,7 @@ function card(a) {
   const email = a.profile && a.profile.email ? emailButton(a) : E(a.configDir);
   const body = stateBlock(a) || `
     ${errorLine(a)}
-    <div class="meters">${limitMeter(a, 'Session', 'Current session · 5h', s, a.local && a.local.session.total)}${limitMeter(a, 'Weekly', 'Weekly · all models', w, a.local && a.local.week.total)}</div>
+    <div class="meters">${limitMeter(a, tr('Session'), tr('Current session · 5h'), s, a.local && a.local.session.total)}${limitMeter(a, tr('Weekly'), tr('Weekly · all models'), w, a.local && a.local.week.total)}</div>
     ${others.length ? `<div class="bars">${others.map((l) => limitBar(a, l)).join('')}</div>` : ''}`;
   return `<div class="card" style="--c:${a.color}" data-open="${a.id}">
     <div class="card-head">${avatar(a)}
@@ -320,11 +324,11 @@ function card(a) {
     </div>
     ${body}
     <div class="card-foot">
-      <div class="foot-stat">Today<b class="num">${a.local ? Fmt.tokens(a.local.today.total) : '–'}</b></div>
+      <div class="foot-stat">${tr('Today')}<b class="num">${a.local ? Fmt.tokens(a.local.today.total) : '–'}</b></div>
       <div class="spark" style="--c:${a.color}">${a.local ? sparkline(a.local.hours, a.color) : ''}</div>
       <div class="card-actions">
-        <button class="icon-btn" title="Open Claude Code with this account" aria-label="Open Claude Code with ${E(a.label)}" data-act="terminal" data-id="${a.id}">${ICONS.terminal}</button>
-        <button class="icon-btn" title="Refresh now" aria-label="Refresh ${E(a.label)}" data-act="refresh" data-id="${a.id}">${ICONS.refresh}</button>
+        <button class="icon-btn" title="${tr('Open Claude Code with this account')}" aria-label="${tr('Open Claude Code with {account}', { account: E(a.label) })}" data-act="terminal" data-id="${a.id}">${ICONS.terminal}</button>
+        <button class="icon-btn" title="${tr('Refresh now')}" aria-label="${tr('Refresh {account}', { account: E(a.label) })}" data-act="refresh" data-id="${a.id}">${ICONS.refresh}</button>
       </div>
     </div>
   </div>`;
@@ -337,7 +341,7 @@ function renderDetail(full) {
   if (full || !$('#detailStats')) {
     main._html = null;
     main.innerHTML = `
-      <button class="back" data-act="back">${ICONS.back}All accounts</button>
+      <button class="back" data-act="back">${ICONS.back}${tr('All accounts')}</button>
       <div class="page-head" id="detailHead"></div>
       <div class="detail-grid">
         <div class="detail-main"><tally-pet class="detail-pet" pose="peek"></tally-pet><div id="detailStats"></div></div>
@@ -352,10 +356,10 @@ function renderDetail(full) {
   const w = u && u.weekly;
   setHTML($('#detailHead'), `<div class="detail-id">${avatar(a)}
       <div><h1>${E(a.label)} ${planBadge(a)}${liveBadge(a)}</h1>
-      <p>${a.profile && a.profile.email ? emailButton(a) : 'Not signed in'}${a.profile && a.profile.orgName ? ' · ' + E(privateText(a, a.profile.orgName)) : ''}</p></div></div>
+      <p>${a.profile && a.profile.email ? emailButton(a) : tr('Not signed in')}${a.profile && a.profile.orgName ? ' · ' + E(privateText(a, a.profile.orgName)) : ''}</p></div></div>
     <div class="detail-go">
-      <button class="btn" data-act="refresh" data-id="${a.id}">${ICONS.refresh}Refresh</button>
-      <button class="btn primary" data-act="terminal" data-id="${a.id}">${ICONS.terminal}Open Claude Code</button>
+      <button class="btn" data-act="refresh" data-id="${a.id}">${ICONS.refresh}${tr('Refresh')}</button>
+      <button class="btn primary" data-act="terminal" data-id="${a.id}">${ICONS.terminal}${tr('Open Claude Code')}</button>
     </div>`);
   const pet = $('.detail-pet');
   const tight = tightest(a);
@@ -370,83 +374,82 @@ function renderDetail(full) {
     const p = l ? l.percent : null;
     const color = colorFor(a, p, u && u.meter);
     return `<div class="limit" style="--c:${color}" ${tipAttr(limitTip(name, l, color, tokens))}><span class="t">${name}</span>${percent(p, u && u.meter)}${strokes(name, p)}
-        <div class="hint">${note}${tokens != null ? `<br/>${Fmt.tokens(tokens)} tokens on this PC` : ''}</div></div>`;
+        <div class="hint">${note}${tokens != null ? `<br/>${tr('{n} tokens on this PC', { n: Fmt.tokens(tokens) })}` : ''}</div></div>`;
   };
   setHTML($('#detailStats'), `
     ${stateBlock(a) ? `<div class="panel">${stateBlock(a)}</div>` : ''}
     ${a.status === 'error' ? `<div class="panel">${errorLine(a)}</div>` : ''}
     <div class="panel">
-      <h3>Plan limits <span>updated <span data-ago="${(u && u.fetchedAt) || ''}"></span></span></h3>
+      <h3>${tr('Plan limits <span>updated {time}</span>', { time: `<span data-ago="${(u && u.fetchedAt) || ''}"></span>` })}</h3>
       <div class="limits">
-        ${limitRow('Current session', s, L && L.session.total, `Resets in <span data-reset="${E((s && s.resetsAt) || '')}"></span>`)}
-        ${limitRow('Weekly', w, L && L.week.total, w && w.resetsAt ? 'Resets ' + E(Fmt.resetDay(w.resetsAt)) : '—')}
-        ${(u ? u.limits.filter((l) => l !== s && l !== w) : []).map((l) => `<div>${limitBar(a, l)}<div class="hint" style="margin:5px 0 0">Resets in <span data-reset="${E(l.resetsAt || '')}"></span></div></div>`).join('')
-          || `<div class="hint" style="margin:0">${u ? 'No model-specific weekly limits on this plan.' : 'No limit data yet.'} Session window: 5 hours from your first message. Weekly window: 7 days.</div>`}
-        ${u && u.extra ? `<div class="bar-row"><div class="top"><span>Extra usage</span><b class="num">${u.extra.used != null ? u.extra.used.toFixed(2) : '–'} / ${u.extra.limit != null ? u.extra.limit.toFixed(2) : '∞'} ${E(u.extra.currency)}</b></div>${bar(u.extra.percent, a.color)}</div>` : ''}
+        ${limitRow(tr('Current session'), s, L && L.session.total, tr('Resets in {time}', { time: until(s && s.resetsAt) }))}
+        ${limitRow(tr('Weekly'), w, L && L.week.total, w && w.resetsAt ? tr('Resets {day}', { day: E(Fmt.resetDay(w.resetsAt)) }) : '—')}
+        ${(u ? u.limits.filter((l) => l !== s && l !== w) : []).map((l) => `<div>${limitBar(a, l)}<div class="hint" style="margin:5px 0 0">${tr('Resets in {time}', { time: until(l.resetsAt) })}</div></div>`).join('')
+          || `<div class="hint" style="margin:0">${tr('{limits} Session window: 5 hours from your first message. Weekly window: 7 days.', { limits: u ? tr('No model-specific weekly limits on this plan.') : tr('No limit data yet.') })}</div>`}
+        ${u && u.extra ? `<div class="bar-row"><div class="top"><span>${tr('Extra usage')}</span><b class="num">${u.extra.used != null ? I18N.number(u.extra.used, 2) : '–'} / ${u.extra.limit != null ? I18N.number(u.extra.limit, 2) : '∞'} ${E(u.extra.currency)}</b></div>${bar(u.extra.percent, a.color)}</div>` : ''}
       </div>
     </div>
     <div class="panel">
-      <h3>Local activity · last 7 days <span>${a.sharedWith > 1 ? `shared history · ${a.sharedWith} accounts` : "from this machine's Claude Code logs"}</span></h3>
+      <h3>${tr('Local activity · last 7 days')} <span>${a.sharedWith > 1 ? tr('shared history · {n} accounts', { n: a.sharedWith }) : tr("from this machine's Claude Code logs")}</span></h3>
       <div class="chart">${days.map((d) => {
-        const title = new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-        const tip = tipHtml(title + (d.date === todayStr ? ' · Today' : ''), breakdownRows(d), `<b>${Fmt.tokens(d.total)}</b> tokens · ${d.messages} replies`);
+        const tip = tipHtml(dayTitle(d.date, d.date === todayStr), breakdownRows(d), `${tr('{n} tokens', { n: `<b>${Fmt.tokens(d.total)}</b>` })} · ${replies(d.messages)}`);
         return `<div class="col ${d.date === todayStr ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${d.total ? Fmt.tokens(d.total) : ''}</div><div class="stack" style="--v:${((d.total / dayMax) * 100).toFixed(1)}%;background:${d.total ? a.color : 'var(--line)'}"></div><div class="lbl">${Fmt.dayLabel(d.date)}</div></div>`;
       }).join('')}</div>
-      <div class="legend"><span>Week so far: <b class="num">${L ? Fmt.tokens(L.week.output) : '–'}</b> output · <b class="num">${L ? Fmt.tokens(L.week.input + L.week.cacheWrite) : '–'}</b> input + cache write · <b class="num">${L ? Fmt.tokens(L.week.cacheRead) : '–'}</b> cache read</span></div>
+      <div class="legend"><span>${tr('Week so far: {output} output · {cacheWrite} input + cache write · {cacheRead} cache read', { output: `<b class="num">${L ? Fmt.tokens(L.week.output) : '–'}</b>`, cacheWrite: `<b class="num">${L ? Fmt.tokens(L.week.input + L.week.cacheWrite) : '–'}</b>`, cacheRead: `<b class="num">${L ? Fmt.tokens(L.week.cacheRead) : '–'}</b>` })}</span></div>
     </div>
     <div class="panel">
-      <h3>Last 24 hours <span>${L ? Fmt.tokens(L.hours.reduce((x, y) => x + y, 0)) + ' tokens' : ''}</span></h3>
-      ${L ? hourChart(L.hours, a.color) : '<div class="hint">No local activity yet.</div>'}
+      <h3>${tr('Last 24 hours')} <span>${L ? tokensText(L.hours.reduce((x, y) => x + y, 0)) : ''}</span></h3>
+      ${L ? hourChart(L.hours, a.color) : `<div class="hint">${tr('No local activity yet.')}</div>`}
     </div>
     <div class="panel">
-      <h3>This week by model <span>${L ? L.week.messages + ' replies' : ''}</span></h3>
+      <h3>${tr('This week by model')} <span>${L ? replies(L.week.messages) : ''}</span></h3>
       ${L && Object.keys(L.models).length ? Object.entries(L.models).sort((x, y) => y[1].total - x[1].total).map(([m, v]) => `
-        <div class="bar-row" style="margin-bottom:12px"><div class="top"><span>${E(m)}</span><b class="num">${Fmt.tokens(v.total)} · ${v.messages} replies</b></div>${bar((v.total / Math.max(1, L.week.total)) * 100, a.color,
-          tipHtml(E(m) + ' · this week', breakdownRows(v), `${Fmt.pct((v.total / Math.max(1, L.week.total)) * 100)}% of the week's tokens · ${v.messages} replies`))}</div>`).join('') : '<div class="hint">No local activity this week.</div>'}
+        <div class="bar-row" style="margin-bottom:12px"><div class="top"><span>${E(familyName(m))}</span><b class="num">${Fmt.tokens(v.total)} · ${replies(v.messages)}</b></div>${bar((v.total / Math.max(1, L.week.total)) * 100, a.color,
+          tipHtml(`${E(familyName(m))} · ${tr('this week')}`, breakdownRows(v), `${tr("{pct}% of the week's tokens", { pct: Fmt.pct((v.total / Math.max(1, L.week.total)) * 100) })} · ${replies(v.messages)}`))}</div>`).join('') : `<div class="hint">${tr('No local activity this week.')}</div>`}
     </div>`);
 
-  setHTML($('#detailInfo'), `<h3>Details</h3>
+  setHTML($('#detailInfo'), `<h3>${tr('Details')}</h3>
     <dl class="kv">
-      <dt>Plan</dt><dd>${a.profile && a.profile.plan ? E(a.profile.plan.name) : '—'}</dd>
-      <dt>Subscription</dt><dd>${a.profile && a.profile.plan && a.profile.plan.status ? E(a.profile.plan.status) : '—'}</dd>
-      <dt>Rate-limit tier</dt><dd>${a.profile && a.profile.plan && a.profile.plan.tier ? E(a.profile.plan.tier) : '—'}</dd>
-      <dt>Session tokens</dt><dd class="num">${L ? Fmt.tokens(L.session.total) : '–'}</dd>
-      <dt>Week tokens</dt><dd class="num">${L ? Fmt.tokens(L.week.total) : '–'}</dd>
-      <dt>Output this week</dt><dd class="num">${L ? Fmt.tokens(L.week.output) : '–'}</dd>
-      <dt>Last activity</dt><dd>${L && L.lastActivity ? `<span data-ago="${L.lastActivity}"></span>` : '—'}</dd>
-      <dt>Chat history</dt><dd>${historyLabel(a)}</dd>
+      <dt>${tr('Plan')}</dt><dd>${a.profile && a.profile.plan ? E(a.profile.plan.name) : '—'}</dd>
+      <dt>${tr('Subscription')}</dt><dd>${a.profile && a.profile.plan && a.profile.plan.status ? E(subscriptionName(a.profile.plan.status)) : '—'}</dd>
+      <dt>${tr('Rate-limit tier')}</dt><dd>${a.profile && a.profile.plan && a.profile.plan.tier ? E(a.profile.plan.tier) : '—'}</dd>
+      <dt>${tr('Session tokens')}</dt><dd class="num">${L ? Fmt.tokens(L.session.total) : '–'}</dd>
+      <dt>${tr('Week tokens')}</dt><dd class="num">${L ? Fmt.tokens(L.week.total) : '–'}</dd>
+      <dt>${tr('Output this week')}</dt><dd class="num">${L ? Fmt.tokens(L.week.output) : '–'}</dd>
+      <dt>${tr('Last activity')}</dt><dd>${L && L.lastActivity ? `<span data-ago="${L.lastActivity}"></span>` : '—'}</dd>
+      <dt>${tr('Chat history')}</dt><dd>${historyLabel(a)}</dd>
     </dl>
-    <div class="field" style="margin:16px 0 0"><label>Config folder</label><div class="path">${E(a.configDir)}</div></div>`);
+    <div class="field" style="margin:16px 0 0"><label>${tr('Config folder')}</label><div class="path">${E(a.configDir)}</div></div>`);
 }
 
 function hourChart(values, color) {
   const starts = hourStarts(values.length);
   const max = Math.max(1, ...values);
   return `<div class="chart hours">${values.map((v, i) => {
-    const tip = tipHtml(`${hourLabel(starts[i])} – ${hourLabel(starts[i] + 3600000)}${i === values.length - 1 ? ' · now' : ''}`, [[color, 'Tokens', Fmt.tokens(v)]]);
-    const lbl = i % 6 === 0 || i === values.length - 1 ? hourLabel(starts[i]) : '';
+    const tip = tipHtml(`${I18N.hour(starts[i])} – ${I18N.hour(starts[i] + 3600000)}${i === values.length - 1 ? ` · ${tr('now')}` : ''}`, [[color, tr('Tokens'), Fmt.tokens(v)]]);
+    const lbl = i % 6 === 0 || i === values.length - 1 ? I18N.hour(starts[i]) : '';
     return `<div class="col ${i === values.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="stack" style="--v:${v ? Math.max(4, (v / max) * 100).toFixed(1) : 0}%;background:${v ? color : 'var(--line)'}"></div><div class="lbl">${lbl}</div></div>`;
   }).join('')}</div>`;
 }
 
 function historyLabel(a) {
-  if (a.shareError) return `<span class="bad" ${tipAttr(tipHtml('Could not link history', [], E(a.shareError)))}>Not linked</span>`;
-  if (a.history === 'hub') return a.sharedWith > 1 ? 'Shared · main copy' : 'Main copy';
-  if (a.history === 'shared') return 'Shared';
-  return 'Separate';
+  if (a.shareError) return `<span class="bad" ${tipAttr(tipHtml(tr('Could not link history'), [], E(a.shareError)))}>${tr('Not linked')}</span>`;
+  if (a.history === 'hub') return a.sharedWith > 1 ? tr('Shared · main copy') : tr('Main copy');
+  if (a.history === 'shared') return tr('Shared');
+  return tr('Separate');
 }
 
 function accountForm(a) {
-  return `<h3>Account settings</h3>
-    <div class="field"><label for="fLabel">Name</label><input class="input" id="fLabel" value="${E(a.label)}" maxlength="40"/></div>
-    <div class="field"><label>Color</label><div class="swatches">${PALETTE.map((c, i) => `<button class="swatch ${c.toLowerCase() === String(a.color).toLowerCase() ? 'on' : ''}" style="background:${c}" data-color="${c}" aria-label="Color ${i + 1}"></button>`).join('')}</div></div>
-    <div class="field"><label for="fWork">Default folder (pre-selected when opening Claude Code)</label><div class="row-inline"><input class="input" id="fWork" value="${E(a.workDir || '')}" placeholder="Most recent folder"/><button class="btn" data-act="pickwork" aria-label="Choose a folder">${ICONS.folder}</button></div></div>
-    <div class="field"><label for="fNotes">Notes / context</label><textarea class="input" id="fNotes" placeholder="What is this account used for?">${E(a.notes || '')}</textarea></div>
+  return `<h3>${tr('Account settings')}</h3>
+    <div class="field"><label for="fLabel">${tr('Name')}</label><input class="input" id="fLabel" value="${E(a.label)}" maxlength="40"/></div>
+    <div class="field"><label>${tr('Color')}</label><div class="swatches">${PALETTE.map((c, i) => `<button class="swatch ${c.toLowerCase() === String(a.color).toLowerCase() ? 'on' : ''}" style="background:${c}" data-color="${c}" aria-label="${tr('Color {n}', { n: i + 1 })}"></button>`).join('')}</div></div>
+    <div class="field"><label for="fWork">${tr('Default folder (pre-selected when opening Claude Code)')}</label><div class="row-inline"><input class="input" id="fWork" value="${E(a.workDir || '')}" placeholder="${tr('Most recent folder')}"/><button class="btn" data-act="pickwork" aria-label="${tr('Choose a folder')}">${ICONS.folder}</button></div></div>
+    <div class="field"><label for="fNotes">${tr('Notes / context')}</label><textarea class="input" id="fNotes" placeholder="${tr('What is this account used for?')}">${E(a.notes || '')}</textarea></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn primary" data-act="save" data-id="${a.id}">Save</button>
-      <button class="btn" data-act="folder" data-id="${a.id}">${ICONS.folder}Open folder</button>
-      <button class="btn" data-act="login" data-id="${a.id}">${ICONS.key}Re-login</button>
-      <button class="btn danger" data-act="remove" data-id="${a.id}" style="margin-left:auto">Remove</button>
+      <button class="btn primary" data-act="save" data-id="${a.id}">${tr('Save')}</button>
+      <button class="btn" data-act="folder" data-id="${a.id}">${ICONS.folder}${tr('Open folder')}</button>
+      <button class="btn" data-act="login" data-id="${a.id}">${ICONS.key}${tr('Re-login')}</button>
+      <button class="btn danger" data-act="remove" data-id="${a.id}" style="margin-left:auto">${tr('Remove')}</button>
     </div>`;
 }
 
@@ -481,10 +484,9 @@ function renderActivity(full) {
     }).join('');
     const rows = groups.map((g) => {
       const d = dayOf(g, date);
-      return [g.color, g.labelHtml, `${Fmt.tokens(d ? d.total : 0)} · ${d ? d.messages : 0} replies`];
+      return [g.color, g.labelHtml, `${Fmt.tokens(d ? d.total : 0)} · ${replies(d ? d.messages : 0)}`];
     });
-    const title = new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-    const tip = tipHtml(title + (i === days.length - 1 ? ' · Today' : ''), rows, `<b>${Fmt.tokens(totals[i])}</b> tokens total`);
+    const tip = tipHtml(dayTitle(date, i === days.length - 1), rows, `${tr('{n} tokens total', { n: `<b>${Fmt.tokens(totals[i])}</b>` })}`);
     return `<div class="col ${i === days.length - 1 ? 'today' : ''}" ${tipAttr(tip)}><div class="cv num">${totals[i] ? Fmt.tokens(totals[i]) : ''}</div><div class="stack" style="--v:${((totals[i] / max) * 100).toFixed(1)}%${totals[i] ? '' : ';background:var(--line)'}">${segs}</div><div class="lbl">${Fmt.dayLabel(date)}</div></div>`;
   }).join('');
   const weekTotal = totals.reduce((s, t) => s + t, 0);
@@ -492,13 +494,13 @@ function renderActivity(full) {
   // Each panel has its own slot, so a live update only touches the one that changed.
   if (full || !$('#actChart')) {
     main._html = null;
-    main.innerHTML = `<div class="page-head"><div><h1>Activity</h1><p>Token activity recorded by Claude Code on this machine, per account.</p></div></div>
+    main.innerHTML = `<div class="page-head"><div><h1>${tr('Activity')}</h1><p>${tr('Token activity recorded by Claude Code on this machine, per account.')}</p></div></div>
       <div class="panel ${ANIM}" id="actChart"></div><div class="panel ${ANIM}" id="actSavings"></div><div class="panel ${ANIM}" id="actTable"></div>`;
   }
-  setHTML($('#actChart'), `<h3>Last 7 days · all accounts <span>${Fmt.tokens(weekTotal)} tokens</span></h3>${chart ? `<div class="chart-with"><div class="chart">${chart}</div>
-      <div class="legend">${groups.map((g) => `<span><i style="background:${g.color}"></i>${g.labelHtml}<b class="num">${Fmt.tokens(g.local.days.reduce((s, d) => s + d.total, 0))}</b></span>`).join('')}</div></div>` : '<div class="hint" style="margin:0">No activity yet.</div>'}`);
+  setHTML($('#actChart'), `<h3>${tr('Last 7 days · all accounts <span>{n} tokens</span>', { n: Fmt.tokens(weekTotal) })}</h3>${chart ? `<div class="chart-with"><div class="chart">${chart}</div>
+      <div class="legend">${groups.map((g) => `<span><i style="background:${g.color}"></i>${g.labelHtml}<b class="num">${Fmt.tokens(g.local.days.reduce((s, d) => s + d.total, 0))}</b></span>`).join('')}</div></div>` : `<div class="hint" style="margin:0">${tr('No activity yet.')}</div>`}`);
   SavingsUI.draw($('#actSavings'), groups.map((g) => g.local));
-  setHTML($('#actTable'), `<table class="table"><thead><tr><th>Account</th><th>Plan</th><th class="r">Session</th><th class="r">Weekly</th><th class="r">Today</th><th class="r">This week</th><th class="r">Replies</th><th class="r">Last active</th></tr></thead><tbody>${rows}</tbody></table>`);
+  setHTML($('#actTable'), `<table class="table"><thead><tr><th>${tr('Account')}</th><th>${tr('Plan')}</th><th class="r">${tr('Session')}</th><th class="r">${tr('Weekly')}</th><th class="r">${tr('Today')}</th><th class="r">${tr('This week')}</th><th class="r">${tr('Replies')}</th><th class="r">${tr('Last active')}</th></tr></thead><tbody>${rows}</tbody></table>`);
 }
 
 // ---------- sessions ----------
@@ -525,10 +527,10 @@ function setSessionFilter(text) {
 function renderSessions(full) {
   if (full || !$('#sessList')) {
     main._html = null;
-    main.innerHTML = `<div class="page-head"><div><h1>Sessions</h1><p>Your saved chats. Continue any of them with the account you choose.</p></div></div>
-      <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="Search by name or folder…" value="${E(sess.filter)}"/>
-          <button class="icon-btn" id="sessClear" title="Clear search" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.x}</button></div>
-        ${Hub.sessionsToolbar()}<button class="btn" data-act="sessexport" title="Save the listed chats as a .txt">${ICONS.export}Export</button></div>
+    main.innerHTML = `<div class="page-head"><div><h1>${tr('Sessions')}</h1><p>${tr('Your saved chats. Continue any of them with the account you choose.')}</p></div></div>
+      <div class="row-inline ${ANIM}"><div class="search"><input class="input" id="sessFilter" placeholder="${tr('Search by name or folder…')}" value="${E(sess.filter)}"/>
+          <button class="icon-btn" id="sessClear" title="${tr('Clear search')}" data-act="sessclear" ${sess.filter ? '' : 'hidden'}>${ICONS.x}</button></div>
+        ${Hub.sessionsToolbar()}<button class="btn" data-act="sessexport" title="${tr('Save the listed chats as a .txt')}">${ICONS.export}${tr('Export')}</button></div>
       <div id="hubSmartInfo"></div><div id="sessList" class="${ANIM}"></div>`;
     Hub.drawSmartInfo();
     $('#sessFilter').oninput = (e) => setSessionFilter(e.target.value);
@@ -537,26 +539,27 @@ function renderSessions(full) {
   renderSessionList();
 }
 
-const copyLine = (s, what, text) => `<span class="sess-line"><span class="path">${E(text)}</span><button class="icon-btn sess-copy" title="Copy ${what}" data-act="${what === 'folder' ? 'sesscopyfolder' : 'sesscopycommand'}" data-id="${s.id}">${ICONS.copy}</button></span>`;
+const copyLine = (s, what, text) => `<span class="sess-line"><span class="path">${E(text)}</span><button class="icon-btn sess-copy" title="${what === 'folder' ? tr('Copy folder') : tr('Copy command')}" data-act="${what === 'folder' ? 'sesscopyfolder' : 'sesscopycommand'}" data-id="${s.id}">${ICONS.copy}</button></span>`;
 
 // Whose chat it is, and if it is a copy, unless it took the place of its original.
 function ownerTag(s, replaces) {
   const a = acc(s.ownerId);
-  const text = [s.copyOf && !replaces ? 'Copy' : '', a ? a.label : s.ownerGone ? 'Account not in Tally' : ''].filter(Boolean).join(' · ');
+  const text = [s.copyOf && !replaces ? tr('Copy##a copy') : '', a ? a.label : s.ownerGone ? tr('Account not in Tally') : ''].filter(Boolean).join(' · ');
   return text ? `<em class="sess-owner"${a ? ` style="--c:${E(a.color)}"` : ''}>${E(text)}</em>` : '';
 }
 
 function sessionRow(s, { indent = false, earlier = 0 } = {}) {
   const by = s.open && acc(s.open.accountId);
   const right = s.open
-    ? `<span class="badge live"><i class="dot-live"></i>${by ? E(by.label) : 'Open'}${s.open.status === 'busy' ? ' · working' : ''}</span>`
-    : s.folderExists ? `<button class="btn" data-act="sesscontinue" data-id="${s.id}">${ICONS.terminal}Continue</button>`
-      : '<span class="hint" style="margin:0">Folder not found</span>';
+    ? `<span class="badge live"><i class="dot-live"></i>${by ? E(by.label) : tr('Open##is open')}${s.open.status === 'busy' ? ` · ${tr('working')}` : ''}</span>`
+    : s.folderExists ? `<button class="btn" data-act="sesscontinue" data-id="${s.id}">${ICONS.terminal}${tr('Continue')}</button>`
+      : `<span class="hint" style="margin:0">${tr('Folder not found')}</span>`;
   const shown = sess.expanded.has(s.id);
-  const toggle = earlier ? `<button class="sess-earlier" data-act="sessearlier" data-id="${s.id}">${shown ? 'Hide' : 'Show'} ${earlier} earlier version${earlier === 1 ? '' : 's'}</button>` : '';
+  const earlierText = shown ? trn(earlier, 'Hide {n} earlier version', 'Hide {n} earlier versions') : trn(earlier, 'Show {n} earlier version', 'Show {n} earlier versions');
+  const toggle = earlier ? `<button class="sess-earlier" data-act="sessearlier" data-id="${s.id}">${earlierText}</button>` : '';
   return `<div class="sess-row ${indent ? 'copy' : ''}">
     <span class="fi">${ICONS.chat}</span>
-    <div class="fm"><b><span class="sess-title">${E(sessionTitle(s))}</span>${ownerTag(s, earlier > 0)}<button class="icon-btn sess-edit" title="Rename" data-act="sessrename" data-id="${s.id}">${ICONS.edit}</button></b>${copyLine(s, 'folder', s.folder)}${copyLine(s, 'command', s.command)}${toggle}</div>
+    <div class="fm"><b><span class="sess-title">${E(sessionTitle(s))}</span>${ownerTag(s, earlier > 0)}<button class="icon-btn sess-edit" title="${tr('Rename')}" data-act="sessrename" data-id="${s.id}">${ICONS.edit}</button></b>${copyLine(s, 'folder', s.folder)}${copyLine(s, 'command', s.command)}${toggle}</div>
     <span class="fs">${Fmt.ago(s.lastUsed)}<br/>${Fmt.bytes(s.size)}</span>
     <div class="sess-go">${TallyExt.sessionActions.map((fn) => fn(s)).join('')}${right}</div>
   </div>`;
@@ -580,25 +583,25 @@ function groupRows(g) {
 }
 
 async function copySession(id, what) {
-  if (!await tally.copySession(id, what)) toast('That chat no longer exists.');
+  if (!await tally.copySession(id, what)) toast(tr('That chat no longer exists.'));
   else {
     const s = (sess.list || []).find((x) => x.id === id);
-    if (what === 'folder') toast('Folder copied');
-    else if (s && s.configDir) toast(`Command copied. Run it in the folder of the chat, with CLAUDE_CONFIG_DIR set to ${s.configDir}`, 8000);
-    else toast('Command copied. Run it in the folder of the chat');
+    if (what === 'folder') toast(tr('Folder copied'));
+    else if (s && s.configDir) toast(tr('Command copied. Run it in the folder of the chat, with CLAUDE_CONFIG_DIR set to {configDir}', { configDir: s.configDir }), 8000);
+    else toast(tr('Command copied. Run it in the folder of the chat'));
   }
 }
 
 async function exportSessions() {
   const r = await tally.exportSessions(filteredGroups().flatMap(members).map((s) => s.id));
-  if (r.ok) toast(`${r.count} chat${r.count === 1 ? '' : 's'} exported`);
+  if (r.ok) toast(trn(r.count, '{n} chat exported', '{n} chats exported'));
   else if (r.error) toast(r.error, 4000);
 }
 
 function renderSessionList() {
   const el = $('#sessList');
   if (!el) return;
-  if (!sess.list) { setHTML(el, `<div class="panel loading">${Pixel.counting()}Loading chats…</div>`); return; }
+  if (!sess.list) { setHTML(el, `<div class="panel loading">${Pixel.counting()}${tr('Loading chats…')}</div>`); return; }
   const q = sess.filter.trim().toLowerCase();
   const groups = filteredGroups();
   // A chat and its copies stay together, so they are all listed as open if one of them is.
@@ -608,15 +611,15 @@ function renderSessionList() {
   const shown = sess.all || q ? rest : rest.slice(0, SESSIONS_SHOWN);
   const more = rest.length - shown.length;
   if (!groups.length) {
-    setHTML(el, `<div class="empty"><tally-pet state="${q ? 'look' : 'sleep'}"></tally-pet><h2>${q ? 'No chat matches' : 'No saved chats yet'}</h2><p>${q ? 'Try another word, or part of the folder name.' : 'Chats you have with Claude Code show up here.'}</p></div>`);
+    setHTML(el, `<div class="empty"><tally-pet state="${q ? 'look' : 'sleep'}"></tally-pet><h2>${q ? tr('No chat matches') : tr('No saved chats yet')}</h2><p>${q ? tr('Try another word, or part of the folder name.') : tr('Chats you have with Claude Code show up here.')}</p></div>`);
     return;
   }
-  setHTML(el, `${open.length ? `<div class="panel"><h3>Open now <span>${open.flatMap(members).filter((s) => s.open).length}</span></h3>${open.map(groupRows).join('')}</div>` : ''}
-    <div class="panel"><h3>Recent <span>${rest.length}</span></h3>${shown.map(groupRows).join('') || '<div class="hint" style="margin:0">Nothing else.</div>'}
-      ${more ? `<div style="text-align:center;margin-top:12px"><button class="btn" data-act="sessall">Show ${more} more</button></div>` : ''}</div>`);
+  setHTML(el, `${open.length ? `<div class="panel"><h3>${tr('Open now')} <span>${open.flatMap(members).filter((s) => s.open).length}</span></h3>${open.map(groupRows).join('')}</div>` : ''}
+    <div class="panel"><h3>${tr('Recent')} <span>${rest.length}</span></h3>${shown.map(groupRows).join('') || `<div class="hint" style="margin:0">${tr('Nothing else.')}</div>`}
+      ${more ? `<div style="text-align:center;margin-top:12px"><button class="btn" data-act="sessall">${tr('Show {n} more', { n: more })}</button></div>` : ''}</div>`);
 }
 
-const SIGN_IN = { signed_out: 'Signed out', expired: 'Sign-in expired' };
+const signInText = (status) => ({ signed_out: tr('Signed out'), expired: tr('Sign-in expired') }[status]);
 
 function openSessionModal(id) {
   const s = (sess.list || []).find((x) => x.id === id);
@@ -627,18 +630,18 @@ function openSessionModal(id) {
   const owner = acc(s.ownerId);
   let opening = false; // checking the chat takes a moment, and a double click must not open it twice
   m.ondblclick = null;
-  m.innerHTML = `<div class="modal"><h2>Continue chat</h2>
-    <p><b>${E(sessionTitle(s))}</b><br/>Choose the account to continue with. It opens in <span class="path">${E(s.folder)}</span></p>
+  m.innerHTML = `<div class="modal"><h2>${tr('Continue chat')}</h2>
+    <p><b>${E(sessionTitle(s))}</b><br/>${tr('Choose the account to continue with. It opens in {folder}', { folder: `<span class="path">${E(s.folder)}</span>` })}</p>
     <div class="folder-list">${list.map((a) => {
       const left = Fmt.headroom(a.usage);
-      const tag = !owner && !s.ownerGone ? '' : owner && a.id === owner.id ? '<em>This chat</em>' : '<em class="warn">Makes a copy</em>';
+      const tag = !owner && !s.ownerGone ? '' : owner && a.id === owner.id ? `<em>${tr('This chat')}</em>` : `<em class="warn">${tr('Makes a copy')}</em>`;
       return `<button class="folder-row" data-acc="${a.id}" ${a.status === 'signed_out' ? 'disabled' : ''}>${avatar(a, 32)}
         <span class="fm"><b>${E(a.label)}${tag}</b><span>${E(a.profile && a.profile.plan ? a.profile.plan.name : '')}</span></span>
-        <span class="fs">${SIGN_IN[a.status] ? SIGN_IN[a.status] : left == null ? 'No limit data' : `<b>${Fmt.pct(Math.max(0, left))}%</b> left`}</span></button>`;
+        <span class="fs">${signInText(a.status) || (left == null ? tr('No limit data') : `${tr('{left} left', { left: `<b>${Fmt.pct(Math.max(0, left))}%</b>` })}`)}</span></button>`;
     }).join('')}</div>
-    ${s.ownerGone || (owner && list.length > 1) ? `<div class="hint" style="margin:14px 0 0">This chat belongs to ${owner ? `<b>${E(owner.label)}</b>` : 'an account that is not in Tally'}. If you write in it with another account, Claude Code continues in a copy, and the new messages are only saved there.</div>` : ''}
-    <div class="hint" style="margin:14px 0 0">This chat takes ${Fmt.bytes(s.size)}. Continuing a long chat uses more of the account's limit, because Claude reads it again.</div>
-    <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button></div></div>`;
+    ${s.ownerGone || (owner && list.length > 1) ? `<div class="hint" style="margin:14px 0 0">${tr('This chat belongs to {account}. If you write in it with another account, Claude Code continues in a copy, and the new messages are only saved there.', { account: owner ? `<b>${E(owner.label)}</b>` : tr('an account that is not in Tally') })}</div>` : ''}
+    <div class="hint" style="margin:14px 0 0">${tr("This chat takes {size}. Continuing a long chat uses more of the account's limit, because Claude reads it again.", { size: Fmt.bytes(s.size) })}</div>
+    <div class="modal-actions"><button class="btn" data-act="mclose">${tr('Cancel')}</button></div></div>`;
   m.hidden = false;
   m.onclick = async (e) => {
     if (e.target === m || e.target.closest('[data-act="mclose"]')) { close(); return; }
@@ -647,7 +650,7 @@ function openSessionModal(id) {
     opening = true;
     const r = await tally.openSession(s.id, row.dataset.acc);
     opening = false;
-    if (r && r.ok) { close(); toast(`Opening “${sessionTitle(s)}”…`); setTimeout(loadSessions, 4000); } else { toast((r && r.error) || 'Could not open terminal', 4000); loadSessions(); }
+    if (r && r.ok) { close(); toast(tr('Opening “{chat}”…', { chat: sessionTitle(s) })); setTimeout(loadSessions, 4000); } else { toast((r && r.error) || tr('Could not open terminal'), 4000); loadSessions(); }
   };
 }
 
@@ -657,9 +660,9 @@ function openRenameModal(id) {
   const m = $('#modal');
   const close = () => { m.hidden = true; m.innerHTML = ''; m.onclick = null; m.ondblclick = null; };
   m.ondblclick = null;
-  m.innerHTML = `<div class="modal"><h2>Rename session</h2><p>The name is only used in Tally. Leave it empty to use the chat's own title.</p>
+  m.innerHTML = `<div class="modal"><h2>${tr('Rename session')}</h2><p>${tr("The name is only used in Tally. Leave it empty to use the chat's own title.")}</p>
     <div class="field"><input class="input" id="sessName" maxlength="80" value="${E(s.inherited ? '' : s.name || '')}" placeholder="${E(s.inherited ? s.name : s.title || folderName(s.folder))}"/></div>
-    <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo">Save</button></div></div>`;
+    <div class="modal-actions"><button class="btn" data-act="mclose">${tr('Cancel')}</button><button class="btn primary" id="fgo">${tr('Save')}</button></div></div>`;
   m.hidden = false;
   $('#sessName').select();
   m.onclick = async (e) => {
@@ -679,39 +682,41 @@ function nameSwitches(root) {
   root.querySelectorAll('.set-row .toggle:not([aria-label])').forEach((t) => t.setAttribute('aria-label', t.closest('.set-row').querySelector('.l b').textContent));
 }
 
-function renderSettings() {
+// box: somewhere else to draw them, to read what they say (palette.js).
+function renderSettings(box = main) {
   const s = state.settings;
   const toggle = (key) => switchHtml(s[key], `data-toggle="${key}"`);
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => { const on = String(s[key]) === String(v); return `<button class="${on ? 'on' : ''}" aria-pressed="${on}" data-seg="${key}" data-val="${v}">${l}</button>`; }).join('')}</div>`;
-  main._html = null;
-  main.dataset.ids = '';
-  main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Tally ${E(state.version || '')} · everything stays on this computer.</p></div></div>
+  if (box === main) { main._html = null; main.dataset.ids = ''; }
+  box.innerHTML = `<div class="page-head"><div><h1>${tr('Settings')}</h1><p>${tr('Tally {version} · everything stays on this computer.', { version: E(state.version || '') })}</p></div></div>
     <div class="panel settings ${ANIM}">
-      <div class="set-row"><div class="l"><b>Refresh interval</b><span>How often each account's limits are fetched. Live activity triggers extra refreshes automatically.</span></div>${seg('interval', [[300, '5m'], [600, '10m'], [900, '15m']])}</div>
-      <div class="set-row"><div class="l"><b>Usage alerts</b><span>Desktop notification when a limit crosses the threshold, 95% and 100%.</span></div>${toggle('notify')}</div>
-      <div class="set-row"><div class="l"><b>Alert threshold</b><span>First warning level.</span></div>${seg('warnAt', [[70, '70%'], [80, '80%'], [90, '90%']])}</div>
-      <div class="set-row"><div class="l"><b>Renew expired sessions</b><span>When an account's access token has expired, renew it and save it back so Claude Code keeps working.</span></div>${toggle('autoRefreshTokens')}</div>
-      <div class="set-row"><div class="l"><b>Terminal</b><span>Shell used by “Open Claude Code”.</span></div>${seg('terminal', [['cmd', 'Command Prompt'], ['powershell', 'PowerShell']])}</div>
-      <div class="set-row"><div class="l"><b>Keep running in tray</b><span>Closing the window keeps Tally monitoring in the system tray.</span></div>${toggle('closeToTray')}</div>
-      <div class="set-row"><div class="l"><b>Launch at sign-in</b><span>Start Tally minimized when Windows starts.</span></div>${toggle('launchAtLogin')}</div>
-      <div class="set-row"><div class="l"><b>Always on top</b><span>Keep the window above other apps.</span></div>${toggle('alwaysOnTop')}</div>
-      <div class="set-row"><div class="l"><b>Show Tally</b><span>The lemur that keeps count: on the Overview, on top of the chat box and in dialogs. Its tail lights a ring for every 20% of a limit.</span></div>${toggle('mascot')}</div>
-      <div class="set-row"><div class="l"><b>Animations</b><span>Windows can turn animations off for every app. Choose On to keep them in Tally anyway. Applies the next time Tally starts.</span></div>${seg('animations', [['system', 'Like Windows'], ['on', 'On'], ['off', 'Off']])}</div>
-      ${state.discord ? `<div class="set-row"><div class="l"><b>Show in Discord</b><span>Your Discord profile shows that you use Tally, and the model and effort while Claude works in a Tally chat. Never your chats, folders, accounts or usage.</span></div>${toggle('discordPresence')}</div>` : ''}
+      <div class="set-row"><div class="l"><b>${tr('Language')}</b><span>${tr('The language of Tally. Claude answers in the one you write to it in.')}</span></div>${seg('language', [['system', tr('Like Windows')], ...Object.entries(I18N.LANGUAGES).map(([id, l]) => [id, l.name])])}</div>
+      <div class="set-row"><div class="l"><b>${tr('Refresh interval')}</b><span>${tr("How often each account's limits are fetched. Live activity triggers extra refreshes automatically.")}</span></div>${seg('interval', [[300, '5m'], [600, '10m'], [900, '15m']])}</div>
+      <div class="set-row"><div class="l"><b>${tr('Usage alerts')}</b><span>${tr('Desktop notification when a limit crosses the threshold, 95% and 100%.')}</span></div>${toggle('notify')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Alert threshold')}</b><span>${tr('First warning level.')}</span></div>${seg('warnAt', [[70, '70%'], [80, '80%'], [90, '90%']])}</div>
+      <div class="set-row"><div class="l"><b>${tr('Chat notifications')}</b><span>${tr('Tells you when Claude finishes or needs a permission in a chat you are not looking at. You can allow or deny from the notification.')}</span></div>${toggle('notifyChats')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Renew expired sessions')}</b><span>${tr("When an account's access token has expired, renew it and save it back so Claude Code keeps working.")}</span></div>${toggle('autoRefreshTokens')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Terminal')}</b><span>${tr('Shell used by “Open Claude Code”.')}</span></div>${seg('terminal', [['cmd', tr('Command Prompt')], ['powershell', 'PowerShell']])}</div>
+      <div class="set-row"><div class="l"><b>${tr('Keep running in tray')}</b><span>${tr('Closing the window keeps Tally monitoring in the system tray.')}</span></div>${toggle('closeToTray')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Launch at sign-in')}</b><span>${tr('Start Tally minimized when Windows starts.')}</span></div>${toggle('launchAtLogin')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Always on top')}</b><span>${tr('Keep the window above other apps.')}</span></div>${toggle('alwaysOnTop')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Show Tally')}</b><span>${tr('The lemur that keeps count: on the Overview, on top of the chat box and in dialogs. Its tail lights a ring for every 20% of a limit.')}</span></div>${toggle('mascot')}</div>
+      <div class="set-row"><div class="l"><b>${tr('Animations')}</b><span>${tr('Windows can turn animations off for every app. Choose On to keep them in Tally anyway. Applies the next time Tally starts.')}</span></div>${seg('animations', [['system', tr('Like Windows')], ['on', tr('On##animations')], ['off', tr('Off##animations')]])}</div>
+      ${state.discord ? `<div class="set-row"><div class="l"><b>${tr('Show in Discord')}</b><span>${tr('Your Discord profile shows that you use Tally, and the model and effort while Claude works in a Tally chat. Never your chats, folders, accounts or usage.')}</span></div>${toggle('discordPresence')}</div>` : ''}
     </div>
     <div class="panel settings ${ANIM}"><h3>AI Hub</h3>
-      <div class="set-row"><div class="l"><b>API keys, Ollama and summaries</b><span>API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.</span></div><button class="btn" data-act="hubgo">Open AI Hub</button></div>
+      <div class="set-row"><div class="l"><b>${tr('API keys, Ollama and summaries')}</b><span>${tr('API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.')}</span></div><button class="btn" data-act="hubgo">${tr('Open AI Hub')}</button></div>
     </div>
-    <div class="panel settings ${ANIM}"><h3>Chat history</h3>
-      <div class="set-row"><div class="l"><b>Share chat history across accounts</b><span>Every account reads and writes the same chats, so after switching accounts “Continue last” and “Pick a chat” show the same conversations. Chats live in <span class="path">${E(state.hub || '')}</span>.</span></div>${switchHtml(s.shareHistory, 'data-share-toggle')}</div>
+    <div class="panel settings ${ANIM}"><h3>${tr('Chat history')}</h3>
+      <div class="set-row"><div class="l"><b>${tr('Share chat history across accounts')}</b><span>${tr('Every account reads and writes the same chats, so after switching accounts “Continue last” and “Pick a chat” show the same conversations. Chats live in {hub}.', { hub: `<span class="path">${E(state.hub || '')}</span>` })}</span></div>${switchHtml(s.shareHistory, 'data-share-toggle')}</div>
       <div class="share-list">${state.accounts.map((a) => `<div class="share-row">${avatar(a, 26)}<span>${E(a.label)}</span><em class="hs ${a.shareError ? 'err' : a.history}">${historyLabel(a)}</em></div>`).join('')}</div>
-      <div class="hint" style="margin:10px 0 0">Prompt history (↑ in the terminal) and per-folder permissions stay per account. Close Claude Code windows before turning this on or off.</div>
+      <div class="hint" style="margin:10px 0 0">${tr('Prompt history (↑ in the terminal) and per-folder permissions stay per account. Close Claude Code windows before turning this on or off.')}</div>
     </div>
-    <div class="panel settings ${ANIM}"><h3>Accounts</h3>
-      <div class="set-row"><div class="l"><b>Scan for accounts</b><span>Looks for signed-in folders: %USERPROFILE%\\.claude, .claude-*, and %USERPROFILE%\\.claude-accounts\\*.</span></div><button class="btn" data-act="discover">${ICONS.search}Scan</button></div>
+    <div class="panel settings ${ANIM}"><h3>${tr('Accounts')}</h3>
+      <div class="set-row"><div class="l"><b>${tr('Scan for accounts')}</b><span>${tr('Looks for signed-in folders: %USERPROFILE%\\.claude, .claude-*, and %USERPROFILE%\\.claude-accounts\\*.')}</span></div><button class="btn" data-act="discover">${ICONS.search}${tr('Scan')}</button></div>
     </div>`;
-  for (const panel of TallyExt.settings) main.insertAdjacentHTML('beforeend', panel());
-  nameSwitches(main);
+  for (const panel of TallyExt.settings) box.insertAdjacentHTML('beforeend', panel());
+  nameSwitches(box);
 }
 
 // ---------- modal: add account ----------
@@ -720,17 +725,17 @@ function openAddModal() {
   let mode = 'new';
   const draw = () => {
     m.innerHTML = `<div class="modal">
-      <h2>Add account</h2><p>Each account lives in its own Claude Code config folder, so sessions and history stay separate.</p>
+      <h2>${tr('Add account')}</h2><p>${tr('Each account lives in its own Claude Code config folder, so sessions and history stay separate.')}</p>
       <div class="opt-grid">
-        <button class="opt ${mode === 'new' ? 'on' : ''}" data-mode="new">${ICONS.plus}<b>Sign in new account</b><span>Creates a folder and opens a terminal running <i>claude auth login</i>.</span></button>
-        <button class="opt ${mode === 'import' ? 'on' : ''}" data-mode="import">${ICONS.import}<b>Import folder</b><span>Pick an existing Claude Code config folder that is already signed in.</span></button>
+        <button class="opt ${mode === 'new' ? 'on' : ''}" data-mode="new">${ICONS.plus}<b>${tr('Sign in new account')}</b><span>${tr('Creates a folder and opens a terminal running <i>claude auth login</i>.')}</span></button>
+        <button class="opt ${mode === 'import' ? 'on' : ''}" data-mode="import">${ICONS.import}<b>${tr('Import folder')}</b><span>${tr('Pick an existing Claude Code config folder that is already signed in.')}</span></button>
       </div>
       ${mode === 'new' ? `
-        <div class="field"><label>Name</label><input class="input" id="mLabel" placeholder="e.g. Work, Client A, Personal" maxlength="40"/></div>
-        <div class="field"><label>Working folder (optional)</label><div class="row-inline"><input class="input" id="mWork" placeholder="Home folder"/><button class="btn" data-act="mpick">${ICONS.folder}</button></div></div>
-        <div class="hint">Your browser will open to sign in. Tally detects the plan automatically once the login finishes.</div>` : `
-        <div class="hint">Typical locations: <span class="path">C:\\Users\\you\\.claude</span> or any folder you use with <span class="path">CLAUDE_CONFIG_DIR</span>.</div>`}
-      <div class="modal-actions"><button class="btn" data-act="mclose">Cancel</button><button class="btn primary" data-act="mgo">${mode === 'new' ? 'Create & sign in' : 'Choose folder…'}</button></div>
+        <div class="field"><label>${tr('Name')}</label><input class="input" id="mLabel" placeholder="${tr('e.g. Work, Client A, Personal')}" maxlength="40"/></div>
+        <div class="field"><label>${tr('Working folder (optional)')}</label><div class="row-inline"><input class="input" id="mWork" placeholder="${tr('Home folder')}"/><button class="btn" data-act="mpick">${ICONS.folder}</button></div></div>
+        <div class="hint">${tr('Your browser will open to sign in. Tally detects the plan automatically once the login finishes.')}</div>` : `
+        <div class="hint">${tr('Typical locations: <span class="path">C:\\Users\\you\\.claude</span> or any folder you use with <span class="path">CLAUDE_CONFIG_DIR</span>.')}</div>`}
+      <div class="modal-actions"><button class="btn" data-act="mclose">${tr('Cancel')}</button><button class="btn primary" data-act="mgo">${mode === 'new' ? tr('Create & sign in') : tr('Choose folder…')}</button></div>
     </div>`;
     const l = $('#mLabel', m); if (l) l.focus();
   };
@@ -750,10 +755,10 @@ function openAddModal() {
         if (!label) { $('#mLabel', m).focus(); return; }
         const r = await tally.createAccount({ label, workDir: $('#mWork', m).value.trim() });
         close();
-        if (r.ok) { toast('Complete the sign-in in the terminal window'); setTimeout(() => go('detail', r.id), 400); }
+        if (r.ok) { toast(tr('Complete the sign-in in the terminal window')); setTimeout(() => go('detail', r.id), 400); }
       } else {
         const r = await tally.importAccount();
-        if (r.ok) { close(); toast('Account imported'); } else if (r.error) toast(r.error, 5000);
+        if (r.ok) { close(); toast(tr('Account imported')); } else if (r.error) toast(r.error, 5000);
       }
     }
   };
@@ -776,15 +781,15 @@ async function openLaunchModal(id) {
   // The preferred mode is kept; folders without saved chats can only start a new one.
   const effMode = () => { const f = cur(); return f && f.sessions ? mode : 'new'; };
   const MODES = [
-    ['new', 'New chat', 'Start a fresh conversation in this folder'],
-    ['continue', 'Continue last', 'Reopen the most recent chat of this folder'],
-    ['resume', 'Pick a chat', 'Choose from this folder\'s saved chats'],
+    ['new', tr('New chat'), tr('Start a fresh conversation in this folder')],
+    ['continue', tr('Continue last'), tr('Reopen the most recent chat of this folder')],
+    ['resume', tr('Pick a chat'), tr("Choose from this folder's saved chats")],
   ];
 
   const drawList = () => {
     const list = $('#flist', m);
     if (!list) return;
-    if (!folders) { list.innerHTML = `<div class="loading" style="padding:14px">${Pixel.counting()}Loading folders…</div>`; return; }
+    if (!folders) { list.innerHTML = `<div class="loading" style="padding:14px">${Pixel.counting()}${tr('Loading folders…')}</div>`; return; }
     const q = filter.toLowerCase();
     const shown = folders.filter((f) => !q || f.path.toLowerCase().includes(q));
     list.innerHTML = shown.map((f) => {
@@ -792,10 +797,10 @@ async function openLaunchModal(id) {
       const isDefault = a.workDir && f.path.toLowerCase() === a.workDir.toLowerCase();
       return `<button class="folder-row ${f.path === selected ? 'on' : ''}" data-path="${E(f.path)}">
         <span class="fi">${ICONS.folder}</span>
-        <span class="fm"><b>${E(name)}${isDefault ? '<em>Default</em>' : ''}${f.custom ? '<em>Picked</em>' : ''}</b><span class="path">${E(f.path)}</span></span>
-        <span class="fs">${f.sessions ? `<b>${f.sessions}</b> chat${f.sessions === 1 ? '' : 's'}` : 'No chats yet'}<br/><span>${f.lastUsed ? Fmt.ago(f.lastUsed) : ''}</span></span>
+        <span class="fm"><b>${E(name)}${isDefault ? `<em>${tr('Default##folder')}</em>` : ''}${f.custom ? `<em>${tr('Picked##folder')}</em>` : ''}</b><span class="path">${E(f.path)}</span></span>
+        <span class="fs">${f.sessions ? trn(f.sessions, '<b>{n}</b> chat', '<b>{n}</b> chats') : tr('No chats yet')}<br/><span>${f.lastUsed ? Fmt.ago(f.lastUsed) : ''}</span></span>
       </button>`;
-    }).join('') || `<div class="hint" style="padding:14px">${folders.length ? 'No folder matches.' : 'No folders used yet with this account. Use Browse to pick one.'}</div>`;
+    }).join('') || `<div class="hint" style="padding:14px">${folders.length ? tr('No folder matches.') : tr('No folders used yet with this account. Use Browse to pick one.')}</div>`;
   };
 
   const drawFoot = () => {
@@ -806,29 +811,29 @@ async function openLaunchModal(id) {
     if (seg) {
       seg.innerHTML = MODES.map(([k, l, d]) => {
         const disabled = k !== 'new' && !hasChats;
-        return `<button class="${eff === k ? 'on' : ''}" data-mode="${k}" ${disabled ? 'disabled' : ''} ${tipAttr(tipHtml(l, [], disabled ? 'This folder has no saved chats yet' : d))}>${l}</button>`;
+        return `<button class="${eff === k ? 'on' : ''}" data-mode="${k}" ${disabled ? 'disabled' : ''} ${tipAttr(tipHtml(l, [], disabled ? tr('This folder has no saved chats yet') : d))}>${l}</button>`;
       }).join('');
     }
     const go = $('#fgo', m);
     if (go) go.disabled = !f;
     const sel = $('#fsel', m);
-    if (sel) sel.innerHTML = f ? `Opens in <span class="path">${E(f.path)}</span>` : 'Select a folder';
+    if (sel) sel.innerHTML = f ? `${tr('Opens in {folder}', { folder: `<span class="path">${E(f.path)}</span>` })}` : tr('Select a folder');
   };
 
   m.innerHTML = `<div class="modal launch">
-    <div class="launch-id">${avatar(a)}<div><h2>Open Claude Code</h2><div class="hint" style="margin:0">${E(a.label)}${a.profile && a.profile.email ? ' · ' + emailButton(a) : ''}</div></div></div>
-    <p>Choose the folder to work in. Chats are saved per folder, so opening the same folder keeps its history.</p>
+    <div class="launch-id">${avatar(a)}<div><h2>${tr('Open Claude Code')}</h2><div class="hint" style="margin:0">${E(a.label)}${a.profile && a.profile.email ? ' · ' + emailButton(a) : ''}</div></div></div>
+    <p>${tr('Choose the folder to work in. Chats are saved per folder, so opening the same folder keeps its history.')}</p>
     <div class="row-inline" style="margin-bottom:10px">
-      <input class="input" id="ffilter" placeholder="Filter folders…"/>
-      <button class="btn" data-act="fbrowse">${ICONS.folder}Browse…</button>
+      <input class="input" id="ffilter" placeholder="${tr('Filter folders…')}"/>
+      <button class="btn" data-act="fbrowse">${ICONS.folder}${tr('Browse…')}</button>
     </div>
     <div class="folder-list" id="flist"></div>
     <div class="launch-foot">
-      <div class="field" style="margin:0"><label>Start with</label><div class="seg" id="fmode"></div></div>
-      <label class="check"><input type="checkbox" id="fremember"/> Make this the default folder</label>
+      <div class="field" style="margin:0"><label>${tr('Start with')}</label><div class="seg" id="fmode"></div></div>
+      <label class="check"><input type="checkbox" id="fremember"/> ${tr('Make this the default folder')}</label>
     </div>
     <div class="modal-actions" style="align-items:center"><div class="hint" id="fsel" style="margin:0 auto 0 0;max-width:60%"></div>
-      <button class="btn" data-act="mclose">Cancel</button><button class="btn primary" id="fgo" data-act="fgo">${ICONS.terminal}Open</button></div>
+      <button class="btn" data-act="mclose">${tr('Cancel')}</button><button class="btn primary" id="fgo" data-act="fgo">${ICONS.terminal}${tr('Open')}</button></div>
   </div>`;
   m.hidden = false;
   drawList();
@@ -840,7 +845,7 @@ async function openLaunchModal(id) {
     if (!f) return;
     localStorage.setItem('tally.launchMode', mode);
     const r = await tally.openTerminal(a.id, f.path, effMode(), remember);
-    if (r && r.ok) { close(); toast(`Opening Claude Code in ${f.path.split(/[\\/]/).pop()}…`); } else toast((r && r.error) || 'Could not open terminal', 4000);
+    if (r && r.ok) { close(); toast(tr('Opening Claude Code in {folder}…', { folder: f.path.split(/[\\/]/).pop() })); } else toast((r && r.error) || tr('Could not open terminal'), 4000);
   };
 
   $('#ffilter', m).oninput = (e) => { filter = e.target.value; drawList(); };
@@ -932,6 +937,7 @@ function go(view, id) {
   });
   render(true);
   main.scrollTop = 0;
+  window.dispatchEvent(new CustomEvent('tally-view', { detail: view }));
 }
 
 function render(full) {
@@ -957,9 +963,9 @@ function updateLive() {
   const retrying = state.accounts.some((a) => a.status === 'error' && a.usage);
   pill.classList.toggle('on', okCount > 0 && !retrying);
   pill.classList.toggle('warn', retrying);
-  $('#liveText').textContent = state.accounts.length === 0 ? 'No accounts'
-    : retrying ? `Retrying · data from ${Fmt.ago(last)}`
-    : okCount ? `Live · updated ${Fmt.ago(last)}` : 'Offline';
+  $('#liveText').textContent = state.accounts.length === 0 ? tr('No accounts')
+    : retrying ? tr('Retrying · data from {ago}', { ago: Fmt.ago(last) })
+    : okCount ? tr('Live · updated {ago}', { ago: Fmt.ago(last) }) : tr('Offline');
 }
 
 function fillTimes(root = document) {
@@ -968,7 +974,7 @@ function fillTimes(root = document) {
     if (el.textContent !== v) el.textContent = v;
   });
   root.querySelectorAll('[data-ago]').forEach((el) => {
-    const v = el.dataset.ago ? Fmt.ago(Number(el.dataset.ago)) : 'never';
+    const v = Fmt.ago(Number(el.dataset.ago));
     if (el.textContent !== v) el.textContent = v;
   });
 }
@@ -991,7 +997,7 @@ function toast(msg, ms = 2600) {
 // ---------- dialogs ----------
 // Tally asks before something that can't be taken back with a click. Resolves to true or false.
 let closeAsk = null;
-function askUser({ title, text, ok = 'Continue', cancel = 'Cancel', danger = false }) {
+function askUser({ title, text, ok = tr('Continue'), cancel = tr('Cancel'), danger = false }) {
   if (closeAsk) closeAsk(false);
   return new Promise((resolve) => {
     const back = document.createElement('div');
@@ -1085,9 +1091,9 @@ document.addEventListener('click', async (e) => {
     if (act.dataset.act.startsWith('hub') && await Hub.onClick(act.dataset.act, act)) return; // AI Hub page (hub.js)
     switch (act.dataset.act) {
       case 'add': openAddModal(); break;
-      case 'discover': { const n = await tally.discover(); toast(n ? `Found ${n} new account${n > 1 ? 's' : ''}` : 'No new accounts found'); break; }
+      case 'discover': { const n = await tally.discover(); toast(n ? trn(n, 'Found {n} new account', 'Found {n} new accounts') : tr('No new accounts found')); break; }
       case 'terminal': openLaunchModal(id); break;
-      case 'login': await tally.login(id); toast('Complete the sign-in in the terminal window'); break;
+      case 'login': await tally.login(id); toast(tr('Complete the sign-in in the terminal window')); break;
       case 'refresh': spinOnce(act); await tally.refresh(id); break;
       case 'folder': tally.openFolder(id); break;
       case 'back': go('overview'); break;
@@ -1102,13 +1108,13 @@ document.addEventListener('click', async (e) => {
       case 'sessall': sess.all = true; renderSessionList(); break;
       case 'pickwork': { const p = await tally.pickWorkDir(); if (p) $('#fWork').value = p; break; }
       case 'save': {
-        await tally.updateAccount(id, { label: $('#fLabel').value.trim() || 'Account', workDir: $('#fWork').value.trim(), notes: $('#fNotes').value });
-        toast('Saved');
+        await tally.updateAccount(id, { label: $('#fLabel').value.trim() || tr('Account'), workDir: $('#fWork').value.trim(), notes: $('#fNotes').value });
+        toast(tr('Saved'));
         break;
       }
       case 'remove': {
         const a = acc(id);
-        if (await askUser({ title: 'Remove account?', text: `“${a.label}” leaves Tally. Its Claude Code folder and its sign-in are not deleted.`, ok: 'Remove', danger: true })) {
+        if (await askUser({ title: tr('Remove account?'), text: tr('“{account}” leaves Tally. Its Claude Code folder and its sign-in are not deleted.', { account: a.label }), ok: tr('Remove'), danger: true })) {
           await tally.removeAccount(id);
           go('overview');
         }
@@ -1129,15 +1135,16 @@ document.addEventListener('click', async (e) => {
   if (sh) {
     const on = !state.settings.shareHistory;
     const sure = on
-      ? { title: 'Share chat history?', text: 'Each account\'s existing chats are merged into the main history and its chat folders are linked to it. Nothing is deleted; if two files clash, the older one is kept in a backup folder.\n\nClose all Claude Code windows first.', ok: 'Share' }
-      : { title: 'Stop sharing?', text: 'Shared chats stay in the main account. The other accounts start with their own, empty history.', ok: 'Stop sharing' };
+      ? { title: tr('Share chat history?'), text: tr("Each account's existing chats are merged into the main history and its chat folders are linked to it. Nothing is deleted; if two files clash, the older one is kept in a backup folder.\n\nClose all Claude Code windows first."), ok: tr('Share') }
+      : { title: tr('Stop sharing?'), text: tr('Shared chats stay in the main account. The other accounts start with their own, empty history.'), ok: tr('Stop sharing') };
     if (!await askUser(sure)) return;
     sh.classList.add('busy');
     const r = await tally.setSharedHistory(on);
     state.settings = r.settings;
     const failed = r.results.filter((x) => !x.ok);
     if (failed.length) toast(`${failed.map((f) => f.label).join(', ')}: ${failed[0].error}`, 7000);
-    else toast(on ? `Chat history shared across ${r.results.length + 1} account${r.results.length ? 's' : ''}${r.backup ? ' · clashing files backed up' : ''}` : 'Accounts now keep separate chat history', 4000);
+    else if (!on) toast(tr('Accounts now keep separate chat history'), 4000);
+    else toast(trn(r.results.length + 1, 'Chat history shared across {n} account', 'Chat history shared across {n} accounts') + (r.backup ? ` · ${tr('clashing files backed up')}` : ''), 4000);
     setTimeout(() => { if (state.view === 'settings') renderSettings(); }, 700);
     return;
   }
@@ -1156,6 +1163,7 @@ document.addEventListener('click', async (e) => {
   if (sg) {
     const key = sg.dataset.seg;
     const raw = sg.dataset.val;
+    if (key === 'language') { await setLanguage(raw); return; }
     state.settings = await tally.updateSettings({ [key]: isNaN(Number(raw)) ? raw : Number(raw) });
     pick(sg);
     return;
@@ -1164,6 +1172,31 @@ document.addEventListener('click', async (e) => {
   const open = e.target.closest('[data-open]');
   if (open) go('detail', open.dataset.open);
 });
+
+// ---------- language ----------
+// The texts that are in index.html, as they are there: in English.
+const PAGE_TEXTS = [...document.querySelectorAll('[data-tr]')].map((el) => ({ el, text: el.children.length ? '' : el.textContent.trim(), title: el.title, label: el.getAttribute('aria-label') }));
+
+function showPageTexts() {
+  document.documentElement.lang = I18N.language;
+  for (const { el, text, title, label } of PAGE_TEXTS) {
+    if (text) el.textContent = tr(text);
+    if (title) el.title = tr(title);
+    if (label) el.setAttribute('aria-label', tr(label));
+  }
+}
+
+// Draws the page again instead of loading it again, so nothing that is open or half written is lost.
+async function setLanguage(choice) {
+  const r = await tally.setLanguage(choice);
+  state.settings = r.settings;
+  I18N.use(r.language);
+  showPageTexts();
+  window.dispatchEvent(new CustomEvent('tally-language')); // texts kept from the main process are asked for again
+  render(true);
+  const chosen = $('[data-seg="language"].on');
+  if (chosen) chosen.focus({ preventScroll: true });
+}
 
 // Marks the chosen option of a .seg.
 function pick(button) {
@@ -1217,6 +1250,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (async function init() {
+  showPageTexts();
   const s = await tally.getState();
   Object.assign(state, s);
   showPin();

@@ -19,24 +19,25 @@ function color(pct, text, useColor) {
 // Returns the line to show. `input` is the JSON Claude Code sent (may be empty).
 function render(snap, input = {}, { env = process.env, now = Date.now(), useColor = true } = {}) {
   const acc = currentAccount(snap, { env, transcriptPath: input.transcript_path || null });
+  const say = (text) => (snap.words && snap.words[text]) || text; // in the language of Tally
   const parts = [];
   if (input.model && input.model.display_name) parts.push(input.model.display_name);
   if (!acc) {
-    parts.push('Tally: account not tracked');
+    parts.push(`Tally: ${say('account not tracked')}`);
     return parts.join(' · ');
   }
   parts.push(acc.plan ? `${acc.label} (${acc.plan})` : acc.label);
   if (acc.status === 'signed_out' || acc.status === 'expired') {
-    parts.push('sign in needed');
+    parts.push(say('sign in needed'));
     return parts.join(' · ');
   }
   const s = live(acc.session, now);
   const w = live(acc.weekly, now);
-  if (s) parts.push(color(s.percent, `session ${Math.round(s.percent)}%` + (s.resetsAt ? ` (${duration(Date.parse(s.resetsAt) - now)})` : ''), useColor));
-  if (w) parts.push(color(w.percent, `week ${Math.round(w.percent)}%`, useColor));
-  if (!s && !w) parts.push('no limit data yet');
+  if (s) parts.push(color(s.percent, `${say('session')} ${Math.round(s.percent)}%` + (s.resetsAt ? ` (${duration(Date.parse(s.resetsAt) - now)})` : ''), useColor));
+  if (w) parts.push(color(w.percent, `${say('week')} ${Math.round(w.percent)}%`, useColor));
+  if (!s && !w) parts.push(say('no limit data yet'));
   const age = now - (snap.generatedAt || 0);
-  if (age > 15 * 60 * 1000) parts.push((useColor ? ANSI.dim : '') + `as of ${duration(age)} ago` + (useColor ? ANSI.reset : ''));
+  if (age > 15 * 60 * 1000) parts.push((useColor ? ANSI.dim : '') + say('as of {time} ago').replace('{time}', duration(age)) + (useColor ? ANSI.reset : ''));
   return parts.join(' · ');
 }
 

@@ -201,46 +201,46 @@ const Mascots = (() => {
   // ms: time per frame. still: the frame shown when animations are off. once: state it goes
   // back to by itself. says: for people who can't see the drawing.
   const STATES = {
-    idle: { ms: 260, says: 'resting' }, // frames are improvised, see idleLook()
-    sleep: { ms: 900, still: 1, says: 'asleep', frames: [
+    idle: { ms: 260, get says() { return tr('resting'); } }, // frames are improvised, see idleLook()
+    sleep: { ms: 900, still: 1, get says() { return tr('asleep'); }, frames: [
       { eyes: 'rest', earsDown: true, bob: 3 },
       { eyes: 'rest', earsDown: true, bob: 3, things: [['zed', 30, 5]] },
       { eyes: 'rest', earsDown: true, bob: 2, things: [['zed', 31, 2]] },
       { eyes: 'rest', earsDown: true, bob: 2 }] },
-    think: { ms: 420, still: 2, says: 'thinking', frames: [
+    think: { ms: 420, still: 2, get says() { return tr('thinking'); }, frames: [
       { eyes: 'up', things: [['dot', 5, 9]] },
       { eyes: 'up', things: [['dot', 5, 9], ['dot', 3, 5]] },
       { eyes: 'up', things: [['dot', 5, 9], ['dot', 3, 5], ['dot', 5, 1]] },
       { eyes: 'up' }] },
-    write: { ms: 200, still: 0, says: 'writing', frames: [
+    write: { ms: 200, still: 0, get says() { return tr('writing'); }, frames: [
       { eyes: 'down', paws: [1, 0], things: [['chalk', 4, 17]] },
       { eyes: 'down', things: [['chalk', 3, 19]] },
       { eyes: 'down', paws: [1, 0], things: [['chalk', 5, 18]] },
       { eyes: 'down', things: [['chalk', 4, 19]] }] },
-    look: { ms: 480, still: 0, says: 'reading', frames: [{ eyes: 'left' }, { eyes: 'left' }, { eyes: 'down' }, { eyes: 'right' }, { eyes: 'right' }, { eyes: 'down' }] },
-    tool: { ms: 280, still: 0, says: 'working', frames: [
+    look: { ms: 480, still: 0, get says() { return tr('reading'); }, frames: [{ eyes: 'left' }, { eyes: 'left' }, { eyes: 'down' }, { eyes: 'right' }, { eyes: 'right' }, { eyes: 'down' }] },
+    tool: { ms: 280, still: 0, get says() { return tr('working'); }, frames: [
       { eyes: 'left', arm: 1, things: [['hammer', 2, 6]] },
       { eyes: 'left', bob: 1, things: [['hit', 0, 20]] }] },
-    wait: { ms: 420, still: 0, says: 'waiting for your answer', frames: [
+    wait: { ms: 420, still: 0, get says() { return tr('waiting for your answer'); }, frames: [
       { arm: 1, things: [['bang', 18, -1]] },
       { arm: 2, things: [['bang', 18, -2]] }] },
-    retry: { ms: 900, still: 0, says: 'waiting to try again', frames: [
+    retry: { ms: 900, still: 0, get says() { return tr('waiting to try again'); }, frames: [
       { eyes: 'half', things: [['sandup', 0, 18]] },
       { eyes: 'half', things: [['sanddown', 0, 18]] }] },
-    pack: { ms: 260, still: 1, says: 'summarizing', frames: [{ eyes: 'shut' }, { eyes: 'shut', bob: 1, paws: [1, 1] }, { eyes: 'shut', bob: 2, paws: [1, 1] }, { eyes: 'shut', bob: 1 }] },
-    error: { ms: 700, still: 0, says: 'dizzy: something failed', frames: [{ eyes: 'dizzy', earsDown: true }, { eyes: 'dizzy', earsDown: true, bob: 1 }] },
-    worry: { ms: 380, still: 1, says: 'worried: a limit is almost reached', frames: [
+    pack: { ms: 260, still: 1, get says() { return tr('summarizing'); }, frames: [{ eyes: 'shut' }, { eyes: 'shut', bob: 1, paws: [1, 1] }, { eyes: 'shut', bob: 2, paws: [1, 1] }, { eyes: 'shut', bob: 1 }] },
+    error: { ms: 700, still: 0, get says() { return tr('dizzy: something failed'); }, frames: [{ eyes: 'dizzy', earsDown: true }, { eyes: 'dizzy', earsDown: true, bob: 1 }] },
+    worry: { ms: 380, still: 1, get says() { return tr('worried: a limit is almost reached'); }, frames: [
       { eyes: 'wide', earsDown: true, things: [['drop', 30, 7]] },
       { eyes: 'wide', earsDown: true, things: [['drop', 30, 9]] },
       { eyes: 'wide', earsDown: true, things: [['drop', 30, 11]] },
       { eyes: 'wide', earsDown: true }] },
-    done: { ms: 130, still: 0, once: 'idle', says: 'happy', frames: [
+    done: { ms: 130, still: 0, once: 'idle', get says() { return tr('happy'); }, frames: [
       { eyes: 'glad', grin: true, bob: 1 }, { eyes: 'glad', grin: true, bob: -2 }, { eyes: 'glad', grin: true, bob: -3 }, { eyes: 'glad', grin: true, bob: -1 },
       { eyes: 'glad', grin: true }, { eyes: 'glad', grin: true, bob: -1 }, { eyes: 'glad', grin: true }, { eyes: 'glad', grin: true }, { eyes: 'glad', grin: true }] },
-    wave: { ms: 260, still: 0, once: 'idle', says: 'saying hello', frames: [
+    wave: { ms: 260, still: 0, once: 'idle', get says() { return tr('saying hello'); }, frames: [
       { eyes: 'glad', grin: true, arm: 1 }, { eyes: 'glad', grin: true, arm: 2 }, { eyes: 'glad', grin: true, arm: 1 }, { eyes: 'glad', grin: true, arm: 2 },
       { eyes: 'open', grin: true, arm: 1 }, { eyes: 'open', grin: true, arm: 2 }] },
-    pet: { ms: 170, still: 2, once: 'idle', says: 'happy', frames: [
+    pet: { ms: 170, still: 2, once: 'idle', get says() { return tr('happy'); }, frames: [
       { eyes: 'glad', bob: 1 }, { eyes: 'glad', grin: true, things: [['heart', 30, 7]] }, { eyes: 'glad', grin: true, things: [['heart', 31, 4]] },
       { eyes: 'glad', grin: true, things: [['heart', 31, 1]] }, { eyes: 'glad', grin: true }, { eyes: 'glad' }] },
   };

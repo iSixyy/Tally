@@ -170,10 +170,11 @@ class ApiChat {
       const stream = client.beta.messages.stream(params);
       this.abort = () => stream.abort();
       stream.on('text', (delta) => emit('delta', { text: delta }));
+      const sentAt = Date.now();
       let msg;
       try { msg = await stream.finalMessage(); } finally { this.abort = null; }
       this.messages.push({ role: 'assistant', content: msg.content }); // full content, thinking blocks included
-      const usage = usageOf(msg.usage);
+      const usage = usageOf(msg.usage, sentAt);
       last = usage;
       const display = { id: msg.id, role: 'assistant', text: msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n'), tools: [], usage, at: new Date().toISOString(), model };
       if (msg.stop_reason === 'refusal') {

@@ -7,6 +7,7 @@ const { EventEmitter } = require('events');
 const api = require('./api');
 const { LocalUsage } = require('./localUsage');
 const { clampInterval } = require('./store');
+const I18N = require('./i18n');
 
 const PROFILE_TTL = 30 * 60 * 1000;
 const ACTIVE_WINDOW = 3 * 60 * 1000;
@@ -133,8 +134,7 @@ class AccountMonitor extends EventEmitter {
   }
 
   waitText() {
-    const at = new Date(this.retryAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    return `Anthropic is limiting usage checks. Next try at ${at}`;
+    return I18N.tr('Anthropic is limiting usage checks. Next try at {time}', { time: I18N.time(this.retryAt) });
   }
 
   schedule(wait = this.interval()) {
@@ -152,7 +152,7 @@ class AccountMonitor extends EventEmitter {
       const creds = api.readCredentials(dir);
       if (!creds) {
         this.status = 'signed_out';
-        this.error = 'Not signed in yet';
+        this.error = I18N.tr('Not signed in yet');
         return;
       }
       if (this.waitLeft() > 1000) {

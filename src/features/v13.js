@@ -9,6 +9,7 @@ const configSync = require('../core/configSync');
 const { Library, preview, applyTemplate } = require('../core/library');
 const { findTranscript, buildHandoff } = require('../core/handoff');
 const { real } = require('../core/sharing');
+const { tr } = require('../core/i18n');
 
 // deps: { ipcMain, app, store, isDefaultDir, getAccounts, listNamedSessions, clipboard, dialog, getWin }
 function registerV13(deps) {
@@ -87,7 +88,7 @@ function registerV13(deps) {
 
   ipcMain.handle('v13:mcp:add', async (_e, id) => {
     const a = account(id);
-    if (!a) return { ok: false, error: 'Account not found' };
+    if (!a) return { ok: false, error: tr('Account not found') };
     try {
       const r = integration.installMcp(a.configDir, isDefaultDir(a.configDir), integration.mcpEntry(paths(), snapshotFile));
       data().mcp[id] = true;
@@ -99,7 +100,7 @@ function registerV13(deps) {
 
   ipcMain.handle('v13:mcp:remove', (_e, id) => {
     const a = account(id);
-    if (!a) return { ok: false, error: 'Account not found' };
+    if (!a) return { ok: false, error: tr('Account not found') };
     try {
       const r = integration.removeMcp(a.configDir, isDefaultDir(a.configDir));
       delete data().mcp[id];
@@ -112,7 +113,7 @@ function registerV13(deps) {
   // "chain" (its own status line keeps running and Tally's info is added after it).
   ipcMain.handle('v13:statusline:enable', async (_e, { id, mode } = {}) => {
     const a = account(id);
-    if (!a) return { ok: false, error: 'Account not found' };
+    if (!a) return { ok: false, error: tr('Account not found') };
     try {
       const st = integration.statusLineStatus(a.configDir);
       if (st.state === 'error') throw new Error(st.error);
@@ -135,7 +136,7 @@ function registerV13(deps) {
 
   ipcMain.handle('v13:statusline:disable', (_e, id) => {
     const a = account(id);
-    if (!a) return { ok: false, error: 'Account not found' };
+    if (!a) return { ok: false, error: tr('Account not found') };
     try {
       const saved = data().statusLine[id];
       const r = integration.disableStatusLine(a.configDir, saved && saved.previous);
@@ -148,7 +149,7 @@ function registerV13(deps) {
   // ---------- config sync between accounts ----------
   const syncAcc = (id) => {
     const a = account(id);
-    if (!a) throw new Error('Account not found');
+    if (!a) throw new Error(tr('Account not found'));
     return { configDir: a.configDir, isDefault: isDefaultDir(a.configDir), label: a.label };
   };
   const cleanSelection = (s = {}) => ({
@@ -207,12 +208,12 @@ function registerV13(deps) {
   });
   ipcMain.handle('v13:library:copy', (_e, id) => {
     const item = lib.get(id);
-    if (!item) return { ok: false, error: 'Not found' };
+    if (!item) return { ok: false, error: tr('Not found') };
     clipboard.writeText(item.body);
     return { ok: true };
   });
   ipcMain.handle('v13:library:pick-folder', async () => {
-    const r = await dialog.showOpenDialog(getWin(), { title: 'Project folder for CLAUDE.md', properties: ['openDirectory'] });
+    const r = await dialog.showOpenDialog(getWin(), { title: tr('Project folder for CLAUDE.md'), properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
   ipcMain.handle('v13:library:preview', (_e, folder) => {
@@ -220,7 +221,7 @@ function registerV13(deps) {
   });
   ipcMain.handle('v13:library:apply', (_e, { id, folder, mode }) => {
     const item = lib.get(id);
-    if (!item || item.kind !== 'claudemd') return { ok: false, error: 'Template not found' };
+    if (!item || item.kind !== 'claudemd') return { ok: false, error: tr('Template not found') };
     try { return { ok: true, ...applyTemplate(String(folder), item.body, mode) }; } catch (e) { return fail(e); }
   });
 
@@ -231,10 +232,10 @@ function registerV13(deps) {
     if (lastHandoff && lastHandoff.id === id && Date.now() - lastHandoff.at < 60000) return lastHandoff;
     const list = await listNamedSessions();
     const s = list.find((x) => x.id === id);
-    if (!s) throw new Error('That chat no longer exists.');
+    if (!s) throw new Error(tr('That chat no longer exists.'));
     const roots = [...new Set(store.accounts.map((a) => real(path.join(a.configDir, 'projects'))).filter(Boolean))];
     const file = findTranscript(roots, id);
-    if (!file) throw new Error('The chat file was not found.');
+    if (!file) throw new Error(tr('The chat file was not found.'));
     const title = s.name || s.title || path.basename(s.folder);
     const md = await buildHandoff(file, { id, title, folder: s.folder, account: s.owner });
     lastHandoff = { id, md, title, at: Date.now() };
@@ -249,7 +250,7 @@ function registerV13(deps) {
       if (action === 'save') {
         const safe = h.title.replace(/[^\w .-]+/g, '').trim().slice(0, 60) || 'chat';
         const r = await dialog.showSaveDialog(getWin(), {
-          title: 'Save hand-off',
+          title: tr('Save hand-off'),
           defaultPath: path.join(app.getPath('documents'), `${safe} - hand-off.md`),
           filters: [{ name: 'Markdown', extensions: ['md'] }],
         });

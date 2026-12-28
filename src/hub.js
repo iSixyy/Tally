@@ -13,6 +13,7 @@ const { SemanticIndex, sessionFiles } = require('./core/semantic');
 const { Weekly } = require('./core/weekly');
 const { spawn } = require('child_process');
 const guides = require('./core/setupGuides');
+const { tr } = require('./core/i18n');
 
 const HUB_DEFAULTS = {
   ollamaUrl: ollama.DEFAULT_URL,
@@ -81,18 +82,18 @@ function register({ ipcMain, shell, app, getStore }) {
   ipcMain.handle('hub:tools', () => tools.list());
 
   // Setup guides; only a guide's own fixed commands can be run, looked up here by position.
-  ipcMain.handle('hub:guides', () => guides.GUIDES);
+  ipcMain.handle('hub:guides', () => guides.list());
   // Download button: opens the tool's official download page or runs its install command.
   ipcMain.handle('hub:download', (_e, id) => {
     const a = guides.downloadAction(String(id));
-    if (!a) return { ok: false, error: 'No download for this one.' };
+    if (!a) return { ok: false, error: tr('No download for this one.') };
     if (a.type === 'url') { shell.openExternal(a.url); return { ok: true, type: 'url' }; }
-    return runInTerminal(a.cmd) ? { ok: true, type: 'run', cmd: a.cmd } : { ok: false, error: 'Running commands is only supported on Windows.' };
+    return runInTerminal(a.cmd) ? { ok: true, type: 'run', cmd: a.cmd } : { ok: false, error: tr('Running commands is only supported on Windows.') };
   });
   ipcMain.handle('hub:guide-run', (_e, { id, index }) => {
     const cmd = guides.runnableCommand(String(id), Number(index));
-    if (!cmd) return { ok: false, error: 'That step cannot be run from Tally.' };
-    return runInTerminal(cmd) ? { ok: true, cmd } : { ok: false, error: 'Running commands is only supported on Windows.' };
+    if (!cmd) return { ok: false, error: tr('That step cannot be run from Tally.') };
+    return runInTerminal(cmd) ? { ok: true, cmd } : { ok: false, error: tr('Running commands is only supported on Windows.') };
   });
 
   ipcMain.handle('hub:open', (_e, url) => {
@@ -122,8 +123,8 @@ function register({ ipcMain, shell, app, getStore }) {
     if (index.building) return { ok: true, already: true };
     const model = settings().embedModel;
     const o = await ollama.status(settings().ollamaUrl);
-    if (!o.running) return { ok: false, error: 'Ollama is not running.' };
-    if (!o.models.some((m) => m.name === model || m.name === model + ':latest')) return { ok: false, error: `The model ${model} is not installed. Run: ollama pull ${model}` };
+    if (!o.running) return { ok: false, error: tr('Ollama is not running.') };
+    if (!o.models.some((m) => m.name === model || m.name === model + ':latest')) return { ok: false, error: tr('The model {model} is not installed. Run: ollama pull {model}', { model }) };
     buildSignal = { cancelled: false };
     const send = (p) => { if (!e.sender.isDestroyed()) e.sender.send('hub:search-progress', p); };
     index.build(await chatList(), { model, signal: buildSignal, onProgress: send })
@@ -135,7 +136,7 @@ function register({ ipcMain, shell, app, getStore }) {
   // Weekly summary, only when asked.
   ipcMain.handle('hub:weekly', () => weekly.latest());
   ipcMain.handle('hub:weekly-generate', async () => {
-    if (generating) return { ok: false, error: 'A summary is already being written.' };
+    if (generating) return { ok: false, error: tr('A summary is already being written.') };
     const cfg = settings();
     generating = (async () => {
       const opts = { provider: cfg.summaryProvider };
@@ -143,7 +144,7 @@ function register({ ipcMain, shell, app, getStore }) {
         opts.anthropic = { key: secrets.get('anthropic-api') };
       } else {
         const o = await ollama.status(cfg.ollamaUrl);
-        if (!o.running) throw new Error('Ollama is not running.');
+        if (!o.running) throw new Error(tr('Ollama is not running.'));
         const chatModels = o.models.filter((m) => !m.embedding).map((m) => m.name);
         const model = cfg.summaryModel && chatModels.includes(cfg.summaryModel) ? cfg.summaryModel : chatModels[0];
         opts.ollama = { url: cfg.ollamaUrl, model, chat: ollama.chat };

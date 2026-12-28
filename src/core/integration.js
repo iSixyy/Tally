@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { claudeJsonPath } = require('./projects');
+const { tr, mark } = require('./i18n');
 
 const MCP_NAME = 'tally';
 const SNAPSHOT_FILE = 'claude-code.json';
@@ -31,10 +32,14 @@ function pick(l) {
   return l ? { percent: l.percent, resetsAt: l.resetsAt || null, label: l.label || null } : null;
 }
 
+// What the status line says, for resources/tally-statusline.js: it runs outside the app.
+const STATUS_WORDS = [mark('account not tracked'), mark('sign in needed'), mark('session'), mark('week'), mark('no limit data yet'), mark('as of {time} ago')];
+
 // accounts: monitor snapshots; sessions: named session list (optional).
 function buildSnapshot(accounts, sessions, { isDefaultDir, now = Date.now() } = {}) {
   return {
     generatedAt: now,
+    words: Object.fromEntries(STATUS_WORDS.map((w) => [w, tr(w)])),
     accounts: accounts.map((a) => {
       const u = a.usage || {};
       const L = a.local;
@@ -89,7 +94,7 @@ function readConfig(file) {
   }
   if (!text.trim()) return {};
   const data = JSON.parse(text);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(path.basename(file) + ' is not a JSON object');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(tr('{file} is not a JSON object', { file: path.basename(file) }));
   return data;
 }
 
@@ -139,7 +144,7 @@ function installMcp(configDir, isDefault, entry) {
   const file = claudeJsonPath(configDir, isDefault);
   return editConfig(file, (data) => {
     const current = data.mcpServers && data.mcpServers[MCP_NAME];
-    if (current && !isOurMcp(current)) throw new Error(`This account already has an MCP server named "${MCP_NAME}" that is not Tally's.`);
+    if (current && !isOurMcp(current)) throw new Error(tr('This account already has an MCP server named "{name}" that is not Tally\'s.', { name: MCP_NAME }));
     data.mcpServers = Object.assign({}, data.mcpServers, { [MCP_NAME]: entry });
   });
 }
@@ -179,7 +184,7 @@ function enableStatusLine(configDir, command, { mode } = {}) {
     const current = data.statusLine;
     if (current && !isOurStatusLine(current)) {
       if (mode !== 'replace' && mode !== 'chain') {
-        const err = new Error('This account already has a status line.');
+        const err = new Error(tr('This account already has a status line.'));
         err.code = 'HAS_STATUS_LINE';
         throw err;
       }

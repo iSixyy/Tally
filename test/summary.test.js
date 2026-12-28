@@ -1,13 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { pageScript } = require('./helpers');
 
-// format.js is a plain browser script, so it is evaluated instead of required.
-const file = path.join(__dirname, '..', 'src', 'renderer', 'format.js');
-const Fmt = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\nFmt;');
+const Fmt = pageScript('format.js', 'Fmt');
 
 test('accounts without a sign-in and windows that already reset are left out of the summary', () => {
   const at = (h) => new Date(Date.now() + h * 3600 * 1000).toISOString();
