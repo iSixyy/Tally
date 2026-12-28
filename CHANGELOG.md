@@ -4,6 +4,9 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Fixed
+- After signing in to an account folder as someone else, the new email and plan show at the next check instead of up to 30 minutes later.
+
 ## [1.13.0] - 2026-12-28
 
 See which files Claude changes, line by line. Tally also speaks Spanish, works lighter, and no longer deletes chats when two folders are linked.
