@@ -15,6 +15,7 @@ const MAX_KEPT = 48 * 1024 * 1024; // of contents, for all the folders of a chat
 const MAX_PLACES = 4; // folders besides the one of the chat
 const AT_ONCE = 32;
 const SLACK_MS = 250; // between the clock and the times of files
+const TICK_MS = 20; // how far behind the clock that dates files can be
 const SLOW_MS = 4000; // a disk that takes this long is left alone
 const KEEP_MS = 3 * 60 * 1000; // contents stay this long after an answer
 const RESTLESS = 3; // times a file may change by itself before nobody is told about it
@@ -115,7 +116,7 @@ class Place {
     const out = [];
     await each(changed, async ([rel, st]) => { out.push(await this.update(rel, st, !first)); });
     if (first) {
-      this.early = since ? out.filter((c) => timeOf(c.st) >= since) : [];
+      this.early = since ? out.filter((c) => timeOf(c.st) >= since - TICK_MS) : [];
       return [];
     }
     for (const c of this.early) {

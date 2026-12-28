@@ -122,9 +122,11 @@ test('commands in another project are followed there, and it is remembered', asy
   write(p.at('../plain/notes.md'), 'n\n');
   await p.watch.turn();
   const web = p.at('../web').replace(/\\/g, '/');
+  await new Promise((r) => { setTimeout(r, 50); }); // that project was there before
   // The folder is read when the command starts, and it can be faster than that.
   p.watch.begin({ id: 'c1', name: 'Bash', input: { command: `cd "${web}" && node build.js > src/out.js` } });
   write(p.at('../web/src/out.js'), 'built\n');
+  p.watch.running.get('c1').at += 8; // the clock that dates files can be a little behind
   await p.watch.tail;
   write(p.at('../web/src/app.js'), 'one\n2\n');
   p.watch.end('c1');
