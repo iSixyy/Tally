@@ -39,7 +39,7 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 ### Model and effort
 
 - **Model:** the menu lists the models Claude Code offers *that account*, by exact version (for example Opus 5.6, Sonnet 5.5 or Haiku 5.5). Tally asks Claude Code for the list, which uses no tokens, so there is no built-in list to go out of date. New chats start with the model set in your Claude Code settings.
-- **Effort:** choose from the levels the model supports, or leave it on Default for the model's own. Models without an effort setting, such as Haiku 4.5, don't show the control.
+- **Effort:** choose from the levels the model supports, or leave it on Default for the model's own. The higher the level, the longer Claude thinks before each step: answers take longer and use more tokens. Models without an effort setting, such as Haiku 4.5, don't show the control.
 - You can change both in the middle of a chat. What Tally shows is what Claude Code reports it is using, and every answer is labelled with the model that wrote it.
 
 - **Mode:** who approves what. **Ask** checks with you before commands and edits, **Accept edits** only before commands, **Auto** lets Claude Code decide and block risky actions (on models that support it), and **Plan** only reads and proposes a plan for you to approve.
@@ -63,7 +63,7 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 - A status line says what is happening: waiting, thinking, writing, using a tool, or retrying when the service is busy.
 - When Claude needs permission to run a command or change a file, the chat asks you: **Allow**, **Allow in this chat** or **Deny**. **Allow in this chat** runs that one tool without asking again, in that chat only. Take it back with **Ask again for these tools** in the mode menu. Plan approvals are never allowed this way.
 - **Changed files:** each file Claude changes has a row with its path and the lines added and removed, also when a command or a subagent changed it. Click it to see those lines. From there you can open the file at that place in VS Code, Cursor, Windsurf or VSCodium, show it in its folder or copy its path. Commands, readings and searches share one line above the files, which opens too.
-- **Queue:** a message written while Claude answers waits in a queue and is sent in order when the answer ends. **Send now** sends the queue at once, and **Discard** drops it. If you press **Stop**, the queue waits for you.
+- **Queue:** a message written while Claude answers waits in a queue and is sent in order when the answer ends. **Send now** sends the queue at once, and **Discard** drops it. If you press **Stop**, the queue waits for you. What you write while a chat is compacted because you asked for it waits the same way.
 - **Notifications:** when Claude finishes, stops with an error or needs a permission in a chat you are not looking at, Windows tells you. You can allow or deny from the notification: **Allow** is there when the whole request fits in it. Turn them off in Settings → **Chat notifications**.
 - **Cache countdown:** next to the text box, how long Claude's prompt cache still holds the chat: an hour after each message on a subscription, five minutes on the API. After that the next message costs much more, so Tally asks first, with **Compact first**, **Send anyway** or **Cancel**.
 - **Stop** ends the answer and keeps what was written.
@@ -79,7 +79,7 @@ Pick an account and a folder, and write. Every account that shares its [chat his
 
 - **Context meter:** each reply shows how much was new and how much was re-read, against a budget of 120K tokens.
 - **Warning at 80%:** the chat says once that it is near its budget, before it compacts.
-- **Compaction:** past the budget, or when you press Compact, a cheap model writes a summary and the chat continues in a fresh session that starts from it. The summary stays editable: **Review summary** lets you correct it until your next message uses it.
+- **Compaction:** a cheap model writes a summary and the chat continues in a fresh session that starts from it. It happens when you press Compact, and by itself once a chat past its budget has gone four minutes without a message. Before that, your messages go at once, with the whole chat; if you write while Tally compacts by itself, it stops and your message goes first. The summary stays editable: **Review summary** lets you correct it until your next message uses it.
 - **Local summaries and titles:** with the summarizer set to Ollama, a model on this computer writes the summaries and the titles of new chats, so they use none of your Claude limits. If Ollama does not answer, Claude writes the summary and the chat says so.
 - **Branch:** ask a side question from any answer in a new chat that carries only a short summary and that message.
 

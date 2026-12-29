@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { listSessions, nameSessions, processStarts, exportText } = require('../src/core/sessions');
+const { listSessions, isOpen, nameSessions, processStarts, exportText } = require('../src/core/sessions');
 const { Store } = require('../src/core/store');
 const { tmpDir, write, line } = require('./helpers');
 
@@ -129,6 +129,17 @@ test('a leftover file whose pid now belongs to another program does not block th
   assert.deepEqual(await openWith(async () => new Map([[process.pid, started]])), { accountId: 'main', status: 'idle' });
   assert.equal(await openWith(async () => new Map([[process.pid, started + 60000]])), null);
   assert.ok(await openWith(async () => new Map()), 'stays open when the start time is unknown');
+});
+
+test('one chat is looked up without asking when other processes started', async () => {
+  const { main } = setup();
+  const started = 1798074549186;
+  const procStart = String((BigInt(started) + 11644473600000n) * 10000n);
+  write(path.join(main.configDir, 'sessions', '1.json'), JSON.stringify({ pid: process.pid, sessionId: uuid(1), procStart }));
+  let asked = 0;
+  const options = { fresh: true, startsOf: async () => { asked++; return new Map([[process.pid, started]]); } };
+  assert.deepEqual([await isOpen([main], uuid(2), options), asked], [false, 0], 'asking takes about a second');
+  assert.deepEqual([await isOpen([main], uuid(1), options), asked], [true, 1]);
 });
 
 // A cold PowerShell start on a CI machine can take more than the app's 8 s, so the test waits longer.

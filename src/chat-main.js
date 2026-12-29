@@ -46,6 +46,7 @@ function registerChat({ ipcMain, app, store, monitors, send, isDefaultDir, safeS
     snapshot: (id) => { const m = monitors.get(id); return m ? m.snapshot() : null; },
     emit: (event) => { send('chat:event', event); notices.onEvent(event); },
     listSessions: (accounts) => sessions.listSessions(accounts),
+    isOpen: (sessionId) => sessions.isOpen(store.accounts, sessionId),
     findTranscript,
     realProjects: (acc) => real(path.join(acc.configDir, 'projects')),
     secrets: new Secrets(path.join(userData, 'hub-secrets.json'), safeStorage),

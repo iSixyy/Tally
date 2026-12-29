@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS = {
   animations: 'system', // system (Windows' own setting) | on | off
   mascot: true, // show Tally, the lemur
   discordPresence: false, // show in Discord whether Claude is working, and with which model and effort
+  showOnline: true, // show how many people have Tally open, and be counted as one of them
   shareHistory: true, // every account reads and writes the same chat history
 };
 

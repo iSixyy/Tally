@@ -53,6 +53,14 @@ test('embed and chat use the local API and check the answer', async () => {
   await assert.rejects(ollama.embed(undefined, 'm', ['a'], { fetch: async () => json({ error: 'model not found' }, 404) }), /model not found/);
 });
 
+test('an answer that is no longer needed can be stopped', async () => {
+  const stop = new AbortController();
+  const fetch = (_url, { signal }) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(new Error('stopped'))); });
+  const answer = ollama.chat(undefined, 'm', [{ role: 'user', content: 'hi' }], { fetch, signal: stop.signal });
+  stop.abort();
+  await assert.rejects(answer, /stopped/);
+});
+
 test('hub settings keep defaults, validate the Ollama address and are saved in the store', () => {
   let saved = 0;
   const store = { data: {}, save: () => { saved++; } };

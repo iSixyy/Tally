@@ -394,15 +394,19 @@ class ClaudeCodeSession extends EventEmitter {
 
 // One-shot run of the CLI for a summary: prompt on stdin, JSON result on stdout, nothing
 // saved as a session and no tool can run (anything that would prompt is denied).
-function runOneShot({ claudePath, cwd, env, model = 'haiku', prompt, timeoutMs = 180000, spawnImpl = spawn }) {
+// signal: ends it early.
+function runOneShot({ claudePath, cwd, env, model = 'haiku', prompt, timeoutMs = 180000, signal, spawnImpl = spawn }) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) { reject(new Error(tr('Stopped.'))); return; }
     const args = ['-p', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', 'local', '--permission-prompts', 'none', '--model', model];
     let t;
     try { t = spawnTarget(claudePath, args); } catch (e) { reject(e); return; }
     const child = spawnImpl(t.command, t.args, { cwd, env, shell: t.shell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
-    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } reject(new Error(tr('The summary took too long'))); }, timeoutMs);
+    const quit = (why) => { try { child.kill(); } catch { /* gone */ } reject(new Error(why)); };
+    const timer = setTimeout(() => quit(tr('The summary took too long')), timeoutMs);
+    if (signal) signal.addEventListener('abort', () => quit(tr('Stopped.')), { once: true });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.setEncoding('utf8');

@@ -204,3 +204,14 @@ test('one-shot summaries run with no session and no tool prompts', async () => {
   for (const a of ['--no-session-persistence', '--permission-prompts', 'none', '--model', 'haiku', '--strict-mcp-config']) assert.ok(args.includes(a), a);
   await assert.rejects(runOneShot({ claudePath: 'claude.exe', cwd: tmpDir('c'), env: process.env, prompt: 'FAIL_SUMMARY', spawnImpl: spawnFake }), /summary failed/);
 });
+
+test('a one-shot summary can be stopped, and its process ends', async () => {
+  const stop = new AbortController();
+  let child;
+  const run = runOneShot({ claudePath: 'claude.exe', cwd: tmpDir('c'), env: process.env, prompt: 'ENDLESS_SUMMARY', signal: stop.signal, spawnImpl: (...a) => { child = spawnFake(...a); return child; } });
+  const ended = new Promise((r) => { child.once('exit', r); });
+  stop.abort();
+  await assert.rejects(run, /Stopped/);
+  await ended;
+  await assert.rejects(runOneShot({ claudePath: 'claude.exe', prompt: 'x', signal: stop.signal, spawnImpl: () => assert.fail('it must not start') }), /Stopped/);
+});

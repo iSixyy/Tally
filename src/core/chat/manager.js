@@ -29,6 +29,9 @@ const I18N = require('../i18n');
 const { tr, mark } = I18N;
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000;
+// A chat over its budget is compacted once nobody has written in it for this long. The cache of
+// the API lasts five minutes, so a message before that is still cheap with the whole chat.
+const AWAY_MS = 4 * 60 * 1000;
 const BUDGET_WARN = 0.8; // a notice when a chat reaches this share of its budget
 const TITLE_CHARS = 60;
 // Never allowed for a whole chat: approving a plan is a decision made each time.
@@ -43,6 +46,8 @@ const DELTA_MS = 16; // streamed text goes to the page at most once per frame
 // What an edit changes in a chat record, to put back when it cannot be sent.
 const EDIT_FIELDS = ['sessions', 'cuts', 'resumeAt', 'compactions', 'seed', 'replaced', 'contextTokens', 'pendingFresh', 'base', 'saving'];
 const estimateTokens = (text) => Math.ceil(String(text || '').length / 4);
+// Not a failure: the chat is busy for a moment, and the same message can go after it.
+const notYet = (text) => Object.assign(new Error(text), { notYet: true });
 
 // Claude Code treats short 8.3 paths (C:\Users\ADMINI~1) as suspicious; use the real one.
 function longPath(folder) {
@@ -51,13 +56,14 @@ function longPath(folder) {
 
 class ChatManager {
   // deps: { userData, store, snapshot(accountId), isDefaultDir, emit(event),
-  //         listSessions(accounts), findTranscript(roots, id), realProjects(acc),
-  //         secrets, ollama, ollamaUrl(), claudePath?, spawnImpl?, createApiClient?(key) }
+  //         listSessions(accounts), isOpen(sessionId), findTranscript(roots, id), realProjects(acc),
+  //         secrets, ollama, ollamaUrl(), claudePath?, spawnImpl?, createApiClient?(key), awayMs? }
   constructor(deps) {
     this.deps = deps;
     this.chats = deps.chatStore || new ChatStore(deps.userData);
     this.live = new Map(); // chatId -> { kind: 'cli'|'api', session, timer, permissions: Map }
-    this.compacting = new Set();
+    this.compacting = new Map(); // chatId -> { auto, stop, done }: its summary is being written
+    this.resting = new Map(); // chatId -> { model, accountId, warm, timer }: over its budget, compacted once the user is away
     this.working = new Set(); // chats with a message on its way to the engine
     this.apiBusy = new Set(); // API chats that are answering
     this.deltas = new Map(); // chatId -> { text, timer }: streamed text not sent to the page yet
@@ -114,8 +120,8 @@ class ChatManager {
 
   // One message at a time per chat: a second one while the process starts would start two.
   async exclusive(chatId, fn) {
-    if (this.compacting.has(chatId)) throw new Error(tr('This chat is being compacted; try again in a moment.'));
-    if (this.working.has(chatId)) throw new Error(tr('The last message is still being sent. Try again in a moment.'));
+    if (this.compacting.has(chatId)) throw notYet(tr('This chat is being compacted; try again in a moment.'));
+    if (this.working.has(chatId)) throw notYet(tr('The last message is still being sent. Try again in a moment.'));
     this.working.add(chatId);
     try { return await fn(); } finally { this.working.delete(chatId); }
   }
@@ -327,14 +333,17 @@ class ChatManager {
     const live = this.live.get(chatId);
     const agents = (live && live.subagents) || [];
     stopAgents(messages, (id) => agents.some((a) => a.id === id && a.background));
-    const busy = this.isBusy(chatId);
+    const subagents = mergeSubagents(await this.subagentsOf(chat), live && live.subagents);
+    const busy = this.isBusy(chatId); // after the waits above, so the page does not start with old news
+    const run = this.compacting.get(chatId);
     return {
       chat: { ...chat, source: 'tally', applied: (live && live.applied) || null },
       messages,
       context: { tokens, budget: chat.budget },
       busy,
+      compacting: run ? (run.auto ? 'auto' : 'asked') : null,
       pending: live ? [...live.permissions.values()] : [],
-      subagents: mergeSubagents(await this.subagentsOf(chat), live && live.subagents),
+      subagents,
     };
   }
 
@@ -473,9 +482,8 @@ class ChatManager {
     if (resumeId && !this.deps.findTranscript([this.deps.realProjects(acc)].filter(Boolean), resumeId)) resumeId = null;
     // Two processes writing to one session would corrupt it, so a chat that is open in a
     // terminal continues here in a copy with the whole history.
-    const other = resumeId ? await this.findSession(resumeId) : null;
+    const elsewhere = !!resumeId && await this.deps.isOpen(resumeId).catch(() => false);
     const resumeAt = resumeId && chat.resumeAt && chat.resumeAt.session === resumeId ? chat.resumeAt.at : null;
-    const elsewhere = !!(other && other.open);
     const fork = elsewhere || !!resumeAt;
     // Everything slow comes first: the model or mode may change until the process starts.
     const claudePath = await this.claudePath();
@@ -567,7 +575,7 @@ class ChatManager {
       this.releaseFiles(entry, d.ok);
       if (d.ok) this.emit(chat.id, 'done', { stopped: !!d.stopped });
       else this.emit(chat.id, 'error', { message: d.error });
-      if (d.ok && !d.stopped) this.afterTurn(chat.id);
+      if (d.ok) this.afterTurn(chat.id);
     });
     session.on('exit', ({ message }) => {
       const current = this.live.get(chat.id) === entry;
@@ -702,22 +710,43 @@ class ChatManager {
   }
 
   // ---------- sending ----------
+  // Answers { ok, chatId }, or { notYet, message } when the chat is busy for a moment: the page
+  // only gets the text of an error, in the user's language, so it could not tell them apart.
   async send({ chatId, text, files }) {
     const body = String(text || '').trim();
     const ids = Array.isArray(files) ? files : [];
     if (!body && !ids.length) throw new Error(tr('Empty message'));
-    const chat = await this.own(chatId);
-    return this.exclusive(chat.id, () => this.deliver(chat, body, { ids }));
+    try {
+      return await this.goOn(chatId, async () => {
+        const chat = await this.own(chatId);
+        return this.exclusive(chat.id, () => this.deliver(chat, body, { ids }));
+      });
+    } catch (e) {
+      if (!e.notYet) throw e;
+      return { ok: false, notYet: true, message: e.message };
+    }
+  }
+
+  // The user goes on with a chat that Tally was going to compact, or is compacting by itself:
+  // that stops, so the message does not wait for it. If nothing is sent after all, it is due again.
+  async goOn(chatId, fn) {
+    const rest = this.resting.get(chatId);
+    if (rest) clearTimeout(rest.timer);
+    const run = this.compacting.get(chatId);
+    if (run && run.auto) { run.stop.abort(); await run.done.catch(() => { /* told where it runs */ }); }
+    try { return await fn(); } finally {
+      if (rest && this.resting.get(chatId) === rest) this.rest(chatId, rest);
+    }
   }
 
   // edit: { messageId, files, attachments, undo } when the message replaces an earlier one;
   // its files are sent again with it.
   async deliver(chat, body, { ids = [], edit = null } = {}) {
-    if (this.isBusy(chat.id)) throw new Error(tr('Claude is still answering. Stop it or wait.'));
+    if (this.isBusy(chat.id)) throw notYet(tr('Claude is still answering. Stop it or wait.'));
     const attached = ids.length ? this.tray.take(ids, await this.reader(chat)) : [];
     let content = toContent(attached, body);
     if (edit && edit.files.length) content = [...edit.files, { type: 'text', text: body }];
-    if (this.needsCompact(chat)) {
+    if (this.needsCompact(chat) && !this.isWarm(chat)) {
       await this.compactNow(chat);
       if (!this.chats.get(chat.id)) throw new Error(tr('This chat was closed.'));
     }
@@ -740,6 +769,7 @@ class ChatManager {
       if (!entry.session.send(content, userMsg.id)) throw new Error(tr('Claude Code closed. Send the message again.'));
       this.touch(chat.id);
     }
+    this.wake(chat.id); // its answer decides again
     // Only now is it certain that the message went out; answers always arrive later.
     if (edit) this.emit(chat.id, 'rewound', { messageId: edit.messageId });
     this.emit(chat.id, 'message', { message: userMsg });
@@ -749,6 +779,7 @@ class ChatManager {
   async runApi(chat, content, userMsg, ids = []) {
     let entry;
     let ok = false;
+    let stopped = false;
     const shown = [userMsg];
     try {
       entry = await this.apiChat(chat);
@@ -770,11 +801,11 @@ class ChatManager {
     } catch (e) {
       this.apiBusy.delete(chat.id);
       if (entry && !ok) { try { this.saveApi(chat, entry, shown); } catch { /* the error below matters more */ } }
-      const stopped = !!e && e.name === 'APIUserAbortError';
+      stopped = !!e && e.name === 'APIUserAbortError';
       this.emit(chat.id, 'error', { message: stopped ? tr('Stopped.') : (e && e.message) || tr('The API request failed'), stopped });
     }
     this.chats.flush();
-    if (ok) this.afterTurn(chat.id);
+    if (ok || stopped) this.afterTurn(chat.id);
   }
 
   // Over the budget, and a summary would really make it smaller: Claude Code's own prompt and
@@ -784,11 +815,48 @@ class ChatManager {
     return !chat.base || chat.contextTokens - chat.base > budgetLib.clampBudget(chat.budget) / 4;
   }
 
-  // After each answer: compact in the background once the chat is over its budget.
+  // After each answer: a chat over its budget is compacted once the user has been away for a while.
+  // Doing it at once made the next message wait for the summary, and Claude read again what it
+  // had just worked with.
   afterTurn(chatId) {
+    this.wake(chatId);
     const chat = this.chats.get(chatId);
-    if (!chat || !this.needsCompact(chat) || this.working.has(chatId)) return;
-    this.toActive(chat).then((c) => this.compactNow(c)).catch((e) => this.emit(chatId, 'error', { message: tr('Compaction failed: {error}', { error: e.message }) }));
+    if (chat && !this.quit && this.needsCompact(chat)) this.rest(chatId, { model: chat.model, accountId: chat.accountId, warm: true, timer: null });
+  }
+
+  rest(chatId, r) {
+    clearTimeout(r.timer);
+    r.timer = setTimeout(() => this.compactAway(chatId, r), this.deps.awayMs == null ? AWAY_MS : this.deps.awayMs);
+    this.resting.set(chatId, r);
+  }
+
+  wake(chatId) {
+    const r = this.resting.get(chatId);
+    if (!r) return;
+    clearTimeout(r.timer);
+    this.resting.delete(chatId);
+  }
+
+  // The last answer was a moment ago, with this model and account: the next message reads the whole
+  // chat from Claude's cache, so it goes at once instead of waiting for a summary.
+  isWarm(chat) {
+    const r = this.resting.get(chat.id);
+    return !!r && r.warm && r.model === chat.model && r.accountId === chat.accountId;
+  }
+
+  async compactAway(chatId, r) {
+    const goesOn = () => this.resting.get(chatId) !== r || this.working.has(chatId) || this.isBusy(chatId);
+    if (goesOn() || !this.needsCompact(this.chats.get(chatId))) return;
+    // It closes Claude Code, and with it a subagent that works on or waits for an answer.
+    const live = this.live.get(chatId);
+    if (live && (live.permissions.size || (live.subagents || []).some((a) => a.background))) { this.rest(chatId, r); return; }
+    try {
+      const chat = await this.toActive(this.chats.get(chatId));
+      if (!goesOn()) await this.compactNow(chat, { auto: true });
+    } catch (e) {
+      this.wake(chatId); // the next message tries it again before it goes
+      this.emit(chatId, 'error', { message: tr('Compaction failed: {error}', { error: e.message }) });
+    }
   }
 
   stop(chatId) {
@@ -841,7 +909,7 @@ class ChatManager {
     if (ctx < b * BUDGET_WARN) { this.budgetWarned.delete(chatId); return; }
     if (this.budgetWarned.has(chatId)) return;
     this.budgetWarned.add(chatId);
-    this.emit(chatId, 'notice', { text: tr('This chat is at {pct}% of its context budget ({n} of {budget}). When it goes over, Tally compacts it and shows you the summary to check. Finish the step you are on, or compact now.', { pct: Math.round((ctx / b) * 100), n: I18N.about(ctx), budget: I18N.about(b) }) });
+    this.emit(chatId, 'notice', { text: tr('This chat is at {pct}% of its context budget ({n} of {budget}). Past the budget, Tally compacts it when you have not written for {min} minutes, and shows you the summary to check. You can also compact it now.', { pct: Math.round((ctx / b) * 100), n: I18N.about(ctx), budget: I18N.about(b), min: AWAY_MS / 60000 }) });
   }
 
   // ---------- compaction (ideas 1-2) ----------
@@ -878,18 +946,21 @@ class ChatManager {
     this.emit(chatId, 'title', { title });
   }
 
-  async summarize(chat, digestText, { maxWords } = {}) {
+  async summarize(chat, digestText, { maxWords, signal } = {}) {
     const prompt = budgetLib.summaryPrompt(digestText) + (maxWords ? `\nKeep it under ${maxWords} words.` : '');
     // The local model is preferred; when it does not answer, Claude writes the summary and the chat says so.
     let why = null;
     try {
       const local = await this.localModel();
-      if (local) return (await this.deps.ollama.chat(local.url, local.model, [{ role: 'user', content: prompt }])).trim();
-    } catch (e) { why = e.message; }
+      if (local) return (await this.deps.ollama.chat(local.url, local.model, [{ role: 'user', content: prompt }], { signal })).trim();
+    } catch (e) {
+      if (signal && signal.aborted) throw e;
+      why = e.message;
+    }
     if (why) this.emit(chat.id, 'notice', { text: tr('Local summaries are on, but Ollama did not answer ({error}). Claude writes this summary.', { error: why }) });
     if (chat.engine === 'api') {
       const client = this.createApiClient();
-      const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] });
+      const res = await client.messages.create({ model: API_MODELS.haiku, max_tokens: 4000, messages: [{ role: 'user', content: prompt }] }, { signal });
       this.savings.spent(usageOf(res.usage), API_MODELS.haiku);
       return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     }
@@ -900,6 +971,7 @@ class ChatManager {
       env: cli.cliEnv({ configDir: acc.configDir, isDefault: this.deps.isDefaultDir(acc.configDir) }),
       model: 'haiku',
       prompt,
+      signal,
       spawnImpl: this.deps.spawnImpl,
     });
     this.savings.spent(r.usage, 'haiku');
@@ -908,23 +980,35 @@ class ChatManager {
 
   async compact(anyId) {
     const chat = await this.own(anyId);
-    if (this.compacting.has(chat.id)) return null;
+    if (this.compacting.has(chat.id)) return this.compacting.get(chat.id).done;
     return this.exclusive(chat.id, () => this.compactNow(chat));
   }
 
-  async compactNow(chat) {
+  // auto: nobody asked for it, so it gives way to a message (goOn). The page is told when it
+  // starts and ends; until the summary is written, the chat stays as it is.
+  async compactNow(chat, { auto = false } = {}) {
+    if (this.compacting.has(chat.id)) return null;
+    const run = { auto, stop: new AbortController(), done: null };
+    this.compacting.set(chat.id, run);
+    run.done = this.shorten(chat, run);
+    return run.done;
+  }
+
+  async shorten(chat, { auto, stop: { signal } }) {
     const chatId = chat.id;
-    if (this.compacting.has(chatId)) return null;
-    this.compacting.add(chatId);
+    let failed = false;
+    this.emit(chatId, 'compacting', { on: true, auto });
     try {
-      if (this.isBusy(chatId)) throw new Error(tr('Wait until Claude finishes answering.'));
+      if (this.isBusy(chatId)) throw notYet(tr('Wait until Claude finishes answering.'));
       const messages = await this.loadMessages(chat);
-      if (!messages.length) return null;
-      const summary = await this.summarize(chat, digest(messages));
-      if (!this.chats.get(chatId)) return null; // removed meanwhile
+      if (!messages.length || signal.aborted) return null;
+      const summary = await this.summarize(chat, digest(messages), { signal }).catch((e) => { if (!signal.aborted) throw e; });
+      // Stopped, removed, or Claude Code began to answer by itself: the chat goes on as it was.
+      if (!summary || signal.aborted || !this.chats.get(chatId) || this.isBusy(chatId)) return null;
       const saving = startSaving(chat.saving, 'compact', chat.contextTokens || lastContext(messages));
       const previous = (chat.sessions || [])[chat.sessions.length - 1] || null;
       const seed = budgetLib.seedText(summary, { previousSessionId: previous });
+      this.wake(chatId);
       this.closeLive(chatId);
       this.budgetWarned.delete(chatId);
       if (chat.engine === 'api') {
@@ -945,8 +1029,12 @@ class ChatManager {
       this.chats.update(chatId, { seed, compactions, contextTokens: estimateTokens(seed), pendingFresh: true, resumeAt: null, base: null, saving });
       this.emit(chatId, 'compacted', { summary, newSessionId: null });
       return summary;
+    } catch (e) {
+      failed = true;
+      throw e;
     } finally {
       this.compacting.delete(chatId);
+      this.emit(chatId, 'compacting', { on: false, failed });
     }
   }
 
@@ -1057,6 +1145,10 @@ class ChatManager {
     const body = String(text || '').trim();
     if (!body) throw new Error(tr('Empty message'));
     if (!messageId) throw new Error(tr('That message can no longer be edited.'));
+    return this.goOn(chatId, () => this.resend(chatId, messageId, body));
+  }
+
+  async resend(chatId, messageId, body) {
     const chat = await this.own(chatId);
     return this.exclusive(chat.id, async () => {
       if (this.isBusy(chat.id)) throw new Error(tr('Stop the answer before editing a message.'));
@@ -1143,6 +1235,8 @@ class ChatManager {
       if (this.isBusy(chat.id)) throw new Error(tr('Wait until Claude finishes answering.'));
       this.closeLive(chat.id);
       this.chats.update(chat.id, next);
+      // They come before the chat, so the cache no longer holds it: over the budget, it compacts first.
+      if (this.resting.has(chat.id)) this.resting.get(chat.id).warm = false;
       if (chat.engine === 'api') {
         const st = this.chats.readState(chat.id);
         if (st) { st.prefix = await this.apiPrefix(this.chats.get(chat.id)); this.chats.writeState(chat.id, st); }
@@ -1221,6 +1315,8 @@ class ChatManager {
 
   remove(chatId) {
     this.flushDelta(chatId);
+    this.wake(chatId);
+    if (this.compacting.has(chatId)) this.compacting.get(chatId).stop.abort();
     this.closeLive(chatId);
     try { fs.unlinkSync(path.join(this.promptDir, `${chatId}.md`)); } catch { /* none */ }
     return this.chats.remove(chatId);
@@ -1237,6 +1333,8 @@ class ChatManager {
 
   closeAll() {
     this.quit = true;
+    for (const id of [...this.resting.keys()]) this.wake(id);
+    for (const run of this.compacting.values()) run.stop.abort();
     for (const id of [...this.deltas.keys()]) this.flushDelta(id);
     for (const id of [...this.live.keys()]) this.closeLive(id);
     this.chats.flush();

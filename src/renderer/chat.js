@@ -428,7 +428,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       collapsed: new Set((() => { try { return JSON.parse(localStorage.getItem(LS.collapsed) || '[]'); } catch { return []; } })()),
       newFolder: localStorage.getItem(LS.folder) || null,
       suggestion: null,
-      open: null, // { chat, messages, context, usage, streaming, streamText, pendingFrame, cachedFor }
+      open: null, // { chat, messages, context, usage, streaming, compacting: 'auto'|'asked'|null, streamText, pendingFrame, cachedFor }
       error: null,
       bodyKey: '',
       stick: true,
@@ -890,11 +890,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     async function compactNow() {
       const o = CH.open;
       if (!o || o.streaming || o.compacting) return false;
-      o.compacting = true;
+      o.compacting = 'asked';
       drawStatus();
       refreshHead();
       try { await call('compact', o.chat.id); return true; } catch (er) { toast(errText(er), 5000); return false; } finally {
-        o.compacting = false;
+        o.compacting = null;
         if (CH.open === o) { drawStatus(); refreshHead(); }
       }
     }
@@ -1599,7 +1599,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         closeFind();
         CH.rule = '';
         said.text = '';
-        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, status: null, streamText: '', pendingFrame: 0, subagents: r.subagents || [], cachedFor: cachedFor(r), opened: new Map() };
+        CH.open = { chat: r.chat, messages: normalizeSummaries(r.messages || []), context: r.context || null, usage: null, streaming: !!r.busy, compacting: r.compacting || null, status: null, streamText: '', pendingFrame: 0, subagents: r.subagents || [], cachedFor: cachedFor(r), opened: new Map() };
         for (const p of r.pending || []) CH.open.messages.push(permMessage(p));
         const last = [...CH.open.messages].reverse().find((m) => m.usage);
         if (last) CH.open.usage = { ...last.usage, budget: (r.context && r.context.budget) || last.usage.budget };
@@ -1662,8 +1662,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       } catch (e) { toast(errText(e), 5000); return false; }
     }
 
-    // queued: the message came from the queue. A failure that only means "not yet" keeps it in the
-    // queue; any other failure pauses the queue, so nothing is sent without the user's say-so.
+    // queued: the message came from the queue. "Not yet" is not a failure: the message waits in the
+    // queue. A real failure pauses the queue, so nothing is sent without the user's say-so.
     async function sendText(text, files = [], queued = false) {
       const o = CH.open;
       if (!o || (!text.trim() && !files.length) || o.streaming) return false;
@@ -1678,10 +1678,14 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       o.streamText = '';
       drawComposer();
       refreshHead();
+      let busy = false;
       try {
         const r = await call('send', { chatId: o.chat.id, text, files: files.map((f) => f.id) });
+        if (r && r.notYet) { busy = true; throw new Error(r.message); }
         // Writing in a Claude Code chat makes it a Tally chat with a new id.
         if (r && r.chatId && CH.open === o && o.chat.id !== r.chatId) { o.chat.id = r.chatId; loadProjects(); }
+        const q = CH.queues.get(o.chat.id);
+        if (q) q.tries = 0;
         return true;
       } catch (e) {
         // Nothing was sent: the text and files go back to where they were written.
@@ -1690,10 +1694,11 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         o.streaming = false;
         if (CH.open === o && state.view === 'chat') { if (at >= 0) dropRows([at]); drawComposer(); refreshHead(); }
         const msg = errText(e);
-        if (queued) {
+        if (queued || busy) {
           const q = queueOf(o.chat.id);
           q.items.unshift({ text, files });
-          if (BUSY.test(msg) && q.tries < 40) { q.tries += 1; setTimeout(() => drainQueue(o.chat.id), 1500); } else { q.paused = true; toast(msg, 6000); }
+          q.tries += 1;
+          if (busy && q.tries <= QUEUE_TRIES) setTimeout(() => drainQueue(o.chat.id), 1500); else { q.paused = true; toast(msg, 6000); }
           drawQueue();
           return false;
         }
@@ -1705,9 +1710,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     }
 
     // ---------- messages written while Claude answers ----------
-    // Claude may still be answering or compacting when a message comes in: those are not errors,
-    // only "not yet".
-    const BUSY = /being compacted|still being sent|still answering|Wait until Claude finishes/;
+    const QUEUE_TRIES = 40; // a minute of "not yet"
     const queueOf = (id) => { if (!CH.queues.has(id)) CH.queues.set(id, { items: [], paused: false, tries: 0 }); return CH.queues.get(id); };
 
     function queueText(text, files) {
@@ -1719,9 +1722,8 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
     function drainQueue(chatId) {
       const o = CH.open;
       const q = CH.queues.get(chatId);
-      if (!q || !q.items.length || q.paused || !o || o.chat.id !== chatId || o.streaming || view() !== 'chat') { drawQueue(); return; }
+      if (!q || !q.items.length || q.paused || !o || o.chat.id !== chatId || o.streaming || o.compacting === 'asked' || view() !== 'chat') { drawQueue(); return; }
       const next = q.items.shift();
-      q.tries = 0;
       drawQueue();
       sendText(next.text, next.files, true);
     }
@@ -2031,6 +2033,14 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           if (here) { replaceMessage(o.messages.indexOf(p)); drawStatus(); }
           break;
         }
+        case 'compacting': {
+          o.compacting = ev.on ? (ev.auto ? 'auto' : 'asked') : null;
+          if (here) { drawStatus(); refreshHead(); }
+          const q = CH.queues.get(o.chat.id);
+          if (q && q.items.length && ev.failed) q.paused = true;
+          if (!ev.on) drainQueue(o.chat.id);
+          break;
+        }
         case 'compacted': {
           const before = meterView(o.usage, o.context).ctx;
           const after = Math.round(String(ev.summary || '').length / 4);
@@ -2059,7 +2069,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
           if (ev.stopped) { const n = { id: 'note-' + Date.now(), role: 'notice', text: tr('Stopped##subagent') }; o.messages.push(n); if (here) appendMessage(n); }
           // Stopping keeps the queue for the user to send; a finished answer sends the next one.
           const q = CH.queues.get(o.chat.id);
-          if (q && ev.stopped) q.paused = true;
+          if (q && q.items.length && ev.stopped) q.paused = true;
           if (here) { drawComposer(); refreshHead(); if (!ev.stopped) petPlays('done'); }
           loadProjects();
           if (!ev.stopped) drainQueue(o.chat.id); // waits for the chat page if another page is open
@@ -2184,7 +2194,7 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
         ...a.efforts.map((e) => ({ icon: ICONS.gauge, label: EFFORT_LABEL[e] || e, sub: EFFORT_HINT[e] || '', active: a.effort === e, run: () => chooseEffort(e) })),
       ], tr('Effort for {model}', { model: a.label }));
     }
-    const EFFORT_HINT = { get low() { return tr('Fastest, uses the fewest tokens'); }, get medium() { return tr('Balanced'); }, get high() { return tr('Thinks more on hard tasks'); }, get xhigh() { return tr('For long coding work'); }, get max() { return tr('Thinks the most, uses the most tokens'); } };
+    const EFFORT_HINT = { get low() { return tr('Fastest, uses the fewest tokens'); }, get medium() { return tr('Balanced: quick, and good for most work'); }, get high() { return tr('Slower: thinks more on hard tasks'); }, get xhigh() { return tr('Slower still: for long coding work'); }, get max() { return tr('The slowest, uses the most tokens: only for the hardest problems'); } };
 
     function folderMenu(anchor) {
       const folders = (CH.projects || []).map((p) => p.folder);
@@ -2447,8 +2457,9 @@ if (typeof document !== 'undefined' && typeof TallyExt !== 'undefined') {
       if (ownCommand(text)) return;
       const wait = attached.blocked();
       if (wait) { toast(wait, 5000); return; }
-      // Written while Claude answers: it waits its turn, in order, and goes when the answer ends.
-      if (v === 'chat' && CH.open && CH.open.streaming) {
+      // Written while Claude answers, or while the chat is compacted because the user asked for it:
+      // it waits its turn, in order. A compaction that Tally began by itself stops for a message.
+      if (v === 'chat' && CH.open && (CH.open.streaming || CH.open.compacting === 'asked')) {
         const files = attached.take();
         setDraft('');
         queueText(text, files);

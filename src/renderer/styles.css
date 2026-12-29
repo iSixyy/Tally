@@ -100,12 +100,21 @@ code { font-family: var(--f-code); }
 .brand { display: flex; align-items: center; gap: 10px; }
 .logo, .logo svg { display: block; width: calc(var(--px) * 14); height: calc(var(--px) * 14); }
 .brand-name { font: var(--t-l); }
-.live-pill { display: flex; align-items: center; gap: 8px; margin-left: 8px; color: var(--text-3); font: var(--m-s); }
+.live-pill { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 8px; color: var(--text-3); font: var(--m-s); }
 .live-pill i, .dot-live { width: calc(var(--px) * 3); height: calc(var(--px) * 3); border-radius: 0; background: var(--text-3); flex-shrink: 0; }
 .live-pill.on i, .dot-live { background: var(--ok); animation: blink 2s steps(1) infinite; }
 .live-pill.warn i { background: var(--warn); }
+/* The people online. no-drag: what moves the window never shows its tooltip. */
+.online-pill { display: none; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 0.75px; color: var(--text-3); font: var(--m-s); white-space: nowrap; -webkit-app-region: no-drag; }
+.online-pill .pi { color: var(--ok); }
+/* If both do not fit, the text on the left is cut. Under 700px, which takes a big zoom, it gets all the room. */
+@media (min-width: 700px) {
+  .online-pill { display: flex; }
+  .live-pill { min-width: 0; white-space: nowrap; }
+  .live-pill span { overflow: hidden; text-overflow: ellipsis; padding-right: 1px; } /* 1px for the soft edge of the last letter */
+}
 @keyframes blink { 70% { opacity: 0.35; } }
-.win-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+.win-actions { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
 .icon-btn, .win-btn { width: 36px; height: 32px; border-radius: var(--n1); display: grid; place-items: center; color: var(--text-2); flex-shrink: 0; }
 .icon-btn:hover, .win-btn:hover { background: var(--raise); color: var(--text); }
 .icon-btn:active, .win-btn:active { translate: 0 var(--px); }
