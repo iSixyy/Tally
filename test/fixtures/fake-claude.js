@@ -24,6 +24,7 @@ if (flag('--output-format') === 'json') {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (d) => { input += d; });
   process.stdin.on('end', () => {
+    if (input.includes('ENDLESS_SUMMARY')) { setInterval(() => {}, 1000); return; } // until it is stopped
     if (input.includes('FAIL_SUMMARY')) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'summary failed' }); return; }
     out({ type: 'result', subtype: 'success', is_error: false, result: `Goal: summary of ${input.length} chars`, usage: { input_tokens: 100, output_tokens: 20 } });
   });

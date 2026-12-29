@@ -699,7 +699,7 @@ function renderSettings(box = main) {
   const toggle = (key) => switchHtml(s[key], `data-toggle="${key}"`);
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => { const on = String(s[key]) === String(v); return `<button class="${on ? 'on' : ''}" aria-pressed="${on}" data-seg="${key}" data-val="${v}">${l}</button>`; }).join('')}</div>`;
   if (box === main) { main._html = null; main.dataset.ids = ''; }
-  box.innerHTML = `<div class="page-head"><div><h1>${tr('Settings')}</h1><p>${tr('Tally {version} · everything stays on this computer.', { version: E(state.version || '') })}</p></div></div>
+  box.innerHTML = `<div class="page-head"><div><h1>${tr('Settings')}</h1><p>${tr('Tally {version} · your data stays on this computer.', { version: E(state.version || '') })}</p></div></div>
     <div class="panel settings ${ANIM}">
       <div class="set-row"><div class="l"><b>${tr('Language')}</b><span>${tr('The language of Tally. Claude answers in the one you write to it in.')}</span></div>${seg('language', [['system', tr('Like Windows')], ...Object.entries(I18N.LANGUAGES).map(([id, l]) => [id, l.name])])}</div>
       <div class="set-row"><div class="l"><b>${tr('Refresh interval')}</b><span>${tr("How often each account's limits are fetched. Live activity triggers extra refreshes automatically.")}</span></div>${seg('interval', [[300, '5m'], [600, '10m'], [900, '15m']])}</div>
@@ -714,6 +714,7 @@ function renderSettings(box = main) {
       <div class="set-row"><div class="l"><b>${tr('Show Tally')}</b><span>${tr('The lemur that keeps count: on the Overview, on top of the chat box and in dialogs. Its tail lights a ring for every 20% of a limit.')}</span></div>${toggle('mascot')}</div>
       <div class="set-row"><div class="l"><b>${tr('Animations')}</b><span>${tr('Windows can turn animations off for every app. Choose On to keep them in Tally anyway. Applies the next time Tally starts.')}</span></div>${seg('animations', [['system', tr('Like Windows')], ['on', tr('On##animations')], ['off', tr('Off##animations')]])}</div>
       ${state.discord ? `<div class="set-row"><div class="l"><b>${tr('Show in Discord')}</b><span>${tr('Your Discord profile shows that you use Tally, and the model and effort while Claude works in a Tally chat. Never your chats, folders, accounts or usage.')}</span></div>${toggle('discordPresence')}</div>` : ''}
+      ${state.online ? `<div class="set-row"><div class="l"><b>${tr('People online')}</b><span>${tr('Shows in the title bar how many people have Tally open right now. While it is open, Tally keeps a connection to its own counter, which only counts connections. Tally sends it nothing about you, your accounts or your chats. Turn it off and you are not counted either.')}</span></div>${toggle('showOnline')}</div>` : ''}
     </div>
     <div class="panel settings ${ANIM}"><h3>AI Hub</h3>
       <div class="set-row"><div class="l"><b>${tr('API keys, Ollama and summaries')}</b><span>${tr('API keys (encrypted), the Ollama address and the weekly summary are set on the AI Hub page.')}</span></div><button class="btn" data-act="hubgo">${tr('Open AI Hub')}</button></div>
@@ -1173,6 +1174,7 @@ document.addEventListener('click', async (e) => {
     flip(tg, state.settings[key]);
     if (key === 'alwaysOnTop') showPin();
     if (key === 'mascot') showPets();
+    if (key === 'showOnline') showOnline();
     return;
   }
 
@@ -1209,6 +1211,7 @@ async function setLanguage(choice) {
   state.settings = r.settings;
   I18N.use(r.language);
   showPageTexts();
+  showOnline();
   window.dispatchEvent(new CustomEvent('tally-language')); // texts kept from the main process are asked for again
   render(true);
   const chosen = $('[data-seg="language"].on');
@@ -1225,6 +1228,13 @@ function showPin() {
   $('#btnPin').setAttribute('aria-pressed', String(!!state.settings.alwaysOnTop));
 }
 const showPets = () => document.documentElement.classList.toggle('no-pets', state.settings.mascot === false);
+
+// How many people have Tally open. Nothing is shown while the number is not known.
+function showOnline() {
+  const n = state.settings.showOnline ? state.onlineCount : null;
+  $('#onlinePill').hidden = n == null;
+  if (n != null) $('#onlineText').textContent = trn(n, '{n} person online', '{n} people online');
+}
 
 function spinOnce(btn) {
   btn.classList.add('spin');
@@ -1252,6 +1262,8 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+tally.onOnline((count) => { state.onlineCount = count; showOnline(); });
+
 // While the window is hidden (tray) or minimized, keep the data but skip drawing it.
 let stale = false;
 tally.onState((s) => {
@@ -1272,6 +1284,7 @@ document.addEventListener('visibilitychange', () => {
   Object.assign(state, s);
   showPin();
   showPets();
+  showOnline();
   render(true);
   setInterval(tick, 1000);
   setInterval(() => { if (state.view === 'sessions' && !document.hidden) loadSessions(); }, 5000);

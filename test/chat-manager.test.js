@@ -6,13 +6,15 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { tmpDir, write } = require('./helpers');
 const { ChatManager } = require('../src/core/chat/manager');
+const I18N = require('../src/core/i18n');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.js');
 const spawnFake = (_cmd, args, opts) => spawn(process.execPath, [FAKE, ...args], { ...opts, shell: false });
 const SID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const rec = (o) => JSON.stringify(o) + '\n';
 
-function setup(t, { sessions = [] } = {}) {
+// awayMs: how long after an answer a chat over its budget is compacted.
+function setup(t, { sessions = [], awayMs = 0 } = {}) {
   const root = tmpDir('mgr');
   const cfg = path.join(root, 'cfg');
   const folder = path.join(root, 'project');
@@ -34,11 +36,13 @@ function setup(t, { sessions = [] } = {}) {
     isDefaultDir: () => false,
     emit: (e) => events.push(e),
     listSessions: async () => list,
+    isOpen: async (id) => list.some((s) => s.id === id && !!s.open),
     findTranscript: (roots, id) => { const f = path.join(cfg, 'projects', 'p', `${id}.jsonl`); return fs.existsSync(f) ? f : null; },
     realProjects: (acc) => path.join(acc.configDir, 'projects'),
     secrets: { get: () => null },
     claudePath: 'claude.exe',
     spawnImpl: spawnFake,
+    awayMs,
   });
   t.after(() => { m.closeAll(); delete process.env.FAKE_PROJECTS; delete process.env.FAKE_LOG; delete process.env.FAKE_CONTEXT; delete process.env.FAKE_NEW_SESSION; });
   const transcript = (id, n = 2) => {
@@ -498,6 +502,81 @@ test('over the budget an edit compacts what is left first, once', async (t) => {
   assert.equal(events.filter((e) => e.type === 'compacted').length, 2);
 });
 
+// A chat that continues a session of 50K tokens with a budget of 20K.
+function overBudget(t, options) {
+  const x = setup(t, options);
+  x.transcript(SID, 3);
+  x.saveSessions();
+  process.env.FAKE_CONTEXT = '50000';
+  const { id } = x.m.chats.create({ accountId: 'a1', folder: x.folder, model: 'opus', engine: 'cli', sessions: [SID] });
+  x.m.chats.update(id, { budget: 20000 });
+  const all = (type) => x.events.filter((e) => e.type === type);
+  return { ...x, id, all, summaries: () => x.args().filter((a) => a.includes('json')).length, starts: () => x.args().filter((a) => a.includes('--permission-prompt-tool')).length };
+}
+
+test('over the budget, what is written soon after an answer goes at once, with the whole chat', async (t) => {
+  const { m, id, ask, all, until, idOf, summaries, starts } = overBudget(t, { awayMs: 60000 });
+  await ask(id, 'one');
+  await ask(id, 'two');
+  assert.deepEqual([summaries(), starts()], [0, 1], 'no summary in between, and Claude Code stays open');
+  await ask(id, 'two b', await idOf(id, 'two'));
+  await m.send({ chatId: id, text: 'SLOW' });
+  m.stop(id);
+  await until((e) => e.type === 'done' && e.stopped);
+  await ask(id, 'after a stop');
+  assert.deepEqual([summaries(), all('compacting').length], [0, 0], 'the same for an edit and after a stop');
+  // Another model would have to read all of it again, so a summary first costs less.
+  await m.setModel({ chatId: id, model: 'sonnet' });
+  await ask(id, 'three');
+  assert.equal(summaries(), 1);
+  assert.deepEqual(all('compacting').map((e) => [e.on, !!e.auto, !!e.failed]), [[true, false, false], [false, false, false]], 'and the page is told why it waits');
+});
+
+test('over the budget, other instructions for Claude also mean a summary first', async (t) => {
+  const { m, id, ask, summaries } = overBudget(t, { awayMs: 60000 });
+  await ask(id, 'one');
+  await m.setAnswers({ chatId: id, answers: 'brief', rule: '' });
+  await ask(id, 'two');
+  assert.equal(summaries(), 1, 'they come before the chat, so none of it is in the cache any more');
+});
+
+test('a compaction that Tally begins by itself stops for a message', async (t) => {
+  const { m, id, ask, all, until, texts } = overBudget(t);
+  await ask(id, 'ENDLESS_SUMMARY'); // a summary of this chat never ends
+  await until((e) => e.type === 'compacting' && e.on);
+  assert.equal((await m.open(id)).compacting, 'auto', 'a page that opens the chat now knows it too');
+  assert.equal((await ask(id, 'two')).ok, true);
+  assert.deepEqual((await texts(id)).slice(-2), ['two', 'Echo: two']);
+  assert.deepEqual([all('compacted').length, all('error').length], [0, 0]);
+  await until(() => all('compacting').length === 3);
+  assert.deepEqual(all('compacting').map((e) => e.on), [true, false, true], 'and begins again after the answer');
+});
+
+test('a message waits for a compaction the user asked for, and is told so in any language', async (t) => {
+  const { m, id, ask, all, until } = overBudget(t, { awayMs: 60000 });
+  await ask(id, 'ENDLESS_SUMMARY');
+  const asked = m.compact(id);
+  await until((e) => e.type === 'compacting' && e.on);
+  I18N.add('es', require('../src/i18n/es'));
+  I18N.use('es');
+  let r;
+  try { r = await m.send({ chatId: id, text: 'two' }); } finally { I18N.use('en'); }
+  assert.deepEqual([r.ok, r.notYet], [false, true]);
+  assert.match(r.message, /compactando/);
+  m.remove(id);
+  assert.equal(await asked, null, 'a chat that is removed does not wait for its summary');
+  assert.deepEqual(all('compacting').map((e) => e.on), [true, false]);
+});
+
+test('a chat is not compacted while a subagent works on', async (t) => {
+  const { m, id, ask, until, summaries } = overBudget(t, { awayMs: 30 });
+  await ask(id, 'AGENTASKS');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(summaries(), 0, 'it would close Claude Code, and the subagent with it');
+  m.permission({ chatId: id, requestId: 'perm2', allow: true });
+  await until((e) => e.type === 'compacted');
+});
+
 test('a failed compaction does not lose the edited message', async (t) => {
   const { m, folder, saveSessions, ask, texts, idOf } = setup(t);
   saveSessions();
@@ -559,7 +638,7 @@ test('two messages at once never start two processes', async (t) => {
   const { m, folder, args, until } = setup(t);
   const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
   const r = await Promise.allSettled([m.send({ chatId: c.id, text: 'a' }), m.send({ chatId: c.id, text: 'b' })]);
-  assert.deepEqual(r.map((x) => x.status), ['fulfilled', 'rejected']);
+  assert.deepEqual(r.map((x) => !!x.value.notYet), [false, true], 'the second one is told to wait');
   await until((e) => e.type === 'done');
   assert.equal(args().filter((a) => a.includes('--permission-prompt-tool')).length, 1);
 });
@@ -623,6 +702,24 @@ test('the API engine goes back too, also after a failed request, and restores on
   m.chats.update(c.id, { budget: 100000 });
   await ask(c.id, 'uno', await idOf(c.id, 'one'));
   assert.deepEqual([seen.pop(), await texts(c.id)], [['uno'], ['uno', 'answer 4']]);
+});
+
+test('with the API engine too, a compaction Tally begins by itself stops for a message', async (t) => {
+  const { m, folder, ask, until, events } = setup(t);
+  m.deps.secrets = { get: () => 'key' };
+  const stopped = [];
+  m.deps.createApiClient = () => ({
+    models: { async *list() { yield { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' }; } },
+    messages: { create: (_p, { signal }) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { stopped.push(1); reject(new Error('aborted')); }); }) },
+    beta: { messages: { stream: () => ({ on() { return this; }, abort() {}, finalMessage: async () => ({ id: 'r', content: [{ type: 'text', text: 'answer' }], stop_reason: 'end_turn', usage: { input_tokens: 30000 } }) }) } },
+  });
+  const c = await m.create({ accountId: 'a1', folder, model: 'claude-opus-5-5', engine: 'api' });
+  m.chats.update(c.id, { budget: 20000 });
+  await ask(c.id, 'one');
+  await until((e) => e.type === 'compacting' && e.on);
+  await ask(c.id, 'two');
+  assert.equal(stopped.length, 1);
+  assert.equal(events.some((e) => e.type === 'compacted' || e.type === 'error'), false);
 });
 
 test('attached files go with the message, and stay when it fails so it can be sent again', async (t) => {
@@ -723,7 +820,7 @@ test('switching while Claude answers does not cut the answer', async (t) => {
   const c = await m.create({ accountId: 'a1', folder, model: 'opus' });
   await m.send({ chatId: c.id, text: 'SLOW' });
   m.useAccount({ accountId: 'a2' });
-  await assert.rejects(m.send({ chatId: c.id, text: 'x' }), /still answering/);
+  assert.match((await m.send({ chatId: c.id, text: 'x' })).message, /still answering/);
   assert.equal(m.chats.get(c.id).accountId, 'a1');
   m.stop(c.id);
   await until((e) => e.type === 'done');

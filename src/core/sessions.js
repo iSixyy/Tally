@@ -85,7 +85,7 @@ const fileTimeToMs = (t) => Number(BigInt(t) / 10000n) - 11644473600000;
 // Claude Code keeps one small file per running session in <config>/sessions. If it is killed
 // the file stays, and its pid can later belong to another program, so the start time is
 // compared too. That is slow, so the answer is kept for a minute unless `fresh` is set.
-async function openSessions(accounts, { startsOf = processStarts, fresh = false } = {}) {
+async function openSessions(accounts, { startsOf = processStarts, fresh = false, only = null } = {}) {
   const found = [];
   for (const acc of accounts) {
     const dir = path.join(acc.configDir, 'sessions');
@@ -94,7 +94,7 @@ async function openSessions(accounts, { startsOf = processStarts, fresh = false 
     for (const n of names) {
       try {
         const s = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'));
-        if (!s.sessionId || !isRunning(s.pid)) continue;
+        if (!s.sessionId || (only && s.sessionId !== only) || !isRunning(s.pid)) continue;
         const started = /^\d{17,19}$/.test(s.procStart) ? fileTimeToMs(s.procStart) : null;
         found.push({ s, started, accountId: acc.id, key: s.pid + '|' + started });
       } catch { /* being written, or already gone */ }
@@ -115,6 +115,12 @@ async function openSessions(accounts, { startsOf = processStarts, fresh = false 
     open.set(f.s.sessionId, { accountId: f.accountId, status: f.s.status || null });
   }
   return open;
+}
+
+// Whether one chat is open right now. Listing them all takes a second, most of it for start times;
+// here those are only looked up when a running process says it has this very chat.
+async function isOpen(accounts, id, options) {
+  return (await openSessions(accounts, { ...options, only: id })).has(id);
 }
 
 const signedIn = new Map(); // file -> { mtime, uuid }
@@ -211,4 +217,4 @@ function exportText(list) {
   ].join('\r\n')).join('\r\n');
 }
 
-module.exports = { listSessions, nameSessions, processStarts, resumeCommand, exportText };
+module.exports = { listSessions, isOpen, nameSessions, processStarts, resumeCommand, exportText };

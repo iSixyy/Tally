@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const logo = require('./core/logo');
 const { Presence } = require('./core/discord');
+const { Online } = require('./core/online');
 const { duration } = require('./core/duration');
 const I18N = require('./core/i18n');
 const { spawn } = require('child_process');
@@ -15,7 +16,7 @@ const sessions = require('./core/sessions');
 const { LocalUsage } = require('./core/localUsage');
 const { AccountMonitor } = require('./core/monitor');
 const { watchAlerts } = require('./core/alerts');
-const { shortcutTarget } = require('./core/shortcut');
+const { INSTALLED, DEVELOPMENT, shortcutTarget, developmentShortcut } = require('./core/shortcut');
 const api = require('./core/api');
 const projects = require('./core/projects');
 const aiHub = require('./hub');
@@ -34,9 +35,11 @@ const gotLock = !!CAPTURE || app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else app.on('second-instance', () => showWindow());
 
-const APP_ID = 'local.tally.monitor';
-app.setAppUserModelId(APP_ID);
-app.setToastActivatorCLSID('{37245E5C-3760-419D-B4A4-2B79EFE8F63E}'); // else Windows gets a new one on every start
+// A development run is another app for Windows, so it never takes the logo, the notifications or the
+// "launch at sign-in" entry of the installed one (core/shortcut.js).
+const { appUserModelId, toastActivatorClsid } = app.isPackaged ? INSTALLED : DEVELOPMENT;
+app.setAppUserModelId(appUserModelId);
+app.setToastActivatorCLSID(toastActivatorClsid); // else Windows gets a new one on every start
 // Isolated profile for testing; never set in normal use.
 if (process.env.TALLY_USER_DATA) app.setPath('userData', process.env.TALLY_USER_DATA);
 const motion = motionSwitch(app.getPath('userData'));
@@ -52,6 +55,7 @@ let store = null;
 let quitting = false;
 let v12 = null;
 let discord = null;
+let online = null; // how many people have Tally open
 let chatEngine = null; // chats inside Tally (src/chat-main.js) // v1.2 features (src/v12.js)
 let v13 = null; // v1.3 features: Claude Code integration, sync, library, hand-off
 const monitors = new Map();
@@ -180,6 +184,8 @@ function fullState() {
     platform: process.platform,
     hub: DEFAULT_DIR,
     discord: discord.available,
+    online: online.available,
+    onlineCount: online.count,
   };
 }
 
@@ -241,20 +247,29 @@ function showToast({ title, body, icon = logoIcon(256), buttons = [], stay = fal
   n.on('click', () => { toasts.delete(n); onClick(); });
   n.on('action', (e) => { toasts.delete(n); if (onButton) onButton(e.actionIndex); });
   n.show();
-  setTimeout(fixShortcut, 5000); // Electron writes it a moment later, in the background
+  setTimeout(fixShortcuts, 5000); // Electron writes its own a moment later, in the background
   return { close };
 }
 
-function fixShortcut() {
+function fixShortcuts() {
   if (process.platform !== 'win32') return;
-  try {
-    const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Tally.lnk');
-    if (!fs.existsSync(file)) return;
-    const target = shortcutTarget(shell.readShortcutLink(file).target);
-    if (target) shell.writeShortcutLink(file, 'update', { target, cwd: path.dirname(target), icon: target, iconIndex: 0, appUserModelId: APP_ID });
-  } catch (e) {
-    console.error('shortcut not updated', e);
+  const fix = (name, change) => {
+    try {
+      const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', name);
+      const details = fs.existsSync(file) && change(shell.readShortcutLink(file));
+      if (details) shell.writeShortcutLink(file, 'update', details);
+    } catch (e) {
+      console.error('shortcut not updated', name, e);
+    }
+  };
+  if (app.isPackaged) {
+    fix('Tally.lnk', (link) => {
+      const target = shortcutTarget(link.target);
+      return target && { target, cwd: path.dirname(target), icon: target, iconIndex: 0, appUserModelId };
+    });
   }
+  // The logo is not inside the built app, which only takes its identity back.
+  fix('Electron.lnk', (link) => developmentShortcut(link, app.isPackaged ? null : path.join(__dirname, '..', 'build', 'icon.ico')));
 }
 
 function notifyLimit(acc, l, level) {
@@ -384,7 +399,7 @@ function registerIpc() {
   ipcMain.handle('state:get', () => fullState());
 
   ipcMain.handle('settings:update', (_e, patch) => {
-    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'notifyChats', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'mascot', 'discordPresence'];
+    const allowed = ['interval', 'autoRefreshTokens', 'notify', 'notifyChats', 'warnAt', 'closeToTray', 'launchAtLogin', 'terminal', 'alwaysOnTop', 'animations', 'mascot', 'discordPresence', 'showOnline'];
     const clean = {};
     for (const k of allowed) if (k in patch) clean[k] = patch[k];
     if ('interval' in clean) clean.interval = clampInterval(clean.interval);
@@ -396,6 +411,7 @@ function registerIpc() {
     }
     if ('alwaysOnTop' in clean && win) win.setAlwaysOnTop(!!s.alwaysOnTop);
     if ('discordPresence' in clean) discord.setEnabled(!!s.discordPresence);
+    if ('showOnline' in clean) online.setEnabled(!!s.showOnline);
     if ('interval' in clean) for (const m of monitors.values()) m.schedule();
     return s;
   });
@@ -606,18 +622,22 @@ app.whenReady().then(() => {
     inFront: () => !!win && !win.isDestroyed() && win.isVisible() && win.isFocused(),
   });
   discord = new Presence({ getState: () => ({ working: chatEngine.manager.workingModel(), visible: !!win && !win.isDestroyed() && win.isVisible() }) });
+  // Another counter for testing; never set in normal use.
+  online = new Online({ url: process.env.TALLY_ONLINE_URL, onChange: (count) => send('online', count) });
   createWindow();
   if (!CAPTURE) discord.setEnabled(store.settings.discordPresence);
+  if (!CAPTURE) online.setEnabled(store.settings.showOnline);
   if (!CAPTURE) createTray();
-  fixShortcut(); // an earlier version or run may have left it broken
+  fixShortcuts(); // an earlier version or run may have left them wrong
   for (const acc of store.accounts) startMonitor(acc);
 });
 
 app.on('before-quit', () => {
   quitting = true;
-  fixShortcut(); // the last notification may be too recent
+  fixShortcuts(); // the last notification may be too recent
   if (v12) v12.stop();
   if (discord) discord.stop();
+  if (online) online.stop();
   if (chatEngine) chatEngine.stop();
   for (const m of monitors.values()) m.stop();
   if (store) store.flush();

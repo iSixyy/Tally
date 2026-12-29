@@ -55,4 +55,13 @@ module.exports = [
     files: ['src/renderer/brain.js'],
     languageOptions: { globals: Object.fromEntries([...APP_GLOBALS, 'fillTimes'].map((g) => [g, 'readonly'])) },
   },
+  {
+    // Runs on Cloudflare, not in the app: ES modules and the globals of a Worker.
+    files: ['server/**/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'module',
+      globals: { Response: 'readonly', URL: 'readonly', WebSocket: 'readonly', WebSocketPair: 'readonly', WebSocketRequestResponsePair: 'readonly' },
+    },
+  },
 ];

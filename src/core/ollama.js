@@ -14,7 +14,7 @@ function localUrl(url) {
   return u.origin;
 }
 
-async function call(base, pathname, { method = 'GET', body, timeout = 3000, fetch = globalThis.fetch } = {}) {
+async function call(base, pathname, { method = 'GET', body, timeout = 3000, signal, fetch = globalThis.fetch } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
@@ -22,7 +22,7 @@ async function call(base, pathname, { method = 'GET', body, timeout = 3000, fetc
       method,
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
+      signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal,
     });
     const text = await res.text();
     let data = null;
@@ -78,8 +78,8 @@ async function embed(base, model, inputs, { fetch, timeout = 120000 } = {}) {
 }
 
 // One chat completion, without streaming (POST /api/chat).
-async function chat(base, model, messages, { fetch, timeout = 300000 } = {}) {
-  const data = await call(base, '/api/chat', { method: 'POST', body: { model, messages, stream: false }, timeout, fetch });
+async function chat(base, model, messages, { fetch, timeout = 300000, signal } = {}) {
+  const data = await call(base, '/api/chat', { method: 'POST', body: { model, messages, stream: false }, timeout, signal, fetch });
   const text = data && data.message && data.message.content;
   if (typeof text !== 'string') throw new Error(tr('Ollama returned no answer'));
   return text;

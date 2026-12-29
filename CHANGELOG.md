@@ -4,6 +4,21 @@ All notable changes to Tally are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-29
+
+Chats that wait less, and the logo of Tally back on the taskbar.
+
+### Changed
+- **Messages no longer wait for a compaction.** A chat past its budget was compacted right after each answer, so what you wrote next waited for the summary, often 10 to 40 seconds, and then Claude had to read its files again. Now Tally compacts it once you have not written for four minutes. If you write while it does, it stops and your message goes first. The chat also shows when it is being compacted.
+- The first message to a chat that was closed goes out about a second sooner. Before starting, Tally asked Windows about every Claude Code that was running; now it only does so if one of them has that same chat open.
+- The effort menu says how fast or slow each level is.
+
+### Fixed
+- In Spanish, a queued message stayed paused if its turn came while the chat was being compacted, and one written at that moment went back to the text box. Now it waits and is sent by itself, in any language.
+- Pressing **Stop** with nothing in the queue no longer pauses the messages you queue later.
+- A chat that began in Tally and is also open in a terminal now continues in its own copy, as chats that began in Claude Code already did. Both windows were writing to the same session.
+- The taskbar and the notifications show the name and the logo of Tally again, not the ones of Electron. It happened on computers where Tally was also run from its source code: Windows took both for the same app. Now they are two different ones, and Tally puts it right by itself when it opens.
+
 ## [1.13.2] - 2026-12-28
 
 Fixes: accounts that changed hands while Tally was closed, the keyboard focus, and texts about models that were only in English.

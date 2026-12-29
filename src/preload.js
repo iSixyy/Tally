@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('tally', {
   maximize: () => ipcRenderer.send('window:maximize'),
   close: () => ipcRenderer.send('window:close'),
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
+  onOnline: (fn) => ipcRenderer.on('online', (_e, count) => fn(count)),
   onWindowState: (fn) => ipcRenderer.on('window:state', (_e, s) => fn(s)),
   // v1.2 features: channels are prefixed with "x:" in the main process (src/v12.js).
   x: {
